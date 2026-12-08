@@ -1,0 +1,24 @@
+# 문서 볼트와 에이전트 지침은 저장소에 넣지 않는다 (SmartFlow ERP와 같은 방식)
+Docs/
+_archive/
+AGENTS.md
+CLAUDE.md
+TODOS.md
+Design/
+
+.codex/
+.gstack/
+.superpowers/
+
+# Local secrets and build outputs
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.next/
+coverage/
+*.tsbuildinfo
