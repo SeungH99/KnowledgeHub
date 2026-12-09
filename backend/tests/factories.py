@@ -1,6 +1,7 @@
 """시험용 가상 데이터 도우미. 이름과 주소는 모두 가상이다(example.test)."""
 
 import itertools
+import uuid
 
 from django.utils import timezone
 
@@ -25,3 +26,21 @@ def make_user(username=None, password="local-test-password-1", **extra):
 
 def make_membership(org, user, role=Role.MEMBER, revoked=False):
     return Membership.objects.create(org=org, user=user, role=role, revoked_at=timezone.now() if revoked else None)
+
+
+def make_folder(org, parent=None, name=None, visibility="ORG", created_by_user=None):
+    """서비스를 거치지 않고 폴더 행을 직접 만든다. 부모를 주지 않으면 조직 루트 아래다."""
+    from library.folders.models import Folder
+    from library.folders.paths import child_path
+
+    parent = parent or Folder.objects.get(org=org, parent__isnull=True)
+    folder_id = uuid.uuid4()
+    return Folder.objects.create(
+        id=folder_id,
+        org=org,
+        parent=parent,
+        name=name or f"가상폴더{next(_counter)}",
+        path=child_path(parent.path, folder_id),
+        visibility=visibility,
+        created_by_user=created_by_user,
+    )
