@@ -38,6 +38,10 @@ PARSE_CONCURRENCY_PER_WORKER = 1
 ROW_WINDOW_MAX_ROWS = 25
 ROW_WINDOW_MAX_CHARS = 4_000
 
+# 청크 글자 수 상한(PDF·마크다운·텍스트 등 행 창이 아닌 형식). 잠정 값이고 규격은 OPEN-18, 임베딩 공급자와 평가 뒤 이슈 18에서 확정한다.
+# 블록 하나가 이보다 길어도 쪼개지 않고 그 블록 하나로 청크를 만든다(블록은 인용 위치의 최소 단위다).
+CHUNK_MAX_CHARS = 800
+
 # 편집기 JSON(확장 D66). 검사 순서: 크기, 노드, 표 칸, 깊이, json.loads, 스키마 검증(벽시계 10초).
 EDITOR_JSON_MAX_BYTES = 2 * _MIB
 EDITOR_JSON_MAX_NODES = 50_000
