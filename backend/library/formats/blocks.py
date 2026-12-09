@@ -36,15 +36,31 @@ def split_lines(text):
     return _LINE_BREAK.split(text)
 
 
+# UTF-8로 읽을 수 없는 바이트가 ASCII 밖 바이트의 이 비율 이하이면 UTF-8 파일에 깨진 바이트가 몇 개 섞인 것으로 본다.
+# 순수 CP949 한글은 거의 전부 UTF-8로 읽히지 않으므로(비율 0.5 이상) 갈린다.
+MAX_UTF8_DAMAGE_RATIO = 0.05
+
+
 def decode_text(raw):
-    """UTF-8(BOM 허용)을 먼저 읽고, 안 되면 CP949로 읽는다(0단계 스파이크와 같다). CP949도 안 되면 깨진 글자를 바꿔 넣는다."""
+    """텍스트 파일 바이트를 글자로 읽는다.
+
+    1. UTF-8 BOM이 있으면 UTF-8이다(깨진 바이트는 U+FFFD로 바꾼다).
+    2. 엄격한 UTF-8로 읽히면 UTF-8이다.
+    3. 아니면 UTF-8로 읽을 수 없는 글자(U+FFFD) 수가 ASCII 밖 바이트 수의 MAX_UTF8_DAMAGE_RATIO 이하일 때 UTF-8이고
+       깨진 바이트만 U+FFFD로 바꾼다(UTF-8 파일에 바이트 하나가 깨졌다고 파일 전체를 CP949로 읽으면 한글이 모두 깨진다).
+    4. 그 밖은 CP949이고 CP949로도 안 읽히는 바이트는 U+FFFD로 바꾼다.
+    """
+    if raw.startswith(codecs.BOM_UTF8):
+        return raw[len(codecs.BOM_UTF8) :].decode("utf-8", errors="replace")
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
-        try:
-            return codecs.decode(raw, "cp949")
-        except UnicodeDecodeError:
-            return raw.decode("cp949", errors="replace")
+        pass
+    lenient = raw.decode("utf-8", errors="replace")
+    non_ascii_bytes = sum(1 for byte in raw if byte >= 0x80)
+    if lenient.count("�") <= non_ascii_bytes * MAX_UTF8_DAMAGE_RATIO:
+        return lenient
+    return raw.decode("cp949", errors="replace")
 
 
 def read_text(path):
