@@ -76,6 +76,11 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 SECURE_SSL_REDIRECT = False
 SILENCED_SYSTEM_CHECKS = ["security.W008", "security.W021"]
 
+# 공개 시연 로그인(POST /api/v1/auth/demo-login/)은 시연 배포에서만 켠다. 기본은 꺼짐이고, 꺼지면 경로가 404다.
+DEMO_LOGIN_ENABLED = os.getenv("KH_DEMO_LOGIN_ENABLED", "0") == "1"
+# 시연 방문 세션 수명(D7). 시연 로그인으로 만든 세션에만 적용한다.
+DEMO_SESSION_SECONDS = 24 * 60 * 60
+
 # 업무 쓰기 트랜잭션의 잠금 대기 제한(PostgreSQL lock_timeout 값). 넘으면 전체를 롤백하고 503 STORAGE_BUSY다.
 WRITE_LOCK_TIMEOUT = "3s"
 

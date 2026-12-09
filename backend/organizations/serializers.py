@@ -13,3 +13,8 @@ class StringField(serializers.CharField):
 class LoginSerializer(serializers.Serializer):
     username = StringField(max_length=150)
     password = StringField(trim_whitespace=False, write_only=True)
+
+
+class DemoLoginSerializer(serializers.Serializer):
+    # 체험 계정 식별자는 체험 계정의 username이다(모양은 API 명세서에 TBD였다).
+    account = StringField(max_length=150)
