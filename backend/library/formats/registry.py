@@ -5,6 +5,7 @@
 (1단계 기본 pdf, md, txt). 위치 종류는 `locator.py`가 정하고 여기서는 이름만 고른다.
 """
 
+import importlib
 from dataclasses import dataclass
 from pathlib import PurePath
 
@@ -85,6 +86,18 @@ def enabled_formats():
     if unknown:
         raise ImproperlyConfigured(f"KH_ENABLED_FORMATS에 모르는 형식이 있습니다: {sorted(unknown)}")
     return [definition for definition in ALL_FORMATS.values() if definition.name in wanted]
+
+
+def format_module(name):
+    """형식 모듈(library/formats/<name>.py: parse(), to_html()). 아직 구현하지 않은 형식은 NotImplementedError다."""
+    if name not in ALL_FORMATS:
+        raise KeyError(name)
+    try:
+        return importlib.import_module(f"library.formats.{name}")
+    except ModuleNotFoundError as error:
+        if error.name != f"library.formats.{name}":
+            raise
+        raise NotImplementedError(f"{name} 형식 모듈이 아직 없습니다.") from error
 
 
 def max_bytes(name):
