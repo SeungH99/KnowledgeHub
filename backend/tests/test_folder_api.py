@@ -400,6 +400,8 @@ def test_move_errors(org, root, boss):
     no_body = send(boss, "post", folders_url(org, f"{source.id}/move/"), {})
 
     assert [(r.status_code, body(r)["code"]) for r in (cycle, into_itself, root_move)] == [(400, "INVALID_INPUT")] * 3
+    # 자기·하위로 옮기기는 본문의 new_parent_id 탓이고, 루트 옮기기는 요청 전체의 문제라 field가 빈 문자열(객체 수준)이다.
+    assert [body(r)["errors"][0]["field"] for r in (cycle, into_itself, root_move)] == ["/new_parent_id", "/new_parent_id", ""]
     assert (conflict.status_code, body(conflict)["code"]) == (409, "FOLDER_NAME_CONFLICT")
     assert (missing.status_code, body(missing)["code"]) == (404, "NOT_FOUND")
     assert (no_body.status_code, body(no_body)["code"]) == (400, "INVALID_INPUT")
@@ -451,6 +453,7 @@ def test_delete_root_is_400_and_department_admin_is_403(org, root, boss):
     forbidden = send(client, "delete", folders_url(org, f"{folder.id}/"))
 
     assert (root_response.status_code, body(root_response)["code"]) == (400, "INVALID_INPUT")
+    assert body(root_response)["errors"][0]["field"] == ""
     assert (forbidden.status_code, body(forbidden)["code"]) == (403, "ROLE_REQUIRED")
 
 

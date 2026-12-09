@@ -86,7 +86,8 @@ def create_folder(authority, parent_id, name, scope=None):
                 created_by_user_id=authority.user_id,
             )
     except IntegrityError as exc:
-        # 이름 바꾸기·옮기기는 부모 행을 잠그지 않아 같은 이름이 그 사이에 생길 수 있다. 유일 제약이 마지막 방어선이다.
+        # 옮기기는 대상 부모 행을 FOR UPDATE로 잠그므로 만들기와 서로 기다린다. 부모 행을 잠그지 않고 같은 부모 아래에
+        # 같은 이름을 만들 수 있는 것은 이름 바꾸기뿐이다. 그 경합은 부분 유일 제약이 마지막 방어선이다.
         if _name_conflict(exc):
             raise ProblemError("FOLDER_NAME_CONFLICT") from exc
         raise
@@ -106,6 +107,7 @@ def require_org_all(authority):
 
 
 def _refuse_root(folder, field):
+    """루트는 이름·범위·위치·삭제를 바꿀 수 없다. field는 JSON Pointer이고, 요청 본문의 한 필드 탓이 아니면 빈 문자열(객체 수준)이다."""
     if folder.parent_id is None:
         raise InvalidInput([{"field": field, "message": "조직 루트 폴더는 바꿀 수 없습니다."}])
 
@@ -177,7 +179,7 @@ def move_folder(authority, folder_id, new_parent_id):
     require_org_all(authority)
     lock_organization_tree(authority.org_id)
     source = _lock_live_folder(authority.org_id, folder_id)
-    _refuse_root(source, "/folder_id")
+    _refuse_root(source, "")
     target = _lock_live_folder(authority.org_id, new_parent_id)
     if _is_inside(target.path, source.path):
         raise InvalidInput([{"field": "/new_parent_id", "message": "자기 자신이나 하위 폴더로 옮길 수 없습니다."}])
@@ -216,7 +218,7 @@ def delete_folder(authority, folder_id):
     require_org_all(authority)
     lock_organization_tree(authority.org_id)
     folder = _lock_live_folder(authority.org_id, folder_id)
-    _refuse_root(folder, "/folder_id")
+    _refuse_root(folder, "")
     child_folder_count = Folder.objects.filter(org_id=folder.org_id, parent_id=folder.id, deleted_at__isnull=True).count()
     document_count = occupancy.count_documents(folder.org_id, folder.id)
     if child_folder_count or document_count:
