@@ -122,3 +122,9 @@ def test_check_sql_rejects_a_locator_without_kind_in_postgresql():
     with connection.cursor() as cursor:
         cursor.execute(sql, ['{"page": 1}'])
         assert cursor.fetchone() is None
+
+
+@pytest.mark.parametrize("value", ["A1:F50\n", "A1\n", "\nA1", "A1 ", " A1:B2"])
+def test_sheet_range_with_surrounding_whitespace_or_newline_is_rejected(value):
+    with pytest.raises(locator.InvalidLocator):
+        locator.validate_locator({"kind": "sheet_range", "sheet": "Sheet1", "range": value})

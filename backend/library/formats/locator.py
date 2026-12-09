@@ -16,7 +16,7 @@ LOCATOR_KINDS = ("page", "heading", "sheet_range", "slide", "line")
 LOCATOR_KIND_CHECK_SQL = "(locator ->> 'kind') IN (" + ", ".join(f"'{kind}'" for kind in LOCATOR_KINDS) + ")"
 
 _A1 = r"[A-Z]{1,3}[1-9][0-9]*"
-_RANGE = re.compile(rf"^{_A1}(:{_A1})?$")
+_RANGE = re.compile(rf"{_A1}(:{_A1})?")
 
 
 class InvalidLocator(ValueError):
@@ -78,7 +78,7 @@ def _validate_sheet_range(value):
     _require_keys(value, ("sheet", "range"))
     if not isinstance(value["sheet"], str) or not value["sheet"]:
         raise InvalidLocator("sheet는 비어 있지 않은 문자열이어야 합니다.")
-    if not isinstance(value["range"], str) or not _RANGE.match(value["range"]):
+    if not isinstance(value["range"], str) or not _RANGE.fullmatch(value["range"]):
         raise InvalidLocator("range는 A1 또는 A1:F50 꼴이어야 합니다.")
 
 
