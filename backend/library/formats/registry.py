@@ -10,9 +10,8 @@ from dataclasses import dataclass
 from pathlib import PurePath
 
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
 
-from library.formats import locator
+from library.formats import locator, names
 
 _ZIP = b"PK\x03\x04"
 _TEXT_SUMMARY = "텍스트(NUL 바이트 없음, UTF-8 또는 CP949)"
@@ -80,12 +79,12 @@ ALL_FORMATS = {
 }
 
 
+assert tuple(ALL_FORMATS) == names.FORMAT_NAMES, "names.FORMAT_NAMES와 ALL_FORMATS가 어긋났습니다."
+
+
 def enabled_formats():
-    """이 배포에 켜진 형식(레지스트리 순서). 설정에 모르는 이름이 있으면 조용히 넘기지 않고 설정 오류로 낸다."""
+    """이 배포에 켜진 형식(레지스트리 순서). 설정 값은 시작할 때 검증했으므로(names.py, 시스템 검사) 여기서 다시 검증하지 않는다."""
     wanted = set(settings.ENABLED_FORMATS)
-    unknown = wanted - ALL_FORMATS.keys()
-    if unknown:
-        raise ImproperlyConfigured(f"KH_ENABLED_FORMATS에 모르는 형식이 있습니다: {sorted(unknown)}")
     return [definition for definition in ALL_FORMATS.values() if definition.name in wanted]
 
 

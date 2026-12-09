@@ -1,8 +1,5 @@
 """형식 레지스트리(library/formats/registry.py). 정본은 시스템 아키텍처 2.1절 형식 표와 5.9절 크기 상한이다."""
 
-import pytest
-from django.core.exceptions import ImproperlyConfigured
-
 from library.formats import locator, registry
 
 EIGHT = ["pdf", "docx", "pptx", "xlsx", "csv", "md", "html", "txt"]
@@ -12,7 +9,7 @@ def test_registry_defines_the_eight_formats():
     assert sorted(registry.ALL_FORMATS) == sorted(EIGHT)
 
 
-def test_stage_one_exposes_pdf_md_txt_by_default(settings):
+def test_stage_one_exposes_pdf_md_txt(settings):
     assert [f.name for f in registry.enabled_formats()] == ["pdf", "md", "txt"]
 
 
@@ -49,13 +46,6 @@ def test_enabled_formats_keep_registry_order_not_setting_order(settings):
     settings.ENABLED_FORMATS = ["txt", "pdf"]
 
     assert [f.name for f in registry.enabled_formats()] == ["pdf", "txt"]
-
-
-def test_unknown_format_in_the_setting_is_a_configuration_error(settings):
-    settings.ENABLED_FORMATS = ["pdf", "hwp"]
-
-    with pytest.raises(ImproperlyConfigured):
-        registry.enabled_formats()
 
 
 def test_max_bytes_comes_from_the_processing_limits(settings):
