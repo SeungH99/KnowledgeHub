@@ -235,3 +235,41 @@ def test_granting_admin_again_keeps_the_admin_scopes():
     run("grant_membership", "--org", str(org.id), "--user", "hana", "--role", "ADMIN")
 
     assert AdminScope.objects.filter(org=org, user=user).count() == 1
+
+
+def test_revoking_deletes_the_admin_scopes_so_a_later_admin_grant_does_not_restore_them():
+    org, user = make_org(), make_user("hana")
+    make_membership(org, user, Role.ADMIN)
+    give_org_wide_scope(org, user)
+    base = ["--org", str(org.id), "--user", "hana"]
+
+    run("revoke_membership", *base)
+    assert not AdminScope.objects.filter(org=org, user=user).exists()
+    run("grant_membership", *base, "--role", "ADMIN")
+
+    assert membership(org, user).is_active is True
+    assert not AdminScope.objects.filter(org=org, user=user).exists()
+
+
+def test_revoking_keeps_the_admin_scopes_of_other_organizations_and_users():
+    org, other_org, user, other_user = make_org(), make_org(), make_user("hana"), make_user("jun")
+    for scoped_org, scoped_user in [(org, user), (other_org, user), (org, other_user)]:
+        make_membership(scoped_org, scoped_user, Role.ADMIN)
+        give_org_wide_scope(scoped_org, scoped_user)
+
+    run("revoke_membership", "--org", str(org.id), "--user", "hana")
+
+    assert set(AdminScope.objects.values_list("org_id", "user_id")) == {
+        (other_org.id, user.id),
+        (org.id, other_user.id),
+    }
+
+
+def test_revoking_an_already_revoked_membership_still_clears_leftover_admin_scopes():
+    org, user = make_org(), make_user("hana")
+    make_membership(org, user, Role.ADMIN, revoked=True)
+    give_org_wide_scope(org, user)
+
+    run("revoke_membership", "--org", str(org.id), "--user", "hana")
+
+    assert not AdminScope.objects.filter(org=org, user=user).exists()
