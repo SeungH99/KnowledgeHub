@@ -108,11 +108,11 @@ def test_pdf_locator_accuracy_on_synthetic_samples_is_ten_of_ten(tmp_path):
 def test_page_objects_are_released_after_each_page(tmp_path, monkeypatch):
     """pdfplumber는 처리한 쪽 객체를 버려야 메모리가 쪽 수에 비례해 늘지 않는다(0단계 측정 기록 2절 구현 규칙).
 
-    쪽마다 extract_text_lines가 불릴 때 앞선 쪽 객체가 아직 살아 있는 수를 센다. 버리지 않으면 그 수가 쪽 수만큼 자란다.
+    쪽마다 extract_words가 불릴 때 앞선 쪽 객체가 아직 살아 있는 수를 센다. 버리지 않으면 그 수가 쪽 수만큼 자란다.
     """
     path = tmp_path / "열쪽.pdf"
     format_samples.make_pdf(path, pages=12, rng=random.Random(5), markers=2)
-    original = pdfplumber.page.Page.extract_text_lines
+    original = pdfplumber.page.Page.extract_words
     seen, alive_counts = [], []
 
     def spy(self, *args, **kwargs):
@@ -121,7 +121,7 @@ def test_page_objects_are_released_after_each_page(tmp_path, monkeypatch):
         seen.append(weakref.ref(self))
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pdfplumber.page.Page, "extract_text_lines", spy)
+    monkeypatch.setattr(pdfplumber.page.Page, "extract_words", spy)
 
     pdf.parse(path)
 
@@ -130,14 +130,14 @@ def test_page_objects_are_released_after_each_page(tmp_path, monkeypatch):
 
 
 def count_parsed_pages(monkeypatch):
-    original = pdfplumber.page.Page.extract_text_lines
+    original = pdfplumber.page.Page.extract_words
     calls = []
 
     def spy(self, *args, **kwargs):
         calls.append(self.page_number)
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pdfplumber.page.Page, "extract_text_lines", spy)
+    monkeypatch.setattr(pdfplumber.page.Page, "extract_words", spy)
     return calls
 
 
@@ -183,3 +183,65 @@ def test_the_page_limit_failure_also_stops_the_pipeline(tmp_path, settings):
 
     with pytest.raises(errors.PdfPageLimitExceeded):
         pipeline.process("pdf", path)
+
+
+LEFT = ["가나 다라 마바 사아 자차 카타 파하 거너 더러 머버 서어 저처 커터 퍼허 고노 도로 모보", "소오 조초 코토 포호 구누 두루 무부 수우 주추 쿠투 푸후"]
+RIGHT = ["그느 드르 므브 스으 즈츠 크트 프흐 기니 디리 미비 시이 지치 키티 피히 개내 대래 매배", "새애 재채 캐태 패해 게네 데레 메베 세에 제체 케테 페헤"]
+GUTTER = 300  # 왼쪽 단은 x1 <= 276, 오른쪽 단은 x0 >= 320이다
+
+
+def test_two_columns_become_separate_paragraphs_read_left_column_first(tmp_path):
+    path = tmp_path / "이단.pdf"
+    format_samples.make_columns_pdf(path, [LEFT, RIGHT])
+
+    blocks = pdf.parse(path)
+
+    assert [b.text.split(" ")[0] for b in blocks] == ["가나", "소오", "그느", "새애"]
+    assert [b.locator["para"] for b in blocks] == [1, 2, 3, 4]
+    for block, in_left in zip(blocks, [True, True, False, False]):
+        bbox = block.locator["bbox"]
+        if in_left:
+            assert bbox["x1"] < GUTTER
+        else:
+            assert bbox["x0"] > GUTTER
+    for block, source in zip(blocks, LEFT + RIGHT):
+        assert block.text == source  # 단 사이 글자가 한 문단에 섞이지 않았다
+
+
+def test_a_full_width_title_comes_first_then_the_left_column_then_the_right(tmp_path):
+    path = tmp_path / "제목이단.pdf"
+    format_samples.make_columns_pdf(path, [LEFT, RIGHT], title="제1장 구매 규정 전체 제목입니다 이 줄은 두 단을 가로지른다 그래서 쪽 너비 전체를 쓴다")
+
+    blocks = pdf.parse(path)
+
+    assert [b.text.split(" ")[0] for b in blocks] == ["제1장", "가나", "소오", "그느", "새애"]
+    title = blocks[0].locator["bbox"]
+    assert title["x0"] < GUTTER < title["x1"]
+
+
+def test_a_single_column_page_with_short_last_lines_keeps_whole_paragraphs(tmp_path):
+    path = tmp_path / "한단.pdf"
+    long_line = "가나 " * 30
+    format_samples.make_simple_pdf(path, [[long_line.strip() + "\n짧은 끝줄", long_line.strip() + "\n또 짧은 끝"]])
+
+    blocks = pdf.parse(path)
+
+    assert len(blocks) == 2
+    assert blocks[0].text.endswith("짧은 끝줄") and blocks[1].text.endswith("또 짧은 끝")
+
+
+def test_a_left_aligned_short_line_after_a_centered_heading_is_not_taken_for_a_column(tmp_path):
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    path = tmp_path / "머리말.pdf"
+    # 가운데 정렬 제목(x 230~)과 왼쪽 정렬 짧은 줄(x 56~)은 세로로 겹치지 않으므로 두 단이 아니고 위에서 아래로 읽는다.
+    sheet = rl_canvas.Canvas(str(path), pagesize=(595.28, 841.89))
+    sheet.setFont(format_samples.FONT, 10)
+    sheet.drawString(230, 780, "가운데 제목")
+    sheet.drawString(56, 700, "왼쪽 짧은 줄")
+    sheet.drawString(230, 620, "다시 가운데 줄")
+    sheet.showPage()
+    sheet.save()
+
+    # 이 시험은 오검출을 막는 보호용이다(이전 구현에서도 통과한다).
+    assert " ".join(b.text for b in pdf.parse(path)) == "가운데 제목 왼쪽 짧은 줄 다시 가운데 줄"

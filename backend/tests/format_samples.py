@@ -123,3 +123,42 @@ def make_simple_pdf(path, pages):
             y -= 14
         sheet.showPage()
     sheet.save()
+
+
+def make_columns_pdf(path, columns, title=None, column_left=(56, 320), column_width=220):
+    """다단 쪽 하나짜리 합성 PDF. columns는 단마다 문단 글자 목록이고, 문단은 단 너비에 맞춰 줄바꿈한다.
+
+    title이 있으면 쪽 전체 너비로 맨 위에 한 줄 쓴다. 각 단은 같은 높이(맨 위)에서 시작한다.
+    """
+    pdfmetrics.registerFont(UnicodeCIDFont(FONT))
+    width, height = A4
+    size, lead = 10, 15
+    sheet = canvas.Canvas(str(path), pagesize=A4)
+    sheet.setFont(FONT, size)
+    top = height - 60
+    if title:
+        sheet.drawString(56, top, title)
+        top -= 2 * lead
+
+    def wrap(text):
+        lines, current = [], ""
+        for word in text.split(" "):
+            attempt = f"{current} {word}" if current else word
+            if pdfmetrics.stringWidth(attempt, FONT, size) <= column_width:
+                current = attempt
+            else:
+                lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines
+
+    for left, paragraphs in zip(column_left, columns):
+        y = top
+        for text in paragraphs:
+            for line in wrap(text):
+                sheet.drawString(left, y, line)
+                y -= lead
+            y -= 14
+    sheet.showPage()
+    sheet.save()
