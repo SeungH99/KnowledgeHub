@@ -9,6 +9,7 @@ from django.db.migrations.executor import MigrationExecutor
 from library.folders.models import Folder, FolderDepartment, Visibility
 from library.folders.paths import child_path, label_of
 from tests.factories import make_department, make_folder, make_membership, make_org, make_user
+from tests.folder_helpers import path_violations
 
 pytestmark = pytest.mark.django_db
 
@@ -45,6 +46,33 @@ def test_creating_an_organization_creates_its_root_folder():
     assert root.deleted_at is None
 
 
+def test_the_root_name_goes_through_the_folder_name_rules():
+    cases = {
+        "  새봄유통  ": "새봄유통",
+        "본사/지사": "본사-지사",
+        "방향\u202e뒤집기\u200b": "방향뒤집기",
+        "줄\u2028바꿈\u0085": "줄바꿈",
+    }
+    for raw, expected in cases.items():
+        root = Folder.objects.get(org=make_org(raw), parent__isnull=True)
+
+        assert root.name == expected
+
+
+def test_a_root_name_with_nothing_left_after_the_rules_falls_back_to_a_fixed_name():
+    root = Folder.objects.get(org=make_org("\u200b \u202e"), parent__isnull=True)
+
+    assert root.name == "루트 폴더"
+
+
+def test_the_root_name_is_fixed_at_creation_and_does_not_follow_the_organization_name():
+    org = make_org("옛 조직 이름")
+    org.name = "새 조직 이름"
+    org.save()
+
+    assert Folder.objects.get(org=org, parent__isnull=True).name == "옛 조직 이름"
+
+
 def test_an_organization_has_only_one_root_folder():
     org = make_org()
 
@@ -60,14 +88,28 @@ def test_the_path_must_end_with_the_folders_own_id_label():
         insert_folder(org, root, "틀린 경로", path=f"{root.path}.{label_of(uuid.uuid4())}")
 
 
-def test_a_child_path_must_extend_the_parent_path_by_one_label():
+def test_only_the_root_may_have_a_single_label_path():
     org = make_org()
     root = Folder.objects.get(org=org, parent__isnull=True)
     folder_id = uuid.uuid4()
 
     with pytest.raises(IntegrityError), transaction.atomic():
-        # 부모 경로를 건너뛴 경로(라벨은 자기 id지만 부모 아래가 아니다).
+        # 부모가 있는데 라벨이 하나뿐인 경로(루트 모양). CHECK (parent_id IS NULL) = (nlevel(path) = 1)이 막는다.
         insert_folder(org, root, "건너뜀", folder_id=folder_id, path=label_of(folder_id))
+
+
+def test_the_database_cannot_check_the_parent_prefix_so_the_consistency_check_catches_a_wrong_multi_label_prefix():
+    # 부모 경로와의 이어짐은 행 사이 조건이라 CHECK가 못 본다. 라벨 수와 마지막 라벨만 맞으면 DB는 받아들이고,
+    # 서비스가 만든 경로가 맞는지는 path_violations(시험 도우미, 정합성 SQL)가 센다.
+    org = make_org()
+    root = Folder.objects.get(org=org, parent__isnull=True)
+    assert path_violations(org.id) == (0, 0, 0)
+    folder_id = uuid.uuid4()
+
+    insert_folder(org, root, "잘못된 접두", folder_id=folder_id, path=f"{label_of(uuid.uuid4())}.{label_of(folder_id)}")
+
+    unreachable, wrong_depth, wrong_path = path_violations(org.id)
+    assert (unreachable, wrong_depth, wrong_path) == (0, 0, 1)
 
 
 def test_names_are_unique_under_one_parent_among_live_folders():
@@ -167,7 +209,7 @@ def test_the_path_column_has_a_gist_index():
 def test_library_folder_migration_reverses_and_reapplies_and_backfills_roots():
     from organizations.models import Organization
 
-    org = make_org("되돌리기 조직")
+    org = make_org("되돌리기/조직")
     executor = MigrationExecutor(connection)
     executor.migrate([("library", "0001_extensions")])
     with connection.cursor() as cursor:
@@ -177,5 +219,6 @@ def test_library_folder_migration_reverses_and_reapplies_and_backfills_roots():
     executor = MigrationExecutor(connection)
     executor.migrate(executor.loader.graph.leaf_nodes())
 
-    assert Folder.objects.filter(org_id=org.id, parent__isnull=True).count() == 1
+    roots = Folder.objects.filter(org_id=org.id, parent__isnull=True)
+    assert [root.name for root in roots] == ["되돌리기-조직"]  # 데이터 이전도 같은 이름 규칙을 쓴다
     assert Organization.objects.filter(id=org.id).exists()

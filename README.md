@@ -61,7 +61,7 @@ docker compose up --build --detach --wait --wait-timeout 300
 | `POST folders/{id}/move/` | `new_parent_id`. `ORG_ALL`만. 자기 자신이나 하위로는 400 |
 | `DELETE folders/{id}/` | 빈 폴더만 소프트 삭제. `ORG_ALL`만. 하위가 있으면 409 `FOLDER_NOT_EMPTY`와 `child_folder_count`, `document_count` |
 
-`ADMIN`의 관리 범위(`AdminScope`)에 따라 `ORG_ALL`은 모두 할 수 있고, `DEPARTMENT` 관리자는 폴더 만들기와 자기가 만든 폴더 이름 바꾸기만 합니다(나머지는 403 `ROLE_REQUIRED`). 관리 범위 밖의 열람 범위를 고르면 403 `SCOPE_NOT_ALLOWED`, 같은 부모 아래 같은 이름이면 409 `FOLDER_NAME_CONFLICT`입니다. 폴더 경로는 PostgreSQL `ltree`이고 라벨은 폴더 id의 `uuid.hex`입니다. 옮기기·지우기는 조직 단위 advisory lock을 먼저 잡고, 만들기는 부모 행을 `FOR UPDATE`로 잠급니다(잠금 순서는 `Docs/시스템 아키텍처.md` 6.1절). 하위 3,700행 이동 시간은 `docker compose exec backend pytest tests/test_folder_move_subtree_timing.py -s`로 출력됩니다(시간 한도를 거는 시험은 아닙니다).
+`ADMIN`의 관리 범위(`AdminScope`)에 따라 `ORG_ALL`은 모두 할 수 있고, `DEPARTMENT` 관리자는 폴더 만들기와 자기가 만든 폴더 이름 바꾸기만 합니다(나머지는 403 `ROLE_REQUIRED`). 관리 범위 밖의 열람 범위를 고르면 403 `SCOPE_NOT_ALLOWED`, 같은 부모 아래 같은 이름이면 409 `FOLDER_NAME_CONFLICT`입니다. 조직마다 루트 폴더 하나가 조직을 만들 때 생깁니다. 루트 이름은 조직 이름을 폴더 이름 규칙(`/`는 `-`, 제어·서식 문자 제거, 200자)에 맞춘 값이고 만들 때 한 번 정해져 조직 이름을 바꿔도 따라가지 않습니다(루트는 이름 바꾸기·옮기기·지우기가 막혀 있습니다). 폴더 경로는 PostgreSQL `ltree`이고 라벨은 폴더 id의 `uuid.hex`입니다. 옮기기·지우기는 조직 단위 advisory lock을 먼저 잡고, 만들기는 부모 행을 `FOR UPDATE`로 잠급니다(잠금 순서는 `Docs/시스템 아키텍처.md` 6.1절). 하위 3,700행 이동 시간은 `docker compose exec backend pytest tests/test_folder_move_subtree_timing.py -s`로 출력됩니다(시간 한도를 거는 시험은 아닙니다).
 
 가상 조직과 계정은 관리 명령으로 만듭니다(`.env`의 `DEMO_PASSWORD`가 관리자와 멤버의 비밀번호가 됩니다. 몇 번 실행해도 같습니다). `.env.example`의 `DEMO_PASSWORD`는 공개된 예제 값이라 `DJANGO_DEBUG=1`이고 `KH_DEMO_LOGIN_ENABLED=0`인 로컬에서만 받습니다. 기본 설정(`DJANGO_DEBUG=0`)에서는 `.env`의 `DEMO_PASSWORD`를 다른 값으로 바꾼 뒤 실행하고, 바꾼 뒤에는 `docker compose up --detach`로 컨테이너에 반영합니다.
 

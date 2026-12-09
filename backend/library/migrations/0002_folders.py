@@ -4,6 +4,7 @@ import django.contrib.postgres.indexes
 import django.db.models.deletion
 import django.db.models.functions.datetime
 import library.folders.models
+import unicodedata
 import uuid
 from django.conf import settings
 from django.db import migrations, models
@@ -40,13 +41,23 @@ def drop_sql():
     return [f"ALTER TABLE {table} DROP CONSTRAINT {name}" for table, name in reversed(names)]
 
 
+def root_folder_name(organization_name):
+    """library/folders/names.py의 root_folder_name과 같은 규칙의 사본이다(마이그레이션은 앱 코드가 바뀌어도 같게 돌아야 한다)."""
+    kept = "".join(
+        char
+        for char in organization_name.replace("/", "-")
+        if unicodedata.category(char) not in {"Cc", "Cf", "Zl", "Zp"}
+    )
+    return kept.strip()[:200].strip() or "루트 폴더"
+
+
 def create_root_folders(apps, schema_editor):
-    """이미 있는 조직에 루트 폴더를 만든다(조직마다 하나, 이름은 조직 이름). 새 조직은 시그널이 만든다."""
+    """이미 있는 조직에 루트 폴더를 만든다(조직마다 하나, 이름은 조직 이름을 폴더 이름 규칙에 맞춘 것). 새 조직은 시그널이 만든다."""
     Organization = apps.get_model("organizations", "Organization")
     Folder = apps.get_model("library", "Folder")
     for org in Organization.objects.exclude(id__in=Folder.objects.filter(parent__isnull=True).values("org_id")):
         folder_id = uuid.uuid4()
-        Folder.objects.create(id=folder_id, org=org, parent=None, path=folder_id.hex, name=org.name, visibility="ORG")
+        Folder.objects.create(id=folder_id, org=org, parent=None, path=folder_id.hex, name=root_folder_name(org.name), visibility="ORG")
 
 
 class Migration(migrations.Migration):

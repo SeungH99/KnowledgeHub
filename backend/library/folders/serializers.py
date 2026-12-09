@@ -1,29 +1,12 @@
 """폴더 요청 본문 검증과 응답 모양(API 명세서 3절). 검증은 저장 상태와 무관한 형식만 본다. 상태 의존 검증은 서비스가 한다."""
 
-import unicodedata
-
 from rest_framework import serializers
 
 from config.query_params import parse_uuid
 from library.folders.models import FolderDepartment, Visibility
+from library.folders.names import NAME_MAX_LENGTH, clean_folder_name
 from library.folders.scope import Scope
 from organizations.serializers import StringField
-
-NAME_MAX_LENGTH = 200
-
-
-# 이름에 쓸 수 없는 유니코드 범주: 제어(Cc), 서식(Cf: 방향 덮어쓰기 U+202E, 폭 없는 공백 등), 줄·문단 구분(Zl, Zp).
-FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
-
-
-def clean_folder_name(value):
-    """폴더 이름 규칙(요청 본문과 루트 폴더 이름이 같이 쓴다). 공백을 다듬은 뒤 1~200자이고 `/`와 금지 범주 문자가 없어야 한다."""
-    name = value.strip()
-    if not name or len(name) > NAME_MAX_LENGTH:
-        raise ValueError("이름은 1자 이상 200자 이하여야 합니다.")
-    if "/" in name or any(unicodedata.category(char) in FORBIDDEN_NAME_CATEGORIES for char in name):
-        raise ValueError("슬래시와 제어·서식 문자는 쓸 수 없습니다.")
-    return name
 
 
 class StrictUUIDField(serializers.Field):

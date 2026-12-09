@@ -14,6 +14,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from config.api_exceptions import InvalidInput, ProblemError
 from library.folders import occupancy
 from library.folders.models import Folder, FolderDepartment, Visibility
+from library.folders.names import root_folder_name
 from library.folders.paths import child_path
 from library.folders.scope import check_selectable, effective_default_scope
 
@@ -21,7 +22,10 @@ NAME_CONSTRAINT = "folder_org_parent_name_uniq"
 
 
 def ensure_root_folder(org):
-    """조직의 루트 폴더를 돌려준다. 없으면 만든다(이름은 조직 이름, 범위는 ORG, 만든 사람 없음)."""
+    """조직의 루트 폴더를 돌려준다. 없으면 만든다(이름은 조직 이름을 폴더 이름 규칙에 맞춘 것, 범위는 ORG, 만든 사람 없음).
+
+    루트 이름은 만들 때 한 번 정해지고 조직 이름을 바꿔도 따라가지 않는다(루트는 이름 바꾸기가 막혀 있다).
+    """
     root = Folder.objects.filter(org=org, parent__isnull=True).first()
     if root is None:
         folder_id = uuid.uuid4()
@@ -30,7 +34,7 @@ def ensure_root_folder(org):
             org=org,
             parent=None,
             path=child_path(None, folder_id),
-            name=org.name,
+            name=root_folder_name(org.name),
             visibility=Visibility.ORG,
         )
     return root
