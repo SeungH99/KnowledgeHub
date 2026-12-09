@@ -71,6 +71,9 @@ def test_extra_fields_cannot_overwrite_base_fields():
         ("IDEMPOTENCY_KEY_CONFLICT", 409),
         ("STORAGE_BUSY", 503),
         ("INTERNAL_ERROR", 500),
+        ("SCOPE_NOT_ALLOWED", 403),
+        ("FOLDER_NAME_CONFLICT", 409),
+        ("FOLDER_NOT_EMPTY", 409),
     ],
 )
 def test_problem_codes_use_the_status_from_the_api_spec(code, status):

@@ -31,6 +31,12 @@ PROBLEMS = {
         "현재 역할로 이 요청을 수행할 수 없습니다.",
         "접근할 수 있는 화면으로 돌아가세요.",
     ),
+    "SCOPE_NOT_ALLOWED": (
+        403,
+        "선택할 수 없는 열람 범위입니다",
+        "관리 범위 밖의 열람 범위를 골랐습니다.",
+        "자기 관리 범위 안의 열람 범위를 고르세요.",
+    ),
     "NOT_FOUND": (
         404,
         "대상을 찾을 수 없습니다",
@@ -60,6 +66,18 @@ PROBLEMS = {
         "요청 키를 다시 확인하세요",
         "같은 요청 키로 내용이 다른 요청이 이미 접수되었습니다.",
         "기존 요청과 키를 확인하고, 새로운 의도인 경우에만 새 키로 다시 요청하세요.",
+    ),
+    "FOLDER_NAME_CONFLICT": (
+        409,
+        "같은 이름의 폴더가 있습니다",
+        "같은 위치에 같은 이름의 폴더가 이미 있습니다.",
+        "다른 이름을 입력하세요.",
+    ),
+    "FOLDER_NOT_EMPTY": (
+        409,
+        "비어 있지 않은 폴더입니다",
+        "하위 폴더나 문서가 남아 있어 지울 수 없습니다.",
+        "하위 폴더와 문서를 옮기거나 지운 뒤 다시 시도하세요.",
     ),
     "RATE_LIMITED": (
         429,
@@ -92,12 +110,8 @@ PROBLEMS = {
 UNAUTHORIZED_CHALLENGE = "Session"
 
 
-def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
-    """RFC 9457 문제 응답을 만든다.
-
-    extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
-    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
-    """
+def problem_body(request, code, *, errors=None, extra=None, status=None):
+    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다."""
     default_status, title, detail, recovery = PROBLEMS[code]
     status = status or default_status
     body = {
@@ -117,6 +131,16 @@ def problem_response(request, code, *, errors=None, extra=None, headers=None, st
         if clash:
             raise ValueError(f"extra는 기본 필드를 덮어쓸 수 없습니다: {sorted(clash)}")
         body.update(extra)
+    return status, body
+
+
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
+    """RFC 9457 문제 응답을 만든다.
+
+    extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
+    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
+    """
+    status, body = problem_body(request, code, errors=errors, extra=extra, status=status)
     headers = dict(headers or {})
     if status == 401:
         headers["WWW-Authenticate"] = UNAUTHORIZED_CHALLENGE

@@ -8,7 +8,7 @@ import logging
 from django.db import OperationalError
 from rest_framework import exceptions
 
-from config.problems import problem_response
+from config.problems import PROBLEMS, problem_response
 
 logger = logging.getLogger("knowledgehub.storage")
 
@@ -26,6 +26,16 @@ class InvalidInput(exceptions.APIException):
     def __init__(self, errors):
         super().__init__()
         self.errors = errors
+
+
+class ProblemError(exceptions.APIException):
+    """업무 규칙 위반을 문제 코드(API 명세서 9절)로 낸다. 상태는 코드 표의 값이고 extra는 코드별 확장 필드다."""
+
+    def __init__(self, code, extra=None):
+        super().__init__()
+        PROBLEMS[code]  # 표에 없는 코드는 만들 때 KeyError로 드러낸다.
+        self.problem_code = code
+        self.extra = extra
 
 
 def validation_errors(detail, pointer=""):
@@ -55,6 +65,8 @@ def handle_exception(exc, context):
     request = context["request"]
     if isinstance(exc, InvalidInput):
         return problem_response(request, "INVALID_INPUT", errors=exc.errors)
+    if isinstance(exc, ProblemError):
+        return problem_response(request, exc.problem_code, extra=exc.extra)
     if isinstance(exc, CsrfFailed):
         return problem_response(request, "CSRF_FAILED")
     if isinstance(exc, (exceptions.NotAuthenticated, exceptions.AuthenticationFailed)):

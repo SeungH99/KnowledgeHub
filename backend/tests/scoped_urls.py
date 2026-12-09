@@ -8,7 +8,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from config.api_exceptions import InvalidInput
+from config.api_exceptions import InvalidInput, ProblemError
 from idempotency.service import read_idempotency_key, run_idempotent
 from organizations.access import ANY_ROLE, OrganizationScopedMixin
 from organizations.models import Department, Role
@@ -71,6 +71,10 @@ class Accept(OrganizationScopedMixin, APIView):
             Department.objects.create(org_id=self.organization_id, name=f"{body.validated_data['name']}-{len(WORK_LOG)}")
             if request.headers.get("X-Work-Fail") == "invalid":
                 raise InvalidInput([{"field": "/name", "message": "거절"}])
+            if request.headers.get("X-Work-Fail") == "conflict":
+                raise ProblemError("FOLDER_NAME_CONFLICT")
+            if request.headers.get("X-Work-Fail") == "forbidden":
+                raise ProblemError("SCOPE_NOT_ALLOWED")
             if request.headers.get("X-Work-Fail") == "crash":
                 raise RuntimeError("boom")
             return int(request.headers.get("X-Work-Status", "202")), {"accepted": len(WORK_LOG)}

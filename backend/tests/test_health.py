@@ -32,6 +32,8 @@ def test_ready_returns_200_when_database_migrations_and_extensions_are_fine(clie
 def test_ready_returns_503_when_one_extension_is_missing(client, extension):
     with connection.cursor() as cursor:
         # 테스트 트랜잭션 안의 DDL이라 테스트가 끝나면 되돌아간다.
+        # 폴더 표가 ltree 타입과 GiST 연산자 클래스에 의존하므로 확장을 지우기 전에 먼저 치운다(DROP EXTENSION CASCADE는 PG가 내부 오류를 낸다).
+        cursor.execute("DROP TABLE library_folderdepartment, library_folder")
         cursor.execute(f'DROP EXTENSION "{extension}"')
 
     response = client.get(READY_URL)
