@@ -1,0 +1,37 @@
+FROM python:3.12-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir -r requirements.txt
+EXPOSE 8000
+
+# 로컬 실행과 테스트용.
+FROM base AS dev
+
+COPY requirements-dev.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-dev.txt
+COPY . .
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
+
+# 운영용. 개발 의존성과 테스트 코드를 넣지 않고 root가 아닌 사용자로 gunicorn을 실행한다.
+FROM base AS prod
+
+RUN useradd --no-create-home --uid 10001 app
+# 실행에 필요한 것만 복사한다. Django 앱을 새로 만들면 여기에 한 줄을 추가한다.
+COPY manage.py ./
+COPY config ./config
+COPY organizations ./organizations
+COPY library ./library
+COPY search ./search
+COPY answers ./answers
+COPY conversations ./conversations
+COPY evaluation ./evaluation
+COPY idempotency ./idempotency
+USER app
+# 워커 수는 WEB_CONCURRENCY 환경 변수로 정한다(없으면 1). 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정).
+# gthread, timeout은 질의 생성(Claude 호출) 이슈에서 정한다(시스템 아키텍처 8.1).
+# 하트비트 파일은 tmpfs인 /dev/shm에 둔다. 제어 소켓은 홈 디렉터리가 없어 쓰지 않는다.
+CMD ["gunicorn", "config.wsgi", "--bind", "0.0.0.0:8000", "--worker-tmp-dir", "/dev/shm", "--no-control-socket"]
