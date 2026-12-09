@@ -6,10 +6,13 @@
 
 import uuid
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Exists, OuterRef
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied
 
-from config.api_exceptions import ProblemError
+from config.api_exceptions import InvalidInput, ProblemError
+from library.folders import occupancy
 from library.folders.models import Folder, FolderDepartment, Visibility
 from library.folders.paths import child_path
 from library.folders.scope import check_selectable, effective_default_scope
@@ -95,3 +98,156 @@ def _set_departments(folder, scope):
     FolderDepartment.objects.filter(org_id=folder.org_id, folder_id=folder.id).delete()
     for department_id in sorted(scope.department_ids, key=str):
         FolderDepartment.objects.create(org_id=folder.org_id, folder_id=folder.id, department_id=department_id)
+
+
+def _require_org_all(authority):
+    if not authority.org_all:
+        raise PermissionDenied()
+
+
+def _refuse_root(folder, field):
+    if folder.parent_id is None:
+        raise InvalidInput([{"field": field, "message": "조직 루트 폴더는 바꿀 수 없습니다."}])
+
+
+@transaction.atomic
+def rename_folder(authority, folder_id, name):
+    """이름만 바꾼다. 경로는 라벨이 id라서 그대로다. DEPARTMENT 관리자는 자기가 만든 폴더만 바꾼다(확장 D52)."""
+    _require_manage(authority)
+    folder = _lock_live_folder(authority.org_id, folder_id)
+    _refuse_root(folder, "/name")
+    if not authority.org_all and folder.created_by_user_id != authority.user_id:
+        raise PermissionDenied()
+    if folder.name == name:
+        return folder
+    if _same_name_exists(folder.org_id, folder.parent_id, name, excluding=folder.id):
+        raise ProblemError("FOLDER_NAME_CONFLICT")
+    try:
+        with transaction.atomic():
+            folder.name = name
+            folder.save(update_fields=["name"])
+    except IntegrityError as exc:
+        if _name_conflict(exc):
+            raise ProblemError("FOLDER_NAME_CONFLICT") from exc
+        raise
+    return folder
+
+
+@transaction.atomic
+def set_default_scope(authority, folder_id, scope):
+    """폴더의 기본 열람 범위를 바꾼다(ORG_ALL만). 이미 있는 문서의 범위는 바뀌지 않는다."""
+    _require_org_all(authority)
+    folder = _lock_live_folder(authority.org_id, folder_id)
+    _refuse_root(folder, "/default_scope")
+    check_selectable(authority, scope)
+    folder.visibility = scope.visibility
+    folder.save(update_fields=["visibility"])
+    _set_departments(folder, scope)
+    return folder
+
+
+def lock_organization_tree(org_id):
+    """조직의 폴더 트리 구조 변경(옮기기·지우기)을 줄 세우는 트랜잭션 advisory lock(확장 D41). 잠금 순서 1번이다(6.1).
+
+    트랜잭션이 끝나면 저절로 풀린다. 키는 조직 id에서 만든 bigint 하나다.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"kh:folder-tree:{org_id}"])
+
+
+def _is_inside(path, ancestor_path):
+    """path가 ancestor_path의 하위(자기 자신 포함)인가. ltree `<@`와 같다."""
+    return path == ancestor_path or path.startswith(ancestor_path + ".")
+
+
+_MOVE_SUBTREE_SQL = """
+UPDATE library_folder
+SET path = %(new_parent)s::ltree || subpath(path, nlevel(%(old)s::ltree) - 1)
+WHERE org_id = %(org)s AND path <@ %(old)s::ltree
+"""
+
+
+@transaction.atomic
+def move_folder(authority, folder_id, new_parent_id):
+    """폴더를 다른 부모 아래로 옮긴다(ORG_ALL만). 하위 경로 갱신은 이 트랜잭션 하나다.
+
+    조직 advisory lock(1번)을 먼저 잡고 원본·대상을 다시 읽어 검사한다(순환 거절은 `NOT 대상.path <@ 원본.path`).
+    그 뒤 원본 하위 행을 경로 순서로 잠그고(2번) 경로를 한 번에 바꾼다.
+    """
+    _require_org_all(authority)
+    lock_organization_tree(authority.org_id)
+    source = _lock_live_folder(authority.org_id, folder_id)
+    _refuse_root(source, "/folder_id")
+    target = _lock_live_folder(authority.org_id, new_parent_id)
+    if _is_inside(target.path, source.path):
+        raise InvalidInput([{"field": "/new_parent_id", "message": "자기 자신이나 하위 폴더로 옮길 수 없습니다."}])
+    if target.id == source.parent_id:
+        return source
+    if _same_name_exists(source.org_id, target.id, source.name):
+        raise ProblemError("FOLDER_NAME_CONFLICT")
+
+    list(
+        Folder.objects.select_for_update()
+        .filter(org_id=source.org_id, path__descendant_of=source.path)
+        .order_by("path")
+        .values_list("id", flat=True)
+    )
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                _MOVE_SUBTREE_SQL, {"new_parent": target.path, "old": source.path, "org": str(source.org_id)}
+            )
+            Folder.objects.filter(id=source.id).update(parent_id=target.id)
+    except IntegrityError as exc:
+        if _name_conflict(exc):
+            raise ProblemError("FOLDER_NAME_CONFLICT") from exc
+        raise
+    source.refresh_from_db()
+    return source
+
+
+@transaction.atomic
+def delete_folder(authority, folder_id):
+    """빈 폴더만 소프트 삭제한다(ORG_ALL만). 비어 있지 않으면 하위 폴더 수와 문서 수를 알려 주고 거절한다(확장 D26).
+
+    ORG_ALL만 지우므로 수가 숨은 문서를 드러내지 않는다. 폴더 행을 잠근 뒤 센다. 같은 폴더 아래 만들기는 그 행을 잠그므로
+    세는 동안 새 하위가 끼어들지 못하고, 이미 끼어든 것은 커밋된 뒤라 세어진다.
+    """
+    _require_org_all(authority)
+    lock_organization_tree(authority.org_id)
+    folder = _lock_live_folder(authority.org_id, folder_id)
+    _refuse_root(folder, "/folder_id")
+    child_folder_count = Folder.objects.filter(org_id=folder.org_id, parent_id=folder.id, deleted_at__isnull=True).count()
+    document_count = occupancy.count_documents(folder.org_id, folder.id)
+    if child_folder_count or document_count:
+        raise ProblemError(
+            "FOLDER_NOT_EMPTY", extra={"child_folder_count": child_folder_count, "document_count": document_count}
+        )
+    folder.deleted_at = timezone.now()
+    folder.save(update_fields=["deleted_at"])
+    return folder
+
+
+@transaction.atomic
+def purge_deleted_folders(org_id):
+    """매일 정리의 폴더 쪽 규칙(시스템 아키텍처 5.6, 8.1). 문서의 물리 정리가 끝난 뒤에 부른다.
+
+    소프트 삭제 폴더 중 문서가 하나도 남지 않고 하위 행(소프트 삭제 포함)이 없는 것부터, 하위에서 위로 물리 삭제한다.
+    옮기기·지우기와 같은 조직 advisory lock을 잡는다. 지운 개수를 돌려준다.
+    """
+    lock_organization_tree(org_id)
+    kept = occupancy.folder_ids_with_documents(org_id)
+    total = 0
+    while True:
+        has_child = Folder.objects.filter(parent_id=OuterRef("id"))
+        ids = list(
+            Folder.objects.filter(org_id=org_id, deleted_at__isnull=False)
+            .exclude(id__in=kept)
+            .exclude(Exists(has_child))
+            .values_list("id", flat=True)
+        )
+        if not ids:
+            return total
+        FolderDepartment.objects.filter(org_id=org_id, folder_id__in=ids).delete()
+        Folder.objects.filter(org_id=org_id, id__in=ids).delete()
+        total += len(ids)
