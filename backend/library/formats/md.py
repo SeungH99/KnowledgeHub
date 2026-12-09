@@ -15,7 +15,8 @@ def _inline_text(token):
     for child in token.children or []:
         if child.type in ("text", "code_inline"):
             parts.append(child.content)
-        elif child.type in ("softbreak", "hardbreak"):
+        elif child.type in ("softbreak", "hardbreak", "html_inline"):
+            # 인라인 HTML 태그(<br>, <b> 등)는 글자로 남기지 않고 낱말 사이를 띄운다(승인<br>반려가 승인반려로 붙지 않게).
             parts.append(" ")
         elif child.type == "image":
             parts.append(child.content)
@@ -23,7 +24,7 @@ def _inline_text(token):
 
 
 def _lines_of(span):
-    """목록·인용문의 인라인마다 한 줄. 표는 행마다 한 줄(칸은 ` | `로 잇는다)."""
+    """목록·인용문의 인라인과 코드 블록 줄마다 한 줄, 원문 HTML 블록은 글자 한 줄. 표는 행마다 한 줄(칸은 ` | `로 잇는다)."""
     lines, row = [], None
     for token in span:
         if token.type == "tr_open":
@@ -36,6 +37,12 @@ def _lines_of(span):
             if row is not None:
                 row.append(text)
             elif text:
+                lines.append(text)
+        elif row is None and token.type in ("fence", "code_block"):
+            lines.extend(line for line in token.content.strip("\n").split("\n") if line.strip())
+        elif row is None and token.type == "html_block":
+            text = " ".join(token.content.split())
+            if text:
                 lines.append(text)
     return "\n".join(line for line in lines if line.strip(" |"))
 

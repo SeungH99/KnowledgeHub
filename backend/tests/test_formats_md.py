@@ -159,3 +159,33 @@ def test_many_sections_still_have_unique_anchors(tmp_path, size):
     assert len(blocks) == 2 * size
     assert len({locator.anchor(b.locator) for b in blocks}) == 2 * size
     assert isinstance(blocks[0], Block)
+
+
+def test_fenced_code_inside_a_list_item_keeps_its_lines(tmp_path):
+    blocks = parse_text(tmp_path, "- 항목\n\n  ```\n  x = 1\n  y = 2\n  ```\n\n- 둘째\n")
+
+    assert [b.text for b in blocks] == ["항목\nx = 1\ny = 2\n둘째"]
+
+
+def test_code_inside_a_blockquote_keeps_its_lines(tmp_path):
+    fenced = parse_text(tmp_path, "> 설명\n>\n> ```\n> z = 3\n> ```\n")
+    indented = parse_text(tmp_path, ">     들여쓴 코드\n")
+
+    assert [b.text for b in fenced] == ["설명\nz = 3"]
+    assert [b.text for b in indented] == ["들여쓴 코드"]
+
+
+def test_html_block_inside_a_quote_or_list_is_plain_text_never_interpreted(tmp_path):
+    quoted = parse_text(tmp_path, "> <div onclick=\"x()\">인용 속 HTML</div>\n")
+    listed = parse_text(tmp_path, "- 항목\n\n  <script>alert(1)</script>\n")
+
+    assert quoted[0].text == '<div onclick="x()">인용 속 HTML</div>'
+    assert "<script>alert(1)</script>" in listed[0].text
+    html = md.to_html(quoted + listed)
+    assert "<script" not in html and "<div" not in html
+
+
+def test_inline_html_tags_separate_words_instead_of_joining_them(tmp_path):
+    blocks = parse_text(tmp_path, "승인<br>반려 그리고 <b>굵게</b> 끝\n")
+
+    assert blocks[0].text == "승인 반려 그리고 굵게 끝"
