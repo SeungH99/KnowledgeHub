@@ -110,12 +110,8 @@ PROBLEMS = {
 UNAUTHORIZED_CHALLENGE = "Session"
 
 
-def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
-    """RFC 9457 문제 응답을 만든다.
-
-    extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
-    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
-    """
+def problem_body(request, code, *, errors=None, extra=None, status=None):
+    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다."""
     default_status, title, detail, recovery = PROBLEMS[code]
     status = status or default_status
     body = {
@@ -135,6 +131,16 @@ def problem_response(request, code, *, errors=None, extra=None, headers=None, st
         if clash:
             raise ValueError(f"extra는 기본 필드를 덮어쓸 수 없습니다: {sorted(clash)}")
         body.update(extra)
+    return status, body
+
+
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
+    """RFC 9457 문제 응답을 만든다.
+
+    extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
+    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
+    """
+    status, body = problem_body(request, code, errors=errors, extra=extra, status=status)
     headers = dict(headers or {})
     if status == 401:
         headers["WWW-Authenticate"] = UNAUTHORIZED_CHALLENGE

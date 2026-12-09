@@ -1,7 +1,7 @@
 """멱등 요청 서비스. SmartFlow ERP의 idempotency/service.py를 복사해 고쳤다(D1-AUTH). 라이브러리 쓰기 전부가 쓴다(API 명세서 8절).
 
-ERP와 다른 점: 202 응답도 저장하고 재생한다(리뷰어 C-1). 업무 409를 저장하는 DeterministicConflict는 KH에 해당하는 코드가
-아직 없어 뺐다(DOCUMENT_STATE_CONFLICT 등이 생기는 이슈에서 더한다).
+ERP와 다른 점: 202 응답도 저장하고 재생한다(리뷰어 C-1). 업무 409(work()가 올린 상태 409의 ProblemError, 예: FOLDER_NAME_CONFLICT,
+FOLDER_NOT_EMPTY)는 ERP의 DeterministicConflict처럼 저장하고 같은 키 재전송에 그대로 재생한다.
 
 뷰가 부르는 순서:
 
@@ -21,7 +21,9 @@ run_idempotent는 쓰기 트랜잭션 하나를 열고 다음 순서로 처리�
 2. 없으면 키 행을 INSERT로 선점한다. 동시에 같은 키가 오면 두 번째는 유일 인덱스에서 첫 요청이 끝나기를
    기다리고, 첫 요청이 커밋하면 IntegrityError를 받아 저장된 행을 다시 읽어 재생한다.
 3. work()를 세이브포인트 안에서 실행한다. (상태, 본문)을 돌려주면 같은 행에 저장하고 함께 커밋한다.
-4. 그 밖의 예외(입력 오류 400, 404, 예기치 않은 오류, 잠금 시간 초과)는 키 행까지 전부 롤백된다.
+4. work()가 상태 409의 ProblemError를 올리면 work()의 변경만 롤백하고 키 행에는 409 문제 본문을 저장해 커밋한다. 재전송은 그 409를 재생한다
+   (거절 시점의 상태로 정해진 답이다. 원인이 사라진 뒤에도 같은 키는 같은 답이고 새 의도는 새 키로 보낸다).
+5. 그 밖의 예외(입력 오류 400, 403, 404, 예기치 않은 오류, 잠금 시간 초과)는 키 행까지 전부 롤백된다.
    이 요청들은 저장되지 않으므로 같은 키로 다시 보내면 새 요청으로 처리된다.
 
 권한(멤버십, 역할)은 호출하는 뷰의 OrganizationScopedMixin이 이 서비스보다 먼저 확인한다. 재생도 그 뒤에
@@ -35,8 +37,8 @@ from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.http import JsonResponse
 
-from config.api_exceptions import InvalidInput
-from config.problems import problem_response
+from config.api_exceptions import InvalidInput, ProblemError
+from config.problems import PROBLEMS, problem_body, problem_response
 from config.query_params import parse_uuid
 from idempotency.models import STORED_STATUSES, IdempotencyRecord
 
@@ -85,7 +87,11 @@ def _replay(request, record, request_hash):
     if record.response_status is None:
         # 선점한 트랜잭션 밖에서는 빈 응답 열이 보이지 않아야 한다. 보이면 저장 계약 위반이다.
         raise RuntimeError("멱등 기록에 저장된 응답이 없습니다.")
-    return _json_response(record.response_status, record.response_body)
+    response_body = record.response_body
+    if record.response_status == 409 and "request_id" in response_body:
+        # 저장된 문제 본문의 request_id는 첫 요청의 것이다. 재생 응답은 지금 요청의 ID를 가져야 로그와 맞는다.
+        response_body = {**response_body, "request_id": request.request_id}
+    return _json_response(record.response_status, response_body)
 
 
 def run_idempotent(request, *, key, membership, operation, target_key, canonical, work):
@@ -115,8 +121,13 @@ def run_idempotent(request, *, key, membership, operation, target_key, canonical
         # 잠금 대기 제한은 키를 선점한 뒤에 건다. 같은 키의 재시도는 첫 요청이 끝날 때까지 기다렸다가
         # 재생해야 하므로 키 선점 대기에는 이 제한을 적용하지 않는다.
         set_write_lock_timeout()
-        with transaction.atomic():
-            status, body = work()
+        try:
+            with transaction.atomic():
+                status, body = work()
+        except ProblemError as exc:
+            if PROBLEMS[exc.problem_code][0] != 409:
+                raise
+            status, body = problem_body(request, exc.problem_code, extra=exc.extra)
 
         if status not in STORED_STATUSES:
             raise ValueError(f"저장할 수 없는 응답 상태입니다: {status}")

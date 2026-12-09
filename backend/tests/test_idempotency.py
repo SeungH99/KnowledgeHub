@@ -173,6 +173,57 @@ def test_rejected_work_stores_nothing_and_the_key_can_be_used_again(admin):
     assert Department.objects.filter(org=org).count() == 1  # 거절된 시도의 부수 효과는 되돌려졌다
 
 
+def test_a_business_409_is_stored_and_replayed_without_running_the_work_again(admin):
+    org, _, client = admin
+    key = uuid.uuid4()
+
+    first = accept(client, org, key, **{"X-Work-Fail": "conflict"})
+    # 같은 키로 다시 보내면 일이 이제 성공할 수 있어도 저장된 409를 그대로 재생한다.
+    second = accept(client, org, key)
+
+    assert first.status_code == second.status_code == 409
+    assert first["Content-Type"] == second["Content-Type"] == "application/problem+json"
+    assert body(first)["code"] == body(second)["code"] == "FOLDER_NAME_CONFLICT"
+    assert len(scoped_urls.WORK_LOG) == 1
+    assert Department.objects.filter(org=org).count() == 0  # 거절된 시도의 부수 효과는 되돌려졌다
+    record = IdempotencyRecord.objects.get(key=key)
+    assert (record.response_status, record.response_body["code"]) == (409, "FOLDER_NAME_CONFLICT")
+
+
+def test_a_replayed_409_carries_the_current_request_id(admin):
+    org, _, client = admin
+    key = uuid.uuid4()
+    first = accept(client, org, key, **{"X-Work-Fail": "conflict"})
+
+    second = accept(client, org, key)
+
+    assert body(first)["request_id"] == first["X-Request-ID"]
+    assert body(second)["request_id"] == second["X-Request-ID"] != first["X-Request-ID"]
+
+
+def test_a_stored_409_replays_only_for_the_same_request(admin):
+    org, _, client = admin
+    key = uuid.uuid4()
+    accept(client, org, key, **{"X-Work-Fail": "conflict"}, name="첫째")
+
+    other = accept(client, org, key, name="다른 내용")
+
+    assert other.status_code == 409
+    assert body(other)["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+
+def test_other_business_errors_are_still_not_stored(admin):
+    org, _, client = admin
+    key = uuid.uuid4()
+
+    rejected = accept(client, org, key, **{"X-Work-Fail": "forbidden"})
+    retry = accept(client, org, key)
+
+    assert rejected.status_code == 403
+    assert retry.status_code == 202
+    assert IdempotencyRecord.objects.filter(key=key).count() == 1
+
+
 def test_a_replay_after_the_membership_is_revoked_is_not_served(admin):
     from django.utils import timezone
 

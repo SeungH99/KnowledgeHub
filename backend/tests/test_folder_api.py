@@ -516,3 +516,40 @@ def test_a_folder_response_never_contains_the_path(org, root, boss):
 
     assert "path" not in body(response)
     assert "path" not in body(boss.get(folders_url(org)))["results"][0]
+
+
+# --- 업무 409의 멱등 재생 ---
+
+
+def test_a_stored_name_conflict_is_replayed_even_after_the_clash_is_gone(org, root, boss):
+    blocker = Folder.objects.get(id=body(create(boss, org, root, "겹치는 이름"))["id"])
+    key = uuid.uuid4()
+    payload = {"parent_id": str(root.id), "name": "겹치는 이름"}
+    first = send(boss, "post", folders_url(org), payload, key=key)
+    send(boss, "delete", folders_url(org, f"{blocker.id}/"))  # 충돌 원인을 치운다
+
+    again = send(boss, "post", folders_url(org), payload, key=key)
+
+    assert (first.status_code, again.status_code) == (409, 409)
+    assert body(again)["code"] == "FOLDER_NAME_CONFLICT"
+    assert Folder.objects.filter(org=org, name="겹치는 이름", deleted_at__isnull=True).count() == 0
+    # 새 키로 보내면 새 요청이다.
+    assert send(boss, "post", folders_url(org), payload).status_code == 201
+
+
+def test_a_stored_folder_not_empty_is_replayed_even_after_the_folder_is_emptied(org, root, boss):
+    folder = Folder.objects.get(id=body(create(boss, org, root, "내용 있음"))["id"])
+    child = Folder.objects.get(id=body(create(boss, org, folder, "하위"))["id"])
+    key = uuid.uuid4()
+    first = send(boss, "delete", folders_url(org, f"{folder.id}/"), key=key)
+    send(boss, "delete", folders_url(org, f"{child.id}/"))  # 비운다
+
+    again = send(boss, "delete", folders_url(org, f"{folder.id}/"), key=key)
+
+    assert (first.status_code, again.status_code) == (409, 409)
+    assert body(again)["code"] == "FOLDER_NOT_EMPTY"
+    assert (body(again)["child_folder_count"], body(again)["document_count"]) == (1, 0)
+    folder.refresh_from_db()
+    assert folder.deleted_at is None
+    # 새 키로 보내면 이제 지워진다.
+    assert send(boss, "delete", folders_url(org, f"{folder.id}/")).status_code == 200
