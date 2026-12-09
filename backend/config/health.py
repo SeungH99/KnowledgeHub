@@ -31,7 +31,7 @@ def ready(request):
         missing = missing_extensions()
         unapplied = has_unapplied_migrations()
     except DatabaseError:
-        checks = {"database": "unavailable", "migrations": "unknown", "extensions": {"missing": []}}
+        checks = {"database": "unavailable", "migrations": "unknown", "extensions": "unknown"}
         return JsonResponse({"status": "unavailable", "checks": checks}, status=503)
     if unapplied:
         checks["migrations"] = "unapplied"

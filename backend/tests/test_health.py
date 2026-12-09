@@ -63,7 +63,12 @@ def test_ready_returns_503_when_database_is_unreachable(client, monkeypatch):
     response = client.get(READY_URL)
 
     assert response.status_code == 503
-    assert response.json()["checks"]["database"] == "unavailable"
+    # DB를 못 읽으면 나머지 점검은 하지 못한 것이다. 확장이 모두 있다고 오해하게 하지 않으려고 모양을 문자열로 통일한다.
+    assert response.json()["checks"] == {
+        "database": "unavailable",
+        "migrations": "unknown",
+        "extensions": "unknown",
+    }
 
 
 def test_ready_rejects_unsafe_methods(client):
