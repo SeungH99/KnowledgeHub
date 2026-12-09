@@ -7,8 +7,9 @@ import weakref
 
 import pdfplumber.page
 import pytest
+from django.conf import settings
 
-from library.formats import consistency, locator, pdf, sanitize
+from library.formats import consistency, errors, locator, pdf, sanitize
 from tests import format_samples
 
 PAGE_WIDTH, PAGE_HEIGHT = 595.28, 841.89
@@ -126,3 +127,59 @@ def test_page_objects_are_released_after_each_page(tmp_path, monkeypatch):
 
     assert len(alive_counts) == 12
     assert max(alive_counts) <= 1, f"앞선 쪽 객체가 살아 있다: {alive_counts}"
+
+
+def count_parsed_pages(monkeypatch):
+    original = pdfplumber.page.Page.extract_text_lines
+    calls = []
+
+    def spy(self, *args, **kwargs):
+        calls.append(self.page_number)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pdfplumber.page.Page, "extract_text_lines", spy)
+    return calls
+
+
+def test_a_pdf_over_the_page_limit_fails_with_pdf_page_limit_before_any_page_is_parsed(tmp_path, monkeypatch):
+    path = tmp_path / "백한쪽.pdf"
+    format_samples.make_simple_pdf(path, [["쪽 글자"]] * (settings.PDF_MAX_PAGES + 1))
+    calls = count_parsed_pages(monkeypatch)
+
+    with pytest.raises(errors.PdfPageLimitExceeded) as caught:
+        pdf.parse(path)
+
+    assert caught.value.code == "PDF_PAGE_LIMIT"
+    assert caught.value.next_action == "REPLACE_FILE"
+    assert calls == []
+
+
+def test_a_pdf_at_exactly_the_page_limit_is_parsed_in_full(tmp_path, monkeypatch):
+    path = tmp_path / "백쪽.pdf"
+    format_samples.make_simple_pdf(path, [["쪽 글자"]] * settings.PDF_MAX_PAGES)
+    calls = count_parsed_pages(monkeypatch)
+
+    blocks = pdf.parse(path)
+
+    assert len(calls) == settings.PDF_MAX_PAGES
+    assert len(blocks) == settings.PDF_MAX_PAGES
+
+
+def test_the_page_limit_follows_the_setting(tmp_path, settings):
+    settings.PDF_MAX_PAGES = 2
+    path = tmp_path / "세쪽.pdf"
+    format_samples.make_simple_pdf(path, [["가"], ["나"], ["다"]])
+
+    with pytest.raises(errors.PdfPageLimitExceeded):
+        pdf.parse(path)
+
+
+def test_the_page_limit_failure_also_stops_the_pipeline(tmp_path, settings):
+    from library.formats import pipeline
+
+    settings.PDF_MAX_PAGES = 1
+    path = tmp_path / "두쪽.pdf"
+    format_samples.make_simple_pdf(path, [["가"], ["나"]])
+
+    with pytest.raises(errors.PdfPageLimitExceeded):
+        pipeline.process("pdf", path)

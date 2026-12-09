@@ -4,11 +4,15 @@ page는 1부터인 PDF 쪽 번호, para는 쪽 안 1부터 순번, bbox는 문�
 pdfplumber의 x0, top, x1, bottom과 같다. pdf.js 좌표(왼쪽 아래 원점)로의 변환은 뷰어가 쪽 높이로 한다).
 """
 
+import itertools
 import statistics
 
 import pdfplumber
+from django.conf import settings
+from pdfminer.pdfpage import PDFPage
 
 from library.formats.blocks import Block, render_blocks
+from library.formats.errors import PdfPageLimitExceeded
 
 # 같은 문단으로 묶을 줄 간격의 한계: 쪽 안 줄 간격 중앙값의 몇 배까지인가(0단계 스파이크 값).
 PARAGRAPH_GAP_RATIO = 1.35
@@ -48,9 +52,17 @@ def _page_blocks(page, number):
     return blocks
 
 
+def _check_page_limit(document):
+    """쪽 수가 PDF_MAX_PAGES를 넘으면 한 쪽도 읽기 전에 실패한다. 한도보다 한 쪽만 더 세고 멈추므로 쪽이 수만 개인 파일도 싸게 걸러진다."""
+    limit = settings.PDF_MAX_PAGES
+    if sum(1 for _ in itertools.islice(PDFPage.create_pages(document.doc), limit + 1)) > limit:
+        raise PdfPageLimitExceeded(f"PDF 쪽 수가 한도 {limit}쪽을 넘었습니다.")
+
+
 def parse(path):
     blocks = []
     with pdfplumber.open(path) as document:
+        _check_page_limit(document)
         pages = document.pages
         for number in range(1, len(pages) + 1):
             page = pages[number - 1]

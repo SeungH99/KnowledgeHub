@@ -4,7 +4,7 @@ import html
 
 import pytest
 
-from library.formats import consistency, locator, sanitize
+from library.formats import consistency, errors, locator, sanitize
 from library.formats.blocks import Block
 
 
@@ -99,3 +99,11 @@ def test_a_sanitizer_that_dropped_data_loc_is_caught():
 
 def test_the_sanitized_output_of_the_real_allow_list_matches():
     consistency.check_locators_match(BLOCKS, sanitize.sanitize_html(GOOD_HTML))
+
+
+def test_locator_mismatch_is_a_job_failure_that_asks_the_operator():
+    with pytest.raises(errors.JobFailure) as caught:
+        consistency.check_locators_match(BLOCKS, "")
+
+    assert caught.value.code == "LOCATOR_MISMATCH"
+    assert caught.value.next_action == "CONTACT_OPERATOR"

@@ -8,14 +8,16 @@ from collections import Counter
 from html.parser import HTMLParser
 
 from library.formats import locator
+from library.formats.errors import JobFailure
 
 CODE = "LOCATOR_MISMATCH"
 
 
-class LocatorMismatch(Exception):
+class LocatorMismatch(JobFailure):
     """파싱 locator 집합과 저장 HTML의 data-loc 집합이 다르다. 작업 실패 코드는 `code`다."""
 
     code = CODE
+    next_action = "CONTACT_OPERATOR"
 
     def __init__(self, missing, extra, invalid, duplicated):
         self.missing = missing  # 블록에는 있는데 HTML에 없는 앵커
