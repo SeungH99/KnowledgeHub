@@ -298,3 +298,32 @@ def test_mixed_folder_operations_from_many_connections_neither_deadlock_nor_brea
 
     assert failures == []
     assert path_violations(org.id) == (0, 0, 0)
+
+
+# --- HTTP 경로에서도 같다(세션 둘, 서로 다른 멱등 키) ---
+
+
+def test_two_http_creates_of_the_same_name_give_one_201_and_one_409(org, root, admin):
+    import json
+
+    from tests.api_client import csrf_token, logged_in_client
+
+    make_admin(org, username="http-boss")
+    clients = [logged_in_client("http-boss"), logged_in_client("http-boss")]
+    tokens = [csrf_token(client) for client in clients]
+    url = f"/api/v1/organizations/{org.id}/folders/"
+
+    def send(client, token):
+        return lambda: client.post(
+            url,
+            data=json.dumps({"parent_id": str(root.id), "name": "동시 HTTP"}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        ).status_code
+
+    results = run_together([send(client, token) for client, token in zip(clients, tokens)])
+
+    assert sorted(value for _, value in results) == [201, 409]
+    assert Folder.objects.filter(org=org, parent=root, name="동시 HTTP").count() == 1
+    assert path_violations(org.id) == (0, 0, 0)
