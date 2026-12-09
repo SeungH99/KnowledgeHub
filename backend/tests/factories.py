@@ -44,3 +44,17 @@ def make_folder(org, parent=None, name=None, visibility="ORG", created_by_user=N
         visibility=visibility,
         created_by_user=created_by_user,
     )
+
+
+def make_admin(org, department=None, *departments, username=None):
+    """ADMIN 멤버십과 관리 범위를 만든다. 부서를 주지 않으면 ORG_ALL, 주면 그 부서들의 DEPARTMENT 범위다."""
+    from organizations.models import AdminScope, ScopeType
+
+    user = make_user(username)
+    membership = make_membership(org, user, Role.ADMIN)
+    if department is None:
+        AdminScope.objects.create(org=org, user=user, scope_type=ScopeType.ORG_ALL)
+    else:
+        for item in (department, *departments):
+            AdminScope.objects.create(org=org, user=user, scope_type=ScopeType.DEPARTMENT, department=item)
+    return membership
