@@ -175,8 +175,11 @@ def parse(path):
         for number in range(1, len(pages) + 1):
             page = pages[number - 1]
             blocks.extend(_page_blocks(page, number))
-            # pdfplumber는 Page 객체에 글자·줄 같은 캐시를 매단다. flush_cache()만으로는 안 풀려서 300쪽에 857 MiB가 되고,
-            # 목록의 참조를 끊으면 80 MiB다(0단계 측정 기록 2절). 처리한 쪽은 목록에서 버린다.
+            # pdfplumber는 Page 객체에 글자·낱말 캐시를 매단다. 처리한 쪽은 캐시를 비우고 목록에서 버린다(0단계 구현 규칙).
+            # 메모리 수치(같은 표기로 README, tests/test_formats_pdf_memory.py에도 있다):
+            #   0단계 측정 기록 2절(extract_text_lines, 300쪽): 쪽 객체 버림 80 MiB, flush_cache()만 857 MiB, 정리 없음 1,365 MiB.
+            #   이 구현(extract_words, 이슈 4가 합성 100쪽의 VmHWM으로 다시 잼): 버림 51.2 MiB, flush_cache()만 51.2 MiB, 정리 없음 449.1 MiB.
+            # 이 구현에서는 flush_cache()만으로도 100쪽 51 MiB라 버림의 효과는 메모리 시험이 아니라 쪽 객체 생존 시험이 막는다.
             page.flush_cache()
             pages[number - 1] = None
             del page
