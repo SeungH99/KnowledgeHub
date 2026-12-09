@@ -50,11 +50,40 @@ describe("buildThemeCss: DS tokens.json -> Tailwind theme", () => {
     expect(declarations.get("--radius-sm")).toBe("4px");
     expect(declarations.get("--radius-md")).toBe("6px");
     expect(declarations.get("--radius-lg")).toBe("8px");
-    expect(declarations.get("--spacing-xs")).toBe("4px");
-    expect(declarations.get("--spacing-2xl")).toBe("48px");
+    expect(declarations.get("--spacing-space-xs")).toBe("4px");
+    expect(declarations.get("--spacing-space-2xl")).toBe("48px");
     expect(declarations.get("--shadow-raised")).toBe("0 1px 2px rgba(15, 23, 42, 0.06)");
     expect(declarations.get("--shadow-sheet")).toBe("-8px 0 24px rgba(15, 23, 42, 0.18)");
     expect(declarations.get("--shadow-drawer")).toBe("8px 0 24px rgba(15, 23, 42, 0.18)");
+  });
+
+  it("never emits a --spacing-* name that Tailwind also uses as a container size (max-w-lg, w-md ...)", () => {
+    const containerNames = ["3xs", "2xs", "xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl"];
+    for (const name of containerNames) {
+      expect(declarations.has(`--spacing-${name}`), `--spacing-${name}`).toBe(false);
+    }
+  });
+
+  it("keeps Tailwind-standard radius and shadow steps that shadcn/ui uses, mapped to the nearest DS value", () => {
+    expect(declarations.get("--radius-xs")).toBe("4px");
+    expect(declarations.get("--radius-xl")).toBe("8px");
+    expect(declarations.get("--radius-2xl")).toBe("8px");
+    expect(declarations.get("--shadow-2xs")).toBe("0 1px 2px rgba(15, 23, 42, 0.06)");
+    expect(declarations.get("--shadow-xs")).toBe("0 1px 2px rgba(15, 23, 42, 0.06)");
+    expect(declarations.get("--shadow-sm")).toBe("0 1px 2px rgba(15, 23, 42, 0.06)");
+    expect(declarations.get("--shadow-md")).toBe("0 1px 2px rgba(15, 23, 42, 0.06)");
+    expect(declarations.get("--shadow-lg")).toBe("-8px 0 24px rgba(15, 23, 42, 0.18)");
+    expect(declarations.get("--shadow-xl")).toBe("-8px 0 24px rgba(15, 23, 42, 0.18)");
+    expect(declarations.get("--shadow-2xl")).toBe("-8px 0 24px rgba(15, 23, 42, 0.18)");
+  });
+
+  it("adds black next to the DS white (bg-black/50 overlays)", () => {
+    expect(declarations.get("--color-black")).toBe("#000000");
+    expect(declarations.get("--color-white")).toBe("#ffffff");
+  });
+
+  it("does not claim the default palette is gone when it only keeps the DS-aligned parts", () => {
+    expect(css).not.toContain("DS 토큰만 쓴다");
   });
 
   it("maps all size tokens including the five new explorer tokens", () => {

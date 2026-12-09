@@ -1,6 +1,7 @@
 /* 자동 생성 파일이다. 고치지 않는다. `npm run theme`이 src/design/tokens.json에서 만든다. */
 @theme {
-  /* 기본 팔레트, 모서리, 그림자, 서체는 끄고 DS 토큰만 쓴다. 글자 크기와 간격 기본값은 shadcn/ui가 쓰므로 둔다. */
+  /* 기본 팔레트, 모서리, 그림자, 서체 기본값은 끄고 DS 값으로 채운다. DS에 없는 표준 단계(rounded-xl, shadow-lg 등)는 가장 가까운 DS 값으로 잇는다. */
+  /* 글자 크기와 container 크기(max-w-lg 등) 기본값은 shadcn/ui가 쓰므로 그대로 둔다. */
   --color-*: initial;
   --radius-*: initial;
   --shadow-*: initial;
@@ -59,6 +60,7 @@
   --color-danger-text: #b91c1c;
   --color-focus: #2563eb;
   --color-scrim: rgba(15, 23, 42, 0.4);
+  --color-black: #000000;
 
   /* shadcn/ui 의미 색 별칭 */
   --color-foreground: #1e293b;
@@ -113,14 +115,14 @@
   --text-code--line-height: 1.7;
   --text-code--font-weight: 400;
 
-  /* 간격: p-md, gap-lg 등 */
-  --spacing-xs: 4px;
-  --spacing-sm: 8px;
-  --spacing-md: 12px;
-  --spacing-base: 16px;
-  --spacing-lg: 24px;
-  --spacing-xl: 32px;
-  --spacing-2xl: 48px;
+  /* 간격: p-space-md, gap-space-lg 등 */
+  --spacing-space-xs: 4px;
+  --spacing-space-sm: 8px;
+  --spacing-space-md: 12px;
+  --spacing-space-base: 16px;
+  --spacing-space-lg: 24px;
+  --spacing-space-xl: 32px;
+  --spacing-space-2xl: 48px;
 
   /* 크기: w-tree-width, h-tree-row-height, min-h-touch-target 등 */
   --spacing-sidebar-width: 256px;
@@ -139,9 +141,20 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
+  --radius-xs: 4px;
+  --radius-xl: 8px;
+  --radius-2xl: 8px;
+  --radius-3xl: 8px;
 
   /* 그림자 */
   --shadow-raised: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-sheet: -8px 0 24px rgba(15, 23, 42, 0.18);
   --shadow-drawer: 8px 0 24px rgba(15, 23, 42, 0.18);
+  --shadow-2xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-lg: -8px 0 24px rgba(15, 23, 42, 0.18);
+  --shadow-xl: -8px 0 24px rgba(15, 23, 42, 0.18);
+  --shadow-2xl: -8px 0 24px rgba(15, 23, 42, 0.18);
 }

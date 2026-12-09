@@ -37,7 +37,22 @@ export const SHADCN_COLOR_ALIASES: Record<string, string> = {
   ring: "focus",
 };
 
-const ALIAS = /^\{([^}]+)\}$/;
+// shadcn/ui가 쓰는 Tailwind 표준 단계 중 DS에 없는 것은 가장 가까운 DS 값으로 잇는다. 기본값을 끄면 rounded-xl, shadow-lg 같은 클래스가 조용히 사라진다.
+// 그림자: xs~md는 가벼운 입력창·팝업 그림자(raised), lg 이상은 대화상자·시트 그림자(sheet)다(DS shadow 사용처).
+const RADIUS_ALIASES: Record<string, string> = { xs: "radius-sm", xl: "radius-lg", "2xl": "radius-lg", "3xl": "radius-lg" };
+const SHADOW_ALIASES: Record<string, string> = {
+  "2xs": "shadow-raised",
+  xs: "shadow-raised",
+  sm: "shadow-raised",
+  md: "shadow-raised",
+  lg: "shadow-sheet",
+  xl: "shadow-sheet",
+  "2xl": "shadow-sheet",
+};
+// DS에 없는 순수 검정. 대화상자 배경막(bg-black/50) 같은 shadcn 클래스가 쓴다.
+const BLACK = "#000000";
+
+const ALIAS =/^\{([^}]+)\}$/;
 
 function resolveColors(tokens: NamedValue[]): Map<string, string> {
   const byName = new Map(tokens.map((token) => [token.name, token.value]));
@@ -57,8 +72,10 @@ function resolveColors(tokens: NamedValue[]): Map<string, string> {
   return resolved;
 }
 
-function stripPrefix(name: string, prefix: string): string {
-  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+function mustGet(map: Map<string, string>, name: string): string {
+  const value = map.get(name);
+  if (value === undefined) throw new Error(`Unknown DS token "${name}" in alias table`);
+  return value;
 }
 
 export function buildThemeCss(tokens: DesignTokens): string {
@@ -66,7 +83,8 @@ export function buildThemeCss(tokens: DesignTokens): string {
   const lines: string[] = [];
   const decl = (name: string, value: string | number) => lines.push(`  ${name}: ${value};`);
 
-  lines.push("  /* 기본 팔레트, 모서리, 그림자, 서체는 끄고 DS 토큰만 쓴다. 글자 크기와 간격 기본값은 shadcn/ui가 쓰므로 둔다. */");
+  lines.push("  /* 기본 팔레트, 모서리, 그림자, 서체 기본값은 끄고 DS 값으로 채운다. DS에 없는 표준 단계(rounded-xl, shadow-lg 등)는 가장 가까운 DS 값으로 잇는다. */");
+  lines.push("  /* 글자 크기와 container 크기(max-w-lg 등) 기본값은 shadcn/ui가 쓰므로 그대로 둔다. */");
   decl("--color-*", "initial");
   decl("--radius-*", "initial");
   decl("--shadow-*", "initial");
@@ -74,6 +92,8 @@ export function buildThemeCss(tokens: DesignTokens): string {
 
   lines.push("", "  /* 색 */");
   for (const [name, value] of colors) decl(`--color-${name}`, value);
+
+  decl("--color-black", BLACK);
 
   lines.push("", "  /* shadcn/ui 의미 색 별칭 */");
   for (const [alias, target] of Object.entries(SHADCN_COLOR_ALIASES)) {
@@ -95,17 +115,22 @@ export function buildThemeCss(tokens: DesignTokens): string {
     }
   }
 
-  lines.push("", "  /* 간격: p-md, gap-lg 등 */");
-  for (const token of tokens.spacing.tokens) decl(`--spacing-${stripPrefix(token.name, "space-")}`, token.value);
+  // --spacing-lg 같은 이름은 Tailwind가 max-w-lg, w-md 등을 찾을 때 container 크기보다 먼저 잡힌다. DS 토큰 이름 그대로 space- 접두를 둔다.
+  lines.push("", "  /* 간격: p-space-md, gap-space-lg 등 */");
+  for (const token of tokens.spacing.tokens) decl(`--spacing-${token.name}`, token.value);
 
   lines.push("", "  /* 크기: w-tree-width, h-tree-row-height, min-h-touch-target 등 */");
   for (const token of tokens.size.tokens) decl(`--spacing-${token.name}`, token.value);
 
   lines.push("", "  /* 모서리 */");
   for (const token of tokens.radius.tokens) decl(`--${token.name}`, token.value);
+  const radii = new Map(tokens.radius.tokens.map((token) => [token.name, token.value]));
+  for (const [step, target] of Object.entries(RADIUS_ALIASES)) decl(`--radius-${step}`, mustGet(radii, target));
 
   lines.push("", "  /* 그림자 */");
   for (const token of tokens.shadow.tokens) decl(`--${token.name}`, token.value);
+  const shadows = new Map(tokens.shadow.tokens.map((token) => [token.name, token.value]));
+  for (const [step, target] of Object.entries(SHADOW_ALIASES)) decl(`--shadow-${step}`, mustGet(shadows, target));
 
   return [
     "/* 자동 생성 파일이다. 고치지 않는다. `npm run theme`이 src/design/tokens.json에서 만든다. */",
