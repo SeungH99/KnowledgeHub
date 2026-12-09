@@ -10,6 +10,7 @@ COMPOSITE_FKS = {
     "adminscope_org_user_membership_fk",
     "adminscope_org_department_fk",
     "demovisit_org_user_membership_fk",
+    "idempotency_org_user_membership_fk",
 }
 TARGET_KEYS = {"department_org_id_uniq", "demovisit_org_id_uniq"}
 
