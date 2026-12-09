@@ -85,6 +85,25 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 멈추려면 `docker compose down`, 데이터베이스 볼륨까지 지우려면 `docker compose down --volumes`입니다.
 
+### 형식 API와 형식 모듈
+
+`GET /api/v1/organizations/{org_id}/formats/`는 이 배포에 켜진 형식 표를 줍니다. 조직 구성원이면 역할과 상관없이 읽고(`ADMIN`·`MEMBER`·`DEMO`), 응답은 목록 규약(`count`, `next`, `previous`, `results`)입니다. 한 항목은 `format`, `label`, `extensions`, `magic_summary`, `locator_kind`, `viewer`, `edit_grade`, `max_bytes`(업로드 상한), `icon_key`(Lucide 이름)입니다. 켜는 형식은 `KH_ENABLED_FORMATS`(쉼표 구분, 기본 `pdf,md,txt`)로 정하고, 모르는 이름은 설정 오류입니다. `edit_grade` 값 이름(`UPLOAD_ONLY`, `SOURCE_TEXT`, `RICH_TEXT`, `TABLE_VALUES`, `SLIDE_FORM`)은 잠정입니다.
+
+`backend/library/formats/`는 DB 모델이 없는 순수 라이브러리입니다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `registry.py` | 8형식 표(확장자, 위치 종류, 뷰어, 아이콘, 청킹 범위, 매직 바이트). 켜진 형식만 `enabled_formats()`로 나옵니다 |
+| `locator.py` | 위치 종류 5개(`page`, `heading`, `sheet_range`, `slide`, `line`)와 검증기, `data-loc` 앵커 직렬화, `ChunkBlock` CHECK에 쓸 SQL 조각(`LOCATOR_KIND_CHECK_SQL`, `check_sql()`). 위치 종류를 정의하는 곳은 여기 한 곳입니다 |
+| `pdf.py`, `md.py`, `txt.py` | `parse(path)`(정규 블록 + 위치), `to_html(blocks)`(`data-loc` 앵커) |
+| `sanitize.py` | nh3 허용 목록(제목, 문단, 목록, 표, 강조, 코드, 줄바꿈, `http`·`https`·`mailto` 링크, `data-loc`). 스크립트, 이벤트 속성, `style`, iframe, 폼, 이미지는 뺍니다 |
+| `consistency.py` | `check_locators_match()`: 블록 locator 집합 = HTML `data-loc` 집합. 어긋나면 `LocatorMismatch`(작업 실패 코드 `LOCATOR_MISMATCH`) |
+| `chunking.py` | PDF는 한 쪽 안 연속 문단, 나머지는 문서 안 연속 블록. `ordinal`은 0부터, 청크 위치는 첫 블록의 locator |
+| `sniff.py` | 확장자 + 매직 바이트 검사. 어긋나면 415 `FILE_UNSUPPORTED_TYPE`(PDF 확장자는 `PDF_UNSUPPORTED_TYPE`) |
+| `pipeline.py` | `process(format, path)`: parse, to_html, 정화, 정합 검사, 청킹 한 줄(색인 워커가 쓸 자리) |
+
+PDF 파서는 처리한 쪽 객체를 버립니다(`pdf.pages[i] = None`, 0단계 측정 기록 2절). 100쪽 합성 PDF의 최대 상주 메모리(VmHWM)가 약 63 MiB이고, 버리지 않으면 약 296 MiB라서 `tests/test_formats_pdf_memory.py`가 150 MiB 상한으로 막습니다. 시험용 합성 PDF는 `tests/format_samples.py`가 만들고(ReportLab 내장 CJK 글꼴, 가상 회사 새봄유통), 큰 파일은 저장소에 넣지 않습니다. 청크 글자 수 상한 `CHUNK_MAX_CHARS`(800)는 잠정 값이고 이슈 18에서 정합니다.
+
 ### 포트
 
 호스트 포트는 `.env`의 `KH_FRONTEND_PORT`(기본 3300)와 `KH_BACKEND_PORT`(기본 8300)로 바꿉니다. 둘 다 `127.0.0.1`에만 열립니다. 같은 PC에서 SmartFlow ERP Compose(3000, 3100, 80, 443, 8080, 8443)와 함께 띄워도 겹치지 않게 골랐습니다. 데이터베이스 포트는 호스트에 열지 않습니다. 프런트엔드 포트를 바꾸면 `.env`의 `DJANGO_CSRF_TRUSTED_ORIGINS`도 같은 포트로 바꿉니다. 프런트엔드가 `/api/v1/`을 백엔드로 프록시할 때 Host가 `kh-backend:8000`으로 바뀌어서, 브라우저 주소를 신뢰 Origin으로 두지 않으면 POST가 CSRF 검사에서 막힙니다.
@@ -117,7 +136,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
-            library 안 패키지: folders(폴더 모델·서비스·API). 자리만 있는 패키지: documents, formats, viewer, converters, upload_batch
+            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`). 자리만 있는 패키지: documents, viewer, converters, upload_batch
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
 compose.yaml, .github/workflows/ci.yml
