@@ -1,12 +1,16 @@
 """시연 로그인(API 명세서 2절, 시스템 아키텍처 2절, D7, D16): 켜진 배포에서만 있고 꺼진 배포는 404다."""
 
 import runpy
+from io import StringIO
 from pathlib import Path
 
 import pytest
 from django.conf import settings
 from django.contrib.sessions.models import Session
+from django.core.management import call_command
+from django.utils import timezone
 
+from organizations import views
 from organizations.models import DemoVisit, Membership, Role
 from tests.api_client import body, csrf_token, login, new_client, post, session_key
 from tests.factories import make_membership, make_org, make_user
@@ -200,6 +204,48 @@ class TestWhenOn:
         user.is_active = False
         user.save()
         assert demo_login(new_client(), "demo-purchasing").status_code == 404
+
+    def test_a_password_user_left_with_only_a_demo_membership_is_refused(self):
+        # 다른 조직의 ADMIN 멤버십이 철회돼 DEMO만 남은 비밀번호 계정은 체험 계정이 아니다.
+        admin_org, demo_org = make_org(), make_org()
+        user = make_user("former-admin")
+        make_membership(admin_org, user, Role.ADMIN, revoked=True)
+        make_membership(demo_org, user, Role.DEMO)
+        client = new_client()
+
+        response = demo_login(client, "former-admin")
+
+        assert response.status_code == 404
+        assert comparable(response) == comparable(demo_login(client, "nobody-here"))
+        assert DemoVisit.objects.count() == 0
+        assert client.get("/api/v1/auth/session/").status_code == 401
+
+    def test_a_password_user_granted_the_demo_role_by_command_is_refused(self):
+        org, user = make_org(), make_user("hana")
+        call_command("grant_membership", "--org", str(org.id), "--user", "hana", "--role", "DEMO", stdout=StringIO())
+
+        assert user.has_usable_password()
+        assert demo_login(new_client(), "hana").status_code == 404
+        assert DemoVisit.objects.count() == 0
+
+    def test_a_membership_revoked_after_the_account_is_found_is_a_404_not_a_500(self, demo_account, monkeypatch):
+        org, user = demo_account
+        original = views.DemoLogin.find_demo_user
+
+        def find_then_revoke(username):
+            found = original(username)
+            Membership.objects.filter(org=org, user=user).update(revoked_at=timezone.now())
+            return found
+
+        monkeypatch.setattr(views.DemoLogin, "find_demo_user", staticmethod(find_then_revoke))
+        client = new_client()
+
+        response = demo_login(client, "demo-purchasing")
+
+        assert response.status_code == 404
+        assert body(response)["code"] == "NOT_FOUND"
+        assert DemoVisit.objects.count() == 0
+        assert client.get("/api/v1/auth/session/").status_code == 401
 
     @pytest.mark.parametrize("payload", [{}, {"account": 5}, {"account": None}, {"account": ""}])
     def test_a_missing_or_malformed_account_is_invalid_input(self, payload):

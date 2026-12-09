@@ -45,11 +45,11 @@ docker compose up --build --detach --wait --wait-timeout 300
 | `POST /api/v1/auth/login/` | `username`, `password`. 성공하면 세션 ID와 CSRF 토큰이 바뀝니다. 실패는 계정 존재를 알리지 않는 401 |
 | `GET /api/v1/auth/session/` | 로그인한 사용자와 유효한 소속 조직·역할(철회된 소속은 빠집니다) |
 | `POST /api/v1/auth/logout/` | 204. 서버 세션 삭제 |
-| `POST /api/v1/auth/demo-login/` | 체험 계정 로그인. `KH_DEMO_LOGIN_ENABLED=1`인 배포에서만 있고 꺼져 있으면 404입니다. 기본은 꺼짐 |
+| `POST /api/v1/auth/demo-login/` | 체험 계정 로그인. `KH_DEMO_LOGIN_ENABLED=1`인 배포에서만 있고 꺼져 있으면 404입니다. 기본은 꺼짐. 비밀번호가 없는(`set_unusable_password`) 체험 계정만 들어옵니다 |
 
-오류는 RFC 9457 `application/problem+json`이고 모든 응답에 `X-Request-ID`가 있습니다. 조직 업무 API(`/api/v1/organizations/{org_id}/...`)는 다른 조직, 없는 조직, 철회된 멤버십을 모두 같은 404로 답하고, 같은 조직에서 역할이 모자라면 403 `ROLE_REQUIRED`입니다.
+오류는 RFC 9457 `application/problem+json`이고 모든 응답에 `X-Request-ID`가 있습니다. 로그인과 시연 로그인은 IP당 요청 제한이 있고(기본 분당 10회, `KH_LOGIN_RATE`·`KH_DEMO_LOGIN_RATE`), 넘으면 429 `RATE_LIMITED`와 `Retry-After` 헤더로 답합니다. 앞단 프록시 뒤에서는 `KH_NUM_PROXIES`를 프록시 수로 맞춥니다(기본 0은 `X-Forwarded-For`를 믿지 않습니다). 조직 업무 API(`/api/v1/organizations/{org_id}/...`)는 다른 조직, 없는 조직, 철회된 멤버십을 모두 같은 404로 답하고, 같은 조직에서 역할이 모자라면 403 `ROLE_REQUIRED`입니다.
 
-가상 조직과 계정은 관리 명령으로 만듭니다(`.env`의 `DEMO_PASSWORD`가 관리자와 멤버의 비밀번호가 됩니다. 몇 번 실행해도 같습니다).
+가상 조직과 계정은 관리 명령으로 만듭니다(`.env`의 `DEMO_PASSWORD`가 관리자와 멤버의 비밀번호가 됩니다. 몇 번 실행해도 같습니다). `.env.example`의 `DEMO_PASSWORD`는 공개된 예제 값이라 `DJANGO_DEBUG=1`이고 `KH_DEMO_LOGIN_ENABLED=0`인 로컬에서만 받습니다. 기본 설정(`DJANGO_DEBUG=0`)에서는 `.env`의 `DEMO_PASSWORD`를 다른 값으로 바꾼 뒤 실행하고, 바꾼 뒤에는 `docker compose up --detach`로 컨테이너에 반영합니다.
 
 ```bash
 docker compose exec backend python manage.py seed_demo

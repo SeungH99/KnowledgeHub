@@ -66,6 +66,25 @@ def boom(request):
     raise RuntimeError("secret internal detail")
 
 
+class Gone(exceptions.APIException):
+    status_code = 410
+    default_detail = "secret internal detail"
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def gone(request):
+    raise Gone()
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def throttled(request):
+    raise exceptions.Throttled(wait=30)
+
+
 @api_view(["GET"])
 def needs_login(request):
     return Response({"ok": True})
@@ -102,6 +121,8 @@ urlpatterns = [
     path("forbidden/", forbidden),
     path("lock-timeout/", lock_timeout),
     path("boom/", boom),
+    path("gone/", gone),
+    path("throttled/", throttled),
     path("needs-login/", needs_login),
 ]
 

@@ -44,7 +44,12 @@ KEY_HEADER = "Idempotency-Key"
 
 
 def read_idempotency_key(request):
-    """Idempotency-Key 헤더를 UUIDv4로 읽는다. 없거나 형식이 틀리면 400 INVALID_INPUT."""
+    """Idempotency-Key 헤더를 UUIDv4로 읽는다. 없거나 형식이 틀리면 400 INVALID_INPUT.
+
+    errors[].field 형식: 본문과 쿼리 오류는 JSON Pointer(/name, /page)이고, 헤더 오류는 헤더 이름 그대로(Idempotency-Key)다.
+    API 명세서 9절이 field를 "JSON Pointer 또는 폼 필드 이름"으로 정하고 헤더 오류는 따로 정하지 않아, 헤더 이름을 뒤쪽의
+    이름 형식으로 읽었다. 슬래시로 시작하면 본문·쿼리 필드, 아니면 헤더이므로 화면이 둘을 구별할 수 있다.
+    """
     raw = request.headers.get(KEY_HEADER)
     parsed = parse_uuid(raw) if raw else None
     if parsed is None or parsed.version != 4:

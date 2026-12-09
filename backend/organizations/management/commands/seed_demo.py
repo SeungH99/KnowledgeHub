@@ -7,6 +7,7 @@ DEMO_PASSWORD에서 받고 저장소에 두지 않는다. 체험(DEMO) 계정은
 import os
 from uuid import UUID
 
+from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -21,6 +22,9 @@ from organizations.models import (
     ScopeType,
     User,
 )
+
+# .env.example에 적힌 공개 예제 값. 저장소에 공개돼 있어 시연 배포나 DEBUG가 꺼진 환경의 비밀번호가 되면 안 된다.
+PUBLIC_EXAMPLE_PASSWORD = "local-knowledgehub-demo-password"
 
 ORGANIZATIONS = {
     "saebom": (UUID("a1000000-0000-4000-8000-000000000001"), "새봄유통"),
@@ -46,6 +50,11 @@ class Command(BaseCommand):
         password = os.getenv("DEMO_PASSWORD", "")
         if not password.strip():
             raise CommandError("Set DEMO_PASSWORD before running seed_demo.")
+        if password == PUBLIC_EXAMPLE_PASSWORD and (settings.DEMO_LOGIN_ENABLED or not settings.DEBUG):
+            raise CommandError(
+                "DEMO_PASSWORD is the public example value from .env.example. "
+                "Choose your own before seeding (the example is only allowed with DJANGO_DEBUG=1 and demo login off)."
+            )
 
         created = 0
         organizations = {}

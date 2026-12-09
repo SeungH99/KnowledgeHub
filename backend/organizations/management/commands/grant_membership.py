@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from config.query_params import parse_uuid
-from organizations.models import Department, DepartmentMembership, Membership, Organization, Role, User
+from organizations.models import AdminScope, Department, DepartmentMembership, Membership, Organization, Role, User
 
 
 class Command(BaseCommand):
@@ -38,6 +38,9 @@ class Command(BaseCommand):
         )
         if not created:
             Membership.objects.filter(org_id=org_id, user=user).update(role=options["role"], revoked_at=None)
+        if options["role"] != Role.ADMIN:
+            # 관리 범위는 ADMIN에게만 의미가 있다. 남겨 두면 나중에 다시 ADMIN이 될 때 옛 범위가 되살아난다.
+            AdminScope.objects.filter(org_id=org_id, user=user).delete()
         for department in departments:
             DepartmentMembership.objects.get_or_create(org_id=org_id, department=department, user=user)
         self.stdout.write(self.style.SUCCESS("Membership created." if created else "Membership updated."))

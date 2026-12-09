@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
-from organizations.models import Department, DepartmentMembership, Membership, Role
+from organizations.models import AdminScope, Department, DepartmentMembership, Membership, Role, ScopeType
 from tests.api_client import logged_in_client
 from tests.factories import make_department, make_membership, make_org, make_user
 
@@ -179,3 +179,59 @@ def test_granting_into_an_organization_that_does_not_exist_is_a_command_error():
 
     assert "organization" in message
     assert Membership.objects.count() == 0
+
+
+def give_org_wide_scope(org, user):
+    return AdminScope.objects.create(org=org, user=user, scope_type=ScopeType.ORG_ALL)
+
+
+@pytest.mark.parametrize("new_role", ["MEMBER", "DEMO"])
+def test_changing_the_role_away_from_admin_removes_the_admin_scopes(new_role):
+    org, user = make_org(), make_user("hana")
+    make_membership(org, user, Role.ADMIN)
+    give_org_wide_scope(org, user)
+    make_department(org, "구매팀")
+    AdminScope.objects.create(
+        org=org, user=user, scope_type=ScopeType.DEPARTMENT, department=Department.objects.get(org=org, name="구매팀")
+    )
+
+    run("grant_membership", "--org", str(org.id), "--user", "hana", "--role", new_role)
+
+    assert not AdminScope.objects.filter(org=org, user=user).exists()
+
+
+def test_promoting_again_after_a_demotion_does_not_bring_the_old_scope_back():
+    org, user = make_org(), make_user("hana")
+    make_membership(org, user, Role.ADMIN)
+    give_org_wide_scope(org, user)
+    base = ["--org", str(org.id), "--user", "hana"]
+
+    run("grant_membership", *base, "--role", "MEMBER")
+    run("grant_membership", *base, "--role", "ADMIN")
+
+    assert membership(org, user).role == Role.ADMIN
+    assert not AdminScope.objects.filter(org=org, user=user).exists()
+
+
+def test_demotion_only_clears_the_scopes_of_that_user_in_that_organization():
+    org, other_org, user, other_user = make_org(), make_org(), make_user("hana"), make_user("jun")
+    for scoped_org, scoped_user in [(org, user), (other_org, user), (org, other_user)]:
+        make_membership(scoped_org, scoped_user, Role.ADMIN)
+        give_org_wide_scope(scoped_org, scoped_user)
+
+    run("grant_membership", "--org", str(org.id), "--user", "hana", "--role", "MEMBER")
+
+    assert set(AdminScope.objects.values_list("org_id", "user_id")) == {
+        (other_org.id, user.id),
+        (org.id, other_user.id),
+    }
+
+
+def test_granting_admin_again_keeps_the_admin_scopes():
+    org, user = make_org(), make_user("hana")
+    make_membership(org, user, Role.ADMIN)
+    give_org_wide_scope(org, user)
+
+    run("grant_membership", "--org", str(org.id), "--user", "hana", "--role", "ADMIN")
+
+    assert AdminScope.objects.filter(org=org, user=user).count() == 1

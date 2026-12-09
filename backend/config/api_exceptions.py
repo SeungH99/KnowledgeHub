@@ -45,6 +45,10 @@ def validation_errors(detail, pointer=""):
     return [{"field": pointer, "message": str(detail)}]
 
 
+def _forwarded_headers(response):
+    return {name: value for name, value in response.headers.items() if name.lower() != "content-type"}
+
+
 def handle_exception(exc, context):
     from rest_framework.views import exception_handler
 
@@ -71,6 +75,9 @@ def handle_exception(exc, context):
     if isinstance(exc, exceptions.ValidationError):
         return problem_response(request, "INVALID_INPUT", errors=validation_errors(response.data))
 
+    if isinstance(exc, exceptions.Throttled):
+        return problem_response(request, "RATE_LIMITED", headers=_forwarded_headers(response))
+
     if isinstance(exc, exceptions.ParseError):
         return problem_response(
             request, "INVALID_INPUT", errors=[{"field": "", "message": "올바른 JSON을 입력하세요."}]
@@ -82,6 +89,10 @@ def handle_exception(exc, context):
         405: "METHOD_NOT_ALLOWED",
         406: "NOT_ACCEPTABLE",
         415: "UNSUPPORTED_MEDIA_TYPE",
-    }.get(response.status_code, "INTERNAL_ERROR")
-    headers = {name: value for name, value in response.headers.items() if name.lower() != "content-type"}
-    return problem_response(request, code, headers=headers)
+    }.get(response.status_code)
+    if code is None:
+        # 매핑하지 않은 상태는 500으로 바꾸지 않고 원래 상태를 지킨 채 일반 코드로 낸다. 예외의 detail은 싣지 않는다.
+        return problem_response(
+            request, "REQUEST_FAILED", status=response.status_code, headers=_forwarded_headers(response)
+        )
+    return problem_response(request, code, headers=_forwarded_headers(response))

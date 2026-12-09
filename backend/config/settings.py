@@ -84,10 +84,20 @@ DEMO_SESSION_SECONDS = 24 * 60 * 60
 # 업무 쓰기 트랜잭션의 잠금 대기 제한(PostgreSQL lock_timeout 값). 넘으면 전체를 롤백하고 503 STORAGE_BUSY다.
 WRITE_LOCK_TIMEOUT = "3s"
 
+# 로그인과 시연 로그인의 IP당 요청 제한("횟수/단위", 단위는 sec, min, hour, day). 수치는 API 명세서에 OPEN-11로 남아 있어 잠정값이다.
+THROTTLE_RATES = {
+    "login": os.getenv("KH_LOGIN_RATE", "10/min"),
+    "demo_login": os.getenv("KH_DEMO_LOGIN_RATE", "10/min"),
+}
+# 요청 제한의 IP 판정에서 X-Forwarded-For를 믿을 앞단 프록시 수. 0이면 REMOTE_ADDR만 쓴다(헤더를 위조해도 한도를 피하지 못한다).
+# 앞단 Nginx 뒤에서는 1로 둔다.
+NUM_PROXIES = int(os.getenv("KH_NUM_PROXIES", "0"))
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["organizations.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "EXCEPTION_HANDLER": "config.api_exceptions.handle_exception",
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "NUM_PROXIES": NUM_PROXIES,
 }

@@ -61,6 +61,19 @@ PROBLEMS = {
         "같은 요청 키로 내용이 다른 요청이 이미 접수되었습니다.",
         "기존 요청과 키를 확인하고, 새로운 의도인 경우에만 새 키로 다시 요청하세요.",
     ),
+    "RATE_LIMITED": (
+        429,
+        "요청이 너무 많습니다",
+        "짧은 시간에 요청이 너무 많아 잠시 제한했습니다.",
+        "잠시 뒤 다시 시도하세요.",
+    ),
+    # 매핑하지 않은 APIException용 일반 코드. 상태는 원래 예외의 것을 그대로 쓴다(problem_response의 status).
+    "REQUEST_FAILED": (
+        400,
+        "요청을 처리할 수 없습니다",
+        "요청을 처리하지 못했습니다.",
+        "요청을 확인한 뒤 다시 시도하세요.",
+    ),
     "STORAGE_BUSY": (
         503,
         "데이터베이스를 사용할 수 없습니다",
@@ -79,12 +92,14 @@ PROBLEMS = {
 UNAUTHORIZED_CHALLENGE = "Session"
 
 
-def problem_response(request, code, *, errors=None, extra=None, headers=None):
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
     """RFC 9457 문제 응답을 만든다.
 
     extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
+    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
     """
-    status, title, detail, recovery = PROBLEMS[code]
+    default_status, title, detail, recovery = PROBLEMS[code]
+    status = status or default_status
     body = {
         "type": "urn:knowledgehub:problem:" + code.lower().replace("_", "-"),
         "title": title,

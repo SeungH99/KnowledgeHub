@@ -107,3 +107,17 @@ def test_unexpected_error_is_a_generic_500_without_internal_detail():
 
     assert_problem(response, body, "INTERNAL_ERROR", 500)
     assert "secret internal detail" not in json.dumps(body)
+
+
+def test_throttled_is_429_rate_limited_and_keeps_retry_after():
+    response, body = get("/throttled/")
+
+    assert_problem(response, body, "RATE_LIMITED", 429)
+    assert response["Retry-After"] == "30"
+
+
+def test_an_unmapped_api_exception_keeps_its_own_status_with_a_generic_code():
+    response, body = get("/gone/")
+
+    assert_problem(response, body, "REQUEST_FAILED", 410)
+    assert "secret internal detail" not in json.dumps(body)

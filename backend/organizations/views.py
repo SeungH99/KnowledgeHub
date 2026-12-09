@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from config.problems import problem_response
+from config.throttles import DemoLoginThrottle, LoginThrottle
 from organizations.models import DemoVisit, Membership, Role, User
 from organizations.serializers import DemoLoginSerializer, LoginSerializer
 
@@ -44,6 +45,7 @@ def csrf(request):
 class Login(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
@@ -65,6 +67,7 @@ class Login(APIView):
 class DemoLogin(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [DemoLoginThrottle]
 
     def post(self, request):
         serializer = DemoLoginSerializer(data=request.data)
@@ -75,8 +78,16 @@ class DemoLogin(APIView):
             raise Http404
 
         with transaction.atomic():
-            membership = Membership.objects.filter(user=user, is_active=True).order_by("org_id").first()
-            visit = DemoVisit.objects.create(org_id=membership.org_id, user=user)
+            # 멤버십은 여기서 한 번만 읽고 잠근다. 계정을 찾은 뒤 철회돼도 같은 404로 끝나고, 잠근 동안은 철회가 기다린다.
+            roles_by_org = list(
+                Membership.objects.select_for_update()
+                .filter(user=user, is_active=True)
+                .order_by("org_id")
+                .values_list("org_id", "role")
+            )
+            if not roles_by_org or {role for _, role in roles_by_org} != {Role.DEMO}:
+                raise Http404
+            visit = DemoVisit.objects.create(org_id=roles_by_org[0][0], user=user)
         organizations = organization_projection(user)
         # 인증 백엔드를 거치지 않는 로그인이라 백엔드를 직접 지정한다. 세션 ID와 CSRF 토큰은 login()이 바꾼다.
         auth.login(request, user, backend="django.contrib.auth.backends.ModelBackend")
@@ -86,12 +97,15 @@ class DemoLogin(APIView):
 
     @staticmethod
     def find_demo_user(username):
-        """체험 계정은 유효한 멤버십이 모두 DEMO이고 하나 이상 있는 활성 사용자다."""
+        """체험 계정 후보. 비밀번호로 들어올 수 없는(set_unusable_password) 활성 사용자만 체험 계정이다.
+
+        시드가 만드는 체험 계정은 비밀번호가 없다. 비밀번호가 있는 계정은 멤버십이 우연히 DEMO만 남아도 쓸 수 없다.
+        멤버십 쪽 조건(유효한 멤버십이 모두 DEMO이고 하나 이상)은 post()가 잠그고 확인한다.
+        """
         user = User.objects.filter(username=username, is_active=True).first()
-        if user is None:
+        if user is None or user.has_usable_password():
             return None
-        roles = set(Membership.objects.filter(user=user, is_active=True).values_list("role", flat=True))
-        return user if roles == {Role.DEMO} else None
+        return user
 
 
 @csrf_exempt

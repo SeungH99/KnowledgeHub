@@ -174,3 +174,48 @@ def test_seeded_organizations_are_isolated_from_each_other():
     assert client.get(f"/api/v1/organizations/{SAEBOM}/ping/").status_code == 200
     assert client.get(f"/api/v1/organizations/{HANBIT}/ping/").status_code == 404
 
+
+
+PUBLIC_PLACEHOLDER = "local-knowledgehub-demo-password"
+
+
+def test_the_public_example_password_is_refused_when_debug_is_off(settings, monkeypatch):
+    settings.DEBUG = False
+    settings.DEMO_LOGIN_ENABLED = False
+    monkeypatch.setenv("DEMO_PASSWORD", PUBLIC_PLACEHOLDER)
+
+    with pytest.raises(CommandError, match="DEMO_PASSWORD"):
+        seed()
+
+    assert Organization.objects.count() == 0 and User.objects.count() == 0
+
+
+def test_the_public_example_password_is_refused_when_demo_login_is_on_even_in_debug(settings, monkeypatch):
+    settings.DEBUG = True
+    settings.DEMO_LOGIN_ENABLED = True
+    monkeypatch.setenv("DEMO_PASSWORD", PUBLIC_PLACEHOLDER)
+
+    with pytest.raises(CommandError, match="DEMO_PASSWORD"):
+        seed()
+
+    assert User.objects.count() == 0
+
+
+def test_the_public_example_password_is_allowed_only_for_local_debug_without_demo_login(settings, monkeypatch):
+    settings.DEBUG = True
+    settings.DEMO_LOGIN_ENABLED = False
+    monkeypatch.setenv("DEMO_PASSWORD", PUBLIC_PLACEHOLDER)
+
+    seed()
+
+    assert User.objects.get(username="admin-all").check_password(PUBLIC_PLACEHOLDER)
+
+
+def test_any_other_password_is_fine_when_debug_is_off(settings, monkeypatch):
+    settings.DEBUG = False
+    settings.DEMO_LOGIN_ENABLED = True
+    monkeypatch.setenv("DEMO_PASSWORD", "a-password-only-the-operator-knows")
+
+    seed()
+
+    assert User.objects.filter(username="admin-all").exists()
