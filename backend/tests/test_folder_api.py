@@ -201,6 +201,13 @@ def test_the_same_key_with_another_body_is_a_key_conflict(org, root, boss):
         ({"parent_id": "ROOT", "name": "가" * 201}, "/name"),
         ({"parent_id": "ROOT", "name": "위/아래"}, "/name"),
         ({"parent_id": "ROOT", "name": "줄\n바꿈"}, "/name"),
+        ({"parent_id": "ROOT", "name": "다음 줄\u0085끊김"}, "/name"),  # Cc (NEL)
+        ({"parent_id": "ROOT", "name": "줄\u2028구분"}, "/name"),  # Zl
+        ({"parent_id": "ROOT", "name": "문단\u2029구분"}, "/name"),  # Zp
+        ({"parent_id": "ROOT", "name": "방향\u202e뒤집기"}, "/name"),  # Cf (bidi override)
+        ({"parent_id": "ROOT", "name": "폭 없는\u200b공백"}, "/name"),  # Cf (zero width space)
+        ({"parent_id": "0123456789abcdef0123456789abcdef", "name": "하이픈 없는 부모"}, "/parent_id"),
+        ({"parent_id": "ROOT", "name": "하이픈 없는 부서", "default_scope": {"visibility": "DEPARTMENTS", "department_ids": ["0123456789abcdef0123456789abcdef"]}}, "/default_scope/department_ids/0"),
         ({"parent_id": "ROOT", "name": 123}, "/name"),
         ({"parent_id": "ROOT", "name": "범위", "default_scope": {"visibility": "PUBLIC"}}, "/default_scope/visibility"),
         ({"parent_id": "ROOT", "name": "범위", "default_scope": {"visibility": "DEPARTMENTS", "department_ids": []}}, "/default_scope/department_ids"),
@@ -225,6 +232,23 @@ def test_a_name_conflict_is_409_folder_name_conflict(org, root, boss):
     assert response.status_code == 409
     assert response["Content-Type"] == "application/problem+json"
     assert body(response)["code"] == "FOLDER_NAME_CONFLICT"
+
+
+def test_a_hyphenless_new_parent_id_is_400_like_the_query_and_path_ids(org, root, boss):
+    source = Folder.objects.get(id=body(create(boss, org, root, "원본"))["id"])
+
+    response = send(
+        boss, "post", folders_url(org, f"{source.id}/move/"), {"new_parent_id": str(root.id).replace("-", "")}
+    )
+
+    assert response.status_code == 400
+    assert body(response)["errors"][0]["field"] == "/new_parent_id"
+
+
+def test_an_uppercase_hyphenated_uuid_is_still_accepted_in_a_body(org, root, boss):
+    response = send(boss, "post", folders_url(org), {"parent_id": str(root.id).upper(), "name": "대문자 부모"})
+
+    assert response.status_code == 201
 
 
 def test_a_missing_foreign_or_deleted_parent_is_404(org, boss):

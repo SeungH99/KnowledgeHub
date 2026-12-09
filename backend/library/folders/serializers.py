@@ -1,7 +1,10 @@
 """폴더 요청 본문 검증과 응답 모양(API 명세서 3절). 검증은 저장 상태와 무관한 형식만 본다. 상태 의존 검증은 서비스가 한다."""
 
+import unicodedata
+
 from rest_framework import serializers
 
+from config.query_params import parse_uuid
 from library.folders.models import FolderDepartment, Visibility
 from library.folders.scope import Scope
 from organizations.serializers import StringField
@@ -9,17 +12,47 @@ from organizations.serializers import StringField
 NAME_MAX_LENGTH = 200
 
 
+# 이름에 쓸 수 없는 유니코드 범주: 제어(Cc), 서식(Cf: 방향 덮어쓰기 U+202E, 폭 없는 공백 등), 줄·문단 구분(Zl, Zp).
+FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def clean_folder_name(value):
+    """폴더 이름 규칙(요청 본문과 루트 폴더 이름이 같이 쓴다). 공백을 다듬은 뒤 1~200자이고 `/`와 금지 범주 문자가 없어야 한다."""
+    name = value.strip()
+    if not name or len(name) > NAME_MAX_LENGTH:
+        raise ValueError("이름은 1자 이상 200자 이하여야 합니다.")
+    if "/" in name or any(unicodedata.category(char) in FORBIDDEN_NAME_CATEGORIES for char in name):
+        raise ValueError("슬래시와 제어·서식 문자는 쓸 수 없습니다.")
+    return name
+
+
+class StrictUUIDField(serializers.Field):
+    """하이픈 있는 표준 UUID 문자열만 받는다. 경로·쿼리의 parse_uuid와 같은 규칙이다(DRF UUIDField는 하이픈 없는 형식 등도 받는다)."""
+
+    default_error_messages = {"invalid": "하이픈이 있는 UUID 형식이어야 합니다."}
+
+    def to_internal_value(self, data):
+        parsed = parse_uuid(data) if isinstance(data, str) else None
+        if parsed is None:
+            self.fail("invalid")
+        return parsed
+
+    def to_representation(self, value):
+        return str(value)
+
+
 class FolderNameField(StringField):
-    """공백을 다듬은 뒤 1~200자이고 `/`와 제어 문자(줄 바꿈 포함)가 없어야 한다."""
+    """폴더 이름 한 칸. 규칙은 clean_folder_name이다."""
 
     def __init__(self, **kwargs):
         super().__init__(max_length=NAME_MAX_LENGTH, **kwargs)
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
-        if "/" in value or any(ord(char) < 32 or ord(char) == 127 for char in value):
-            raise serializers.ValidationError("슬래시와 제어 문자는 쓸 수 없습니다.")
-        return value
+        try:
+            return clean_folder_name(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 class StrictSerializer(serializers.Serializer):
@@ -35,14 +68,11 @@ class StrictSerializer(serializers.Serializer):
 
 class ScopeSerializer(StrictSerializer):
     visibility = serializers.ChoiceField(choices=Visibility.choices)
-    department_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
-
-    def to_scope(self):
-        return Scope(self.validated_data["visibility"], frozenset(self.validated_data["department_ids"]))
+    department_ids = serializers.ListField(child=StrictUUIDField(), required=False, default=list)
 
 
 class CreateFolderSerializer(StrictSerializer):
-    parent_id = serializers.UUIDField()
+    parent_id = StrictUUIDField()
     name = FolderNameField()
     default_scope = ScopeSerializer(required=False)
 
@@ -58,7 +88,7 @@ class UpdateFolderSerializer(StrictSerializer):
 
 
 class MoveFolderSerializer(StrictSerializer):
-    new_parent_id = serializers.UUIDField()
+    new_parent_id = StrictUUIDField()
 
 
 def scope_of(validated):
