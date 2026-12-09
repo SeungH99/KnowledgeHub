@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 백엔드와 Compose 스택
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # .env.example에는 로컬 가상 데이터용 예제 값만 있다. 실제 비밀값은 CI에 넣지 않는다.
+      - name: 예제 값으로 .env 생성
+        run: cp .env.example .env
+
+      # pgvector 이미지 위에 pg_bigm을 소스 빌드한다. tarball sha256이 다르면 여기서 실패한다.
+      - name: PG 이미지 빌드
+        run: docker compose build db
+
+      - name: 스택 빌드와 기동
+        run: docker compose up --build --detach --wait --wait-timeout 180
+
+      # health ready는 DB 연결, 미적용 마이그레이션 없음, 확장 3개(vector, pg_bigm, ltree)를 확인한다.
+      # 백엔드를 직접(8300) 부르고 프런트엔드(3300)의 같은 오리진 프록시로도 부른다.
+      - name: health ready 스모크
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8300/api/v1/health/ready/
+          curl --fail --silent --show-error http://127.0.0.1:3300/api/v1/health/ready/
+          curl --fail --silent --show-error http://127.0.0.1:3300/healthz
+
+      - name: 마이그레이션 누락 검사
+        run: docker compose exec -T backend python manage.py makemigrations --check --dry-run
+
+      - name: 백엔드 테스트
+        run: docker compose exec -T backend pytest
+
+      - name: 실패 시 서비스 상태와 로그
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 200
+
+  frontend:
+    name: 프런트엔드
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build

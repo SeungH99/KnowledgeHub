@@ -1,0 +1,10 @@
+# 셸 스크립트는 Linux 컨테이너와 CI 러너에서 실행된다. CRLF면 실행되지 않는다.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+# 생성 파일(tokens.css)은 Windows 체크아웃에서도 LF여야 생성 결과와 같다.
+*.css text eol=lf
+*.json text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf

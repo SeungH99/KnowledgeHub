@@ -1,0 +1,117 @@
+name: knowledgehub
+
+x-postgres-environment: &postgres-environment
+  POSTGRES_DB: ${POSTGRES_DB:-knowledgehub}
+  POSTGRES_USER: ${POSTGRES_USER:-knowledgehub}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+x-django-environment: &django-environment
+  <<: *postgres-environment
+  POSTGRES_HOST: kh-db
+  POSTGRES_PORT: "5432"
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,kh-backend,backend}
+  # Next 프록시(/api/v1/)가 Host를 kh-backend:8000으로 바꿔 넘기므로 Origin(브라우저 주소)이 Host와 달라진다. 프런트엔드 주소를 신뢰 Origin으로 둔다. 와일드카드는 설정이 거부한다.
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-http://127.0.0.1:${KH_FRONTEND_PORT:-3300},http://localhost:${KH_FRONTEND_PORT:-3300}}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+  DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-0}
+
+# 서비스 네트워크 별칭은 kh- 접두다. 공용 앞단 Nginx에 붙을 때 ERP의 backend와 겹치지 않게 한다(시스템 아키텍처 8.1).
+# 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정, 시스템 아키텍처 5.9).
+services:
+  db:
+    build: ./db
+    image: ${COMPOSE_PROJECT_NAME:-knowledgehub}-db:local
+    environment: *postgres-environment
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      database:
+        aliases:
+          - kh-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  migrate:
+    image: &django-image ${COMPOSE_PROJECT_NAME:-knowledgehub}-backend:local
+    pull_policy: never
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    environment: *django-environment
+    networks:
+      - database
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      target: dev
+    image: *django-image
+    environment: *django-environment
+    ports:
+      - "127.0.0.1:${KH_BACKEND_PORT:-8300}:8000"
+    networks:
+      app:
+        aliases:
+          - kh-backend
+      database:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import urlopen;
+          urlopen('http://127.0.0.1:8000/api/v1/health/ready/', timeout=2).close()
+      interval: 3s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      # next.config.mjs의 rewrites는 빌드 때 굳는다. 런타임 환경 변수로는 바뀌지 않으므로 빌드 인자로 준다.
+      args:
+        BACKEND_INTERNAL_URL: http://kh-backend:8000
+    environment:
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:${KH_FRONTEND_PORT:-3300}:3000"
+    networks:
+      app:
+        aliases:
+          - kh-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/healthz')
+          .then(response => process.exit(response.ok ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 3s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+networks:
+  app:
+  database:
+    internal: true
+
+volumes:
+  postgres-data:
