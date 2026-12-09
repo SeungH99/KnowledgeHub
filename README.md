@@ -6,7 +6,7 @@
 - 프런트엔드: Next.js, TypeScript, Tailwind CSS, shadcn/ui, Lucide
 - 실행: Docker Compose
 
-구현은 GitHub 이슈 순서로 진행합니다. 지금은 저장소 뼈대 단계(이슈 1)라서 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`)뿐입니다.
+구현은 GitHub 이슈 순서로 진행합니다. 지금은 인증·조직 단계(이슈 2)까지 끝났습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`)과 인증(`/api/v1/auth/`)입니다.
 
 ## 로컬에서 실행하기
 
@@ -34,6 +34,40 @@ docker compose up --build --detach --wait --wait-timeout 300
 ```
 
 `GET /api/v1/health/live/`는 DB를 보지 않는 생존 확인입니다.
+
+### 인증과 가상 계정
+
+세션 쿠키와 CSRF로 로그인합니다. 변경 요청은 `X-CSRFToken` 헤더가 필요하고, 토큰은 `GET /api/v1/auth/csrf/`로 받습니다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `GET /api/v1/auth/csrf/` | CSRF 토큰 |
+| `POST /api/v1/auth/login/` | `username`, `password`. 성공하면 세션 ID와 CSRF 토큰이 바뀝니다. 실패는 계정 존재를 알리지 않는 401 |
+| `GET /api/v1/auth/session/` | 로그인한 사용자와 유효한 소속 조직·역할(철회된 소속은 빠집니다) |
+| `POST /api/v1/auth/logout/` | 204. 서버 세션 삭제 |
+| `POST /api/v1/auth/demo-login/` | 체험 계정 로그인. `KH_DEMO_LOGIN_ENABLED=1`인 배포에서만 있고 꺼져 있으면 404입니다. 기본은 꺼짐. 비밀번호가 없는(`set_unusable_password`) 체험 계정만 들어옵니다 |
+
+오류는 RFC 9457 `application/problem+json`이고 모든 응답에 `X-Request-ID`가 있습니다. 로그인과 시연 로그인은 IP당 요청 제한이 있고(기본 분당 10회, `KH_LOGIN_RATE`·`KH_DEMO_LOGIN_RATE`), 넘으면 429 `RATE_LIMITED`와 `Retry-After` 헤더로 답합니다. 앞단 프록시 뒤에서는 `KH_NUM_PROXIES`를 프록시 수로 맞춥니다(기본 0은 `X-Forwarded-For`를 믿지 않습니다). 조직 업무 API(`/api/v1/organizations/{org_id}/...`)는 다른 조직, 없는 조직, 철회된 멤버십을 모두 같은 404로 답하고, 같은 조직에서 역할이 모자라면 403 `ROLE_REQUIRED`입니다.
+
+가상 조직과 계정은 관리 명령으로 만듭니다(`.env`의 `DEMO_PASSWORD`가 관리자와 멤버의 비밀번호가 됩니다. 몇 번 실행해도 같습니다). `.env.example`의 `DEMO_PASSWORD`는 공개된 예제 값이라 `DJANGO_DEBUG=1`이고 `KH_DEMO_LOGIN_ENABLED=0`인 로컬에서만 받습니다. 기본 설정(`DJANGO_DEBUG=0`)에서는 `.env`의 `DEMO_PASSWORD`를 다른 값으로 바꾼 뒤 실행하고, 바꾼 뒤에는 `docker compose up --detach`로 컨테이너에 반영합니다.
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+| 계정 | 조직 | 역할 | 비밀번호 |
+| --- | --- | --- | --- |
+| `admin-all` | 새봄유통 | ADMIN(조직 전체 관리) | `DEMO_PASSWORD` |
+| `admin-purchasing` | 새봄유통 | ADMIN(구매팀 관리) | `DEMO_PASSWORD` |
+| `member-purchasing` | 새봄유통 구매팀 | MEMBER | `DEMO_PASSWORD` |
+| `demo-purchasing`, `demo-sales`, `demo-hanbit` | 새봄유통 구매팀, 새봄유통 영업팀, 한빛유통 | DEMO | 없음(시연 로그인으로만 입장) |
+
+멤버십은 API가 아니라 명령으로 바꿉니다. 철회는 행을 지우지 않고 `revoked_at`을 채우며, 로그인해 있던 사용자도 바로 다음 요청부터 접근을 잃습니다.
+
+```bash
+docker compose exec backend python manage.py revoke_membership --org <조직 UUID> --user <username>
+docker compose exec backend python manage.py grant_membership --org <조직 UUID> --user <username> --role MEMBER --department 구매팀
+```
 
 멈추려면 `docker compose down`, 데이터베이스 볼륨까지 지우려면 `docker compose down --volumes`입니다.
 
@@ -67,7 +101,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ## 구성
 
 ```text
-backend/    Django 프로젝트(config)와 앱 7개
+backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
             library 안 패키지 자리: folders, documents, formats, viewer, converters, upload_batch
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)

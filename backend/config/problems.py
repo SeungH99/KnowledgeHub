@@ -1,0 +1,139 @@
+"""RFC 9457 문제 응답(API 명세서 9절). SmartFlow ERP의 config/problems.py를 복사해 KH 계약으로 고쳤다(D1-AUTH).
+
+ERP와 다른 점: type 접두가 urn:knowledgehub:problem:, 세션 없음(AUTH_REQUIRED)이 401이고, 재고·주문 코드는 없다.
+코드는 이슈마다 필요한 만큼만 더한다(API 명세서 9절 표).
+"""
+
+from django.http import JsonResponse
+
+PROBLEMS = {
+    "INVALID_INPUT": (
+        400,
+        "입력값을 확인하세요",
+        "요청 형식이나 필수 입력값이 올바르지 않습니다.",
+        "표시된 입력값을 수정해 다시 시도하세요.",
+    ),
+    "AUTH_REQUIRED": (
+        401,
+        "로그인이 필요합니다",
+        "로그인 정보 또는 현재 세션을 확인할 수 없습니다.",
+        "로그인 정보를 확인해 다시 로그인하세요.",
+    ),
+    "CSRF_FAILED": (
+        403,
+        "요청을 확인할 수 없습니다",
+        "요청을 검증하는 CSRF 정보가 유효하지 않습니다.",
+        "현재 세션의 CSRF 정보를 다시 받은 뒤 요청을 확인하세요.",
+    ),
+    "ROLE_REQUIRED": (
+        403,
+        "요청 권한이 없습니다",
+        "현재 역할로 이 요청을 수행할 수 없습니다.",
+        "접근할 수 있는 화면으로 돌아가세요.",
+    ),
+    "NOT_FOUND": (
+        404,
+        "대상을 찾을 수 없습니다",
+        "요청한 대상을 찾을 수 없습니다.",
+        "접근할 수 있는 화면에서 다시 시작하세요.",
+    ),
+    "METHOD_NOT_ALLOWED": (
+        405,
+        "지원하지 않는 요청 방식입니다",
+        "이 경로에서는 해당 HTTP 메서드를 지원하지 않습니다.",
+        "요청 경로와 메서드를 확인하세요.",
+    ),
+    "NOT_ACCEPTABLE": (
+        406,
+        "지원하지 않는 응답 형식입니다",
+        "이 경로는 JSON 응답을 제공합니다.",
+        "요청의 Accept 헤더를 확인하세요.",
+    ),
+    "UNSUPPORTED_MEDIA_TYPE": (
+        415,
+        "지원하지 않는 요청 형식입니다",
+        "이 경로는 JSON 본문을 받습니다.",
+        "요청 본문과 Content-Type 헤더를 확인하세요.",
+    ),
+    "IDEMPOTENCY_KEY_CONFLICT": (
+        409,
+        "요청 키를 다시 확인하세요",
+        "같은 요청 키로 내용이 다른 요청이 이미 접수되었습니다.",
+        "기존 요청과 키를 확인하고, 새로운 의도인 경우에만 새 키로 다시 요청하세요.",
+    ),
+    "RATE_LIMITED": (
+        429,
+        "요청이 너무 많습니다",
+        "짧은 시간에 요청이 너무 많아 잠시 제한했습니다.",
+        "잠시 뒤 다시 시도하세요.",
+    ),
+    # 매핑하지 않은 APIException용 일반 코드. 상태는 원래 예외의 것을 그대로 쓴다(problem_response의 status).
+    "REQUEST_FAILED": (
+        400,
+        "요청을 처리할 수 없습니다",
+        "요청을 처리하지 못했습니다.",
+        "요청을 확인한 뒤 다시 시도하세요.",
+    ),
+    "STORAGE_BUSY": (
+        503,
+        "데이터베이스를 사용할 수 없습니다",
+        "데이터베이스에 연결할 수 없거나 준비되지 않았습니다.",
+        "잠시 후 다시 시도하세요.",
+    ),
+    "INTERNAL_ERROR": (
+        500,
+        "요청을 처리할 수 없습니다",
+        "처리 중 문제가 발생했습니다.",
+        "같은 문제가 계속되면 요청 ID와 함께 문의하세요.",
+    ),
+}
+
+# 401은 WWW-Authenticate 헤더가 있어야 한다(RFC 9110). 세션 쿠키 방식이라 브라우저 인증 창을 띄우지 않는 이름을 쓴다.
+UNAUTHORIZED_CHALLENGE = "Session"
+
+
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
+    """RFC 9457 문제 응답을 만든다.
+
+    extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
+    status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
+    """
+    default_status, title, detail, recovery = PROBLEMS[code]
+    status = status or default_status
+    body = {
+        "type": "urn:knowledgehub:problem:" + code.lower().replace("_", "-"),
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "code": code,
+        "request_id": request.request_id,
+        "recovery": recovery,
+    }
+    if errors:
+        body["errors"] = errors
+    if extra:
+        reserved = body.keys() | {"errors"}
+        clash = reserved & extra.keys()
+        if clash:
+            raise ValueError(f"extra는 기본 필드를 덮어쓸 수 없습니다: {sorted(clash)}")
+        body.update(extra)
+    headers = dict(headers or {})
+    if status == 401:
+        headers["WWW-Authenticate"] = UNAUTHORIZED_CHALLENGE
+    return JsonResponse(body, status=status, content_type="application/problem+json", headers=headers)
+
+
+def csrf_failure(request, reason=""):
+    return problem_response(request, "CSRF_FAILED")
+
+
+def bad_request(request, exception=None):
+    return problem_response(request, "INVALID_INPUT")
+
+
+def not_found(request, exception):
+    return problem_response(request, "NOT_FOUND")
+
+
+def server_error(request):
+    return problem_response(request, "INTERNAL_ERROR")

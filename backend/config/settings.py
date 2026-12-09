@@ -38,12 +38,15 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.middleware.api_response_headers",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+AUTH_USER_MODEL = "organizations.User"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "UTC"
 USE_TZ = True
 
@@ -66,13 +69,35 @@ SESSION_COOKIE_SECURE = os.getenv("DJANGO_SECURE_COOKIES", "0") == "1"
 CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+CSRF_FAILURE_VIEW = "config.problems.csrf_failure"
 SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_HSTS_SECONDS") or "0")
 SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 # HTTP -> HTTPS 리다이렉트는 앞단 Nginx가 한다. HSTS preload는 약속하지 않는다.
 SECURE_SSL_REDIRECT = False
 SILENCED_SYSTEM_CHECKS = ["security.W008", "security.W021"]
 
+# 공개 시연 로그인(POST /api/v1/auth/demo-login/)은 시연 배포에서만 켠다. 기본은 꺼짐이고, 꺼지면 경로가 404다.
+DEMO_LOGIN_ENABLED = os.getenv("KH_DEMO_LOGIN_ENABLED", "0") == "1"
+# 시연 방문 세션 수명(D7). 시연 로그인으로 만든 세션에만 적용한다.
+DEMO_SESSION_SECONDS = 24 * 60 * 60
+
+# 업무 쓰기 트랜잭션의 잠금 대기 제한(PostgreSQL lock_timeout 값). 넘으면 전체를 롤백하고 503 STORAGE_BUSY다.
+WRITE_LOCK_TIMEOUT = "3s"
+
+# 로그인과 시연 로그인의 IP당 요청 제한("횟수/단위", 단위는 sec, min, hour, day). 수치는 API 명세서에 OPEN-11로 남아 있어 잠정값이다.
+THROTTLE_RATES = {
+    "login": os.getenv("KH_LOGIN_RATE", "10/min"),
+    "demo_login": os.getenv("KH_DEMO_LOGIN_RATE", "10/min"),
+}
+# 요청 제한의 IP 판정에서 X-Forwarded-For를 믿을 앞단 프록시 수. 0이면 REMOTE_ADDR만 쓴다(헤더를 위조해도 한도를 피하지 못한다).
+# 앞단 Nginx 뒤에서는 1로 둔다.
+NUM_PROXIES = int(os.getenv("KH_NUM_PROXIES", "0"))
+
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["organizations.authentication.SessionAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "EXCEPTION_HANDLER": "config.api_exceptions.handle_exception",
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "NUM_PROXIES": NUM_PROXIES,
 }

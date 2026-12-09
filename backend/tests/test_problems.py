@@ -1,0 +1,107 @@
+"""RFC 9457 문제 응답과 모든 응답의 공통 헤더(API 명세서 1절, 9절)."""
+
+import json
+
+import pytest
+from django.test import Client, RequestFactory
+
+from config import problems
+
+
+def make_request():
+    request = RequestFactory().get("/api/v1/anything/")
+    request.request_id = "req-example-1"
+    return request
+
+
+def body_of(response):
+    return json.loads(response.content)
+
+
+def test_problem_response_has_the_rfc_9457_fields_and_media_type():
+    response = problems.problem_response(make_request(), "NOT_FOUND")
+
+    assert response.status_code == 404
+    assert response["Content-Type"] == "application/problem+json"
+    body = body_of(response)
+    assert body["type"] == "urn:knowledgehub:problem:not-found"
+    assert body["status"] == 404
+    assert body["code"] == "NOT_FOUND"
+    assert body["request_id"] == "req-example-1"
+    assert body["title"] and body["detail"] and body["recovery"]
+
+
+def test_auth_required_is_401_with_a_www_authenticate_header():
+    # 세션 없음은 ERP의 403이 아니라 401이다(API 명세서 9절 주석, KH-F01 3항). 401은 WWW-Authenticate가 있어야 한다.
+    response = problems.problem_response(make_request(), "AUTH_REQUIRED")
+
+    assert response.status_code == 401
+    assert response["WWW-Authenticate"] == "Session"
+
+
+def test_field_errors_and_extra_fields_are_added_to_the_body():
+    response = problems.problem_response(
+        make_request(),
+        "INVALID_INPUT",
+        errors=[{"field": "/page", "message": "1 이상의 정수를 입력하세요."}],
+        extra={"next_action": "RETRY"},
+    )
+
+    body = body_of(response)
+    assert body["errors"] == [{"field": "/page", "message": "1 이상의 정수를 입력하세요."}]
+    assert body["next_action"] == "RETRY"
+
+
+def test_extra_fields_cannot_overwrite_base_fields():
+    with pytest.raises(ValueError):
+        problems.problem_response(make_request(), "NOT_FOUND", extra={"code": "OTHER"})
+
+
+@pytest.mark.parametrize(
+    "code, status",
+    [
+        ("INVALID_INPUT", 400),
+        ("AUTH_REQUIRED", 401),
+        ("CSRF_FAILED", 403),
+        ("ROLE_REQUIRED", 403),
+        ("NOT_FOUND", 404),
+        ("METHOD_NOT_ALLOWED", 405),
+        ("NOT_ACCEPTABLE", 406),
+        ("UNSUPPORTED_MEDIA_TYPE", 415),
+        ("IDEMPOTENCY_KEY_CONFLICT", 409),
+        ("STORAGE_BUSY", 503),
+        ("INTERNAL_ERROR", 500),
+    ],
+)
+def test_problem_codes_use_the_status_from_the_api_spec(code, status):
+    assert problems.PROBLEMS[code][0] == status
+
+
+def test_erp_only_problem_codes_are_not_copied():
+    assert "INSUFFICIENT_STOCK" not in problems.PROBLEMS
+    assert "ORDER_STATE_CONFLICT" not in problems.PROBLEMS
+
+
+def test_every_response_has_a_request_id_and_no_store():
+    response = Client().get("/api/v1/health/live/")
+
+    assert response["X-Request-ID"]
+    assert response["Cache-Control"] == "no-store"
+
+
+def test_unknown_path_is_a_problem_json_404_with_the_same_request_id_in_the_header():
+    response = Client().get("/api/v1/nope/")
+
+    assert response.status_code == 404
+    assert response["Content-Type"] == "application/problem+json"
+    body = body_of(response)
+    assert body["code"] == "NOT_FOUND"
+    assert body["request_id"] == response["X-Request-ID"]
+
+
+def test_disallowed_host_is_a_problem_json_400():
+    response = Client().get("/api/v1/health/live/", HTTP_HOST="evil.example")
+
+    assert response.status_code == 400
+    assert response["Content-Type"] == "application/problem+json"
+    assert body_of(response)["code"] == "INVALID_INPUT"
