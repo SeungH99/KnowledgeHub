@@ -1,48 +1,15 @@
 """로그인, 세션, 로그아웃, CSRF(API 명세서 2절, KH-F01)."""
 
-import json
-
 import pytest
 from django.conf import settings
 from django.contrib.sessions.models import Session
-from django.test import Client
 from django.utils import timezone
 
 from organizations.models import Membership, Role
+from tests.api_client import PASSWORD, body, csrf_token, login, new_client, post, session_key
 from tests.factories import make_membership, make_org, make_user
 
 pytestmark = pytest.mark.django_db
-
-PASSWORD = "local-test-password-1"
-
-
-def new_client():
-    return Client(enforce_csrf_checks=True)
-
-
-def csrf_token(client):
-    response = client.get("/api/v1/auth/csrf/")
-    assert response.status_code == 200
-    return json.loads(response.content)["csrf_token"]
-
-
-def post(client, path, data=None, token=None):
-    headers = {"HTTP_X_CSRFTOKEN": token} if token else {}
-    return client.post(path, data=data, content_type="application/json", **headers)
-
-
-def login(client, username, password=PASSWORD, token=None):
-    token = token or csrf_token(client)
-    return post(client, "/api/v1/auth/login/", {"username": username, "password": password}, token)
-
-
-def body(response):
-    return json.loads(response.content)
-
-
-def session_key(client):
-    return client.cookies[settings.SESSION_COOKIE_NAME].value
-
 
 def test_csrf_endpoint_returns_a_token_and_sets_the_csrf_cookie():
     client = new_client()
