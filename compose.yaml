@@ -11,7 +11,8 @@ x-django-environment: &django-environment
   POSTGRES_PORT: "5432"
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,kh-backend,backend}
-  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+  # Next 프록시(/api/v1/)가 Host를 kh-backend:8000으로 바꿔 넘기므로 Origin(브라우저 주소)이 Host와 달라진다. 프런트엔드 주소를 신뢰 Origin으로 둔다. 와일드카드는 설정이 거부한다.
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-http://127.0.0.1:${KH_FRONTEND_PORT:-3300},http://localhost:${KH_FRONTEND_PORT:-3300}}
   DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
   DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-0}
 
@@ -76,9 +77,12 @@ services:
       start_period: 10s
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      # next.config.mjs의 rewrites는 빌드 때 굳는다. 런타임 환경 변수로는 바뀌지 않으므로 빌드 인자로 준다.
+      args:
+        BACKEND_INTERNAL_URL: http://kh-backend:8000
     environment:
-      BACKEND_INTERNAL_URL: http://kh-backend:8000
       HOSTNAME: 0.0.0.0
       PORT: "3000"
     ports:
