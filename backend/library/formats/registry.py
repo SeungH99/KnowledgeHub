@@ -31,6 +31,7 @@ class FormatDefinition:
     chunk_scope: str  # page: 한 쪽 안 연속 문단, document: 문서 안 연속 블록
     magic_summary: str  # 매직 바이트 요약(GET formats/에 나간다)
     magic_prefixes: tuple  # 파일 첫 바이트가 이 중 하나로 시작해야 한다. 비어 있으면 텍스트 검사(sniff.py)
+    magic_window: int = 0  # 0보다 크면 시그니처가 파일 앞 이 바이트 안 어디에 있어도 된다(PDF 사양은 1024바이트)
 
     def __post_init__(self):
         if self.locator_kind not in locator.LOCATOR_KINDS:
@@ -44,7 +45,7 @@ ALL_FORMATS = {
     for definition in (
         FormatDefinition(
             name="pdf", label="PDF", extensions=(".pdf",), locator_kind="page", viewer="pdfjs", edit_grade="UPLOAD_ONLY",
-            icon_key="file-text", chunk_scope="page", magic_summary="%PDF-", magic_prefixes=(b"%PDF-",),
+            icon_key="file-text", chunk_scope="page", magic_summary="%PDF-", magic_prefixes=(b"%PDF-",), magic_window=1024,
         ),
         FormatDefinition(
             name="docx", label="Word", extensions=(".docx",), locator_kind="heading", viewer="html", edit_grade="RICH_TEXT",

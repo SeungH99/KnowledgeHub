@@ -37,6 +37,9 @@ def _other_magic_prefixes(definition):
 
 def _magic_matches(definition, head):
     if definition.magic_prefixes:
+        if definition.magic_window:
+            window = head[: definition.magic_window]
+            return any(prefix in window for prefix in definition.magic_prefixes)
         return head.startswith(definition.magic_prefixes)
     # 텍스트 형식: 다른 형식의 시그니처(PDF, ZIP)로 시작하는 내용은 확장자를 속인 것으로 본다.
     if head.startswith(tuple(_other_magic_prefixes(definition))):

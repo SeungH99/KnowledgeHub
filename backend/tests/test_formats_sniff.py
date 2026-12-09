@@ -87,3 +87,23 @@ def test_enabling_docx_accepts_zip_signature_and_rejects_text_content(settings):
 
 def test_head_size_is_bounded():
     assert 4 <= sniff.HEAD_BYTES <= 64 * 1024
+
+
+@pytest.mark.parametrize("prefix", [b"\r\n", b"\xef\xbb\xbf", b" " * 100, b"junk\n"])
+def test_pdf_signature_is_accepted_anywhere_in_the_first_1024_bytes(prefix):
+    assert sniff.detect_format("규정.pdf", prefix + PDF_HEAD).name == "pdf"
+
+
+def test_pdf_signature_after_the_first_1024_bytes_is_rejected():
+    assert rejected("규정.pdf", b"x" * 1024 + PDF_HEAD).problem_code == "PDF_UNSUPPORTED_TYPE"
+
+
+def test_pdf_signature_ending_exactly_at_the_window_edge():
+    assert sniff.detect_format("규정.pdf", b"x" * 1019 + b"%PDF-").name == "pdf"
+    assert rejected("규정.pdf", b"x" * 1020 + b"%PDF-").problem_code == "PDF_UNSUPPORTED_TYPE"
+
+
+def test_zip_formats_still_need_the_signature_at_offset_zero(settings):
+    settings.ENABLED_FORMATS = ["docx"]
+
+    assert rejected("규정.docx", b"\r\n" + ZIP_HEAD).problem_code == "FILE_UNSUPPORTED_TYPE"
