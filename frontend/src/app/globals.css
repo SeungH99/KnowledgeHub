@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/* 테마 변수는 tokens.css(자동 생성)에 있다. 여기에는 전역 기본값만 둔다. */
+@layer base {
+  html {
+    background-color: var(--color-background);
+    color: var(--color-text);
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
