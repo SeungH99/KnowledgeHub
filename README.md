@@ -49,6 +49,20 @@ docker compose up --build --detach --wait --wait-timeout 300
 
 오류는 RFC 9457 `application/problem+json`이고 모든 응답에 `X-Request-ID`가 있습니다. 로그인과 시연 로그인은 IP당 요청 제한이 있고(기본 분당 10회, `KH_LOGIN_RATE`·`KH_DEMO_LOGIN_RATE`), 넘으면 429 `RATE_LIMITED`와 `Retry-After` 헤더로 답합니다. 앞단 프록시 뒤에서는 `KH_NUM_PROXIES`를 프록시 수로 맞춥니다(기본 0은 `X-Forwarded-For`를 믿지 않습니다). 조직 업무 API(`/api/v1/organizations/{org_id}/...`)는 다른 조직, 없는 조직, 철회된 멤버십을 모두 같은 404로 답하고, 같은 조직에서 역할이 모자라면 403 `ROLE_REQUIRED`입니다.
 
+### 폴더 API
+
+조직 업무 경로 `/api/v1/organizations/{org_id}/folders/` 아래입니다. 읽기와 쓰기 모두 `ADMIN`만 쓸 수 있고(`MEMBER`·`DEMO`의 폴더 가시성은 이슈 7에서 추가됩니다) 쓰기는 `Idempotency-Key`(UUIDv4) 헤더가 필수입니다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `GET folders/` | 선택 `parent_id`. 없으면 조직 루트 폴더 하나, 있으면 그 폴더의 직접 하위. 쪽 번호 목록(`page`, `page_size`). 없는·지운·다른 조직 `parent_id`는 빈 목록과 같은 응답 |
+| `POST folders/` | `parent_id`, `name`, 선택 `default_scope`(`{"visibility": "ORG" \| "DEPARTMENTS", "department_ids": []}`). 201 |
+| `PATCH folders/{id}/` | `name` 또는 `default_scope` 중 하나. 이름을 바꿔도 내부 경로는 그대로. `default_scope`는 `ORG_ALL`만 |
+| `POST folders/{id}/move/` | `new_parent_id`. `ORG_ALL`만. 자기 자신이나 하위로는 400 |
+| `DELETE folders/{id}/` | 빈 폴더만 소프트 삭제. `ORG_ALL`만. 하위가 있으면 409 `FOLDER_NOT_EMPTY`와 `child_folder_count`, `document_count` |
+
+`ADMIN`의 관리 범위(`AdminScope`)에 따라 `ORG_ALL`은 모두 할 수 있고, `DEPARTMENT` 관리자는 폴더 만들기와 자기가 만든 폴더 이름 바꾸기만 합니다(나머지는 403 `ROLE_REQUIRED`). 관리 범위 밖의 열람 범위를 고르면 403 `SCOPE_NOT_ALLOWED`, 같은 부모 아래 같은 이름이면 409 `FOLDER_NAME_CONFLICT`입니다. 폴더 경로는 PostgreSQL `ltree`이고 라벨은 폴더 id의 `uuid.hex`입니다. 옮기기·지우기는 조직 단위 advisory lock을 먼저 잡고, 만들기는 부모 행을 `FOR UPDATE`로 잠급니다(잠금 순서는 `Docs/시스템 아키텍처.md` 6.1절). 하위 3,700행 이동 시간은 `docker compose exec backend pytest tests/test_folder_move_subtree_timing.py -s`로 출력됩니다(시간 한도를 거는 시험은 아닙니다).
+
 가상 조직과 계정은 관리 명령으로 만듭니다(`.env`의 `DEMO_PASSWORD`가 관리자와 멤버의 비밀번호가 됩니다. 몇 번 실행해도 같습니다). `.env.example`의 `DEMO_PASSWORD`는 공개된 예제 값이라 `DJANGO_DEBUG=1`이고 `KH_DEMO_LOGIN_ENABLED=0`인 로컬에서만 받습니다. 기본 설정(`DJANGO_DEBUG=0`)에서는 `.env`의 `DEMO_PASSWORD`를 다른 값으로 바꾼 뒤 실행하고, 바꾼 뒤에는 `docker compose up --detach`로 컨테이너에 반영합니다.
 
 ```bash
@@ -103,7 +117,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
-            library 안 패키지 자리: folders, documents, formats, viewer, converters, upload_batch
+            library 안 패키지: folders(폴더 모델·서비스·API). 자리만 있는 패키지: documents, formats, viewer, converters, upload_batch
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
 compose.yaml, .github/workflows/ci.yml

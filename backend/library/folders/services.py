@@ -36,7 +36,7 @@ def ensure_root_folder(org):
     return root
 
 
-def _require_manage(authority):
+def require_manage(authority):
     if not authority.can_manage:
         raise PermissionDenied()
 
@@ -64,7 +64,7 @@ def _same_name_exists(org_id, parent_id, name, excluding=None):
 @transaction.atomic
 def create_folder(authority, parent_id, name, scope=None):
     """부모 행 FOR UPDATE 뒤 같은 부모 아래 이름을 확인하고 만든다(확장 D30). scope가 없으면 effective_default_scope다."""
-    _require_manage(authority)
+    require_manage(authority)
     parent = _lock_live_folder(authority.org_id, parent_id)
     if scope is None:
         scope = effective_default_scope(authority, parent)
@@ -100,7 +100,7 @@ def _set_departments(folder, scope):
         FolderDepartment.objects.create(org_id=folder.org_id, folder_id=folder.id, department_id=department_id)
 
 
-def _require_org_all(authority):
+def require_org_all(authority):
     if not authority.org_all:
         raise PermissionDenied()
 
@@ -113,7 +113,7 @@ def _refuse_root(folder, field):
 @transaction.atomic
 def rename_folder(authority, folder_id, name):
     """이름만 바꾼다. 경로는 라벨이 id라서 그대로다. DEPARTMENT 관리자는 자기가 만든 폴더만 바꾼다(확장 D52)."""
-    _require_manage(authority)
+    require_manage(authority)
     folder = _lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "/name")
     if not authority.org_all and folder.created_by_user_id != authority.user_id:
@@ -136,7 +136,7 @@ def rename_folder(authority, folder_id, name):
 @transaction.atomic
 def set_default_scope(authority, folder_id, scope):
     """폴더의 기본 열람 범위를 바꾼다(ORG_ALL만). 이미 있는 문서의 범위는 바뀌지 않는다."""
-    _require_org_all(authority)
+    require_org_all(authority)
     folder = _lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "/default_scope")
     check_selectable(authority, scope)
@@ -174,7 +174,7 @@ def move_folder(authority, folder_id, new_parent_id):
     조직 advisory lock(1번)을 먼저 잡고 원본·대상을 다시 읽어 검사한다(순환 거절은 `NOT 대상.path <@ 원본.path`).
     그 뒤 원본 하위 행을 경로 순서로 잠그고(2번) 경로를 한 번에 바꾼다.
     """
-    _require_org_all(authority)
+    require_org_all(authority)
     lock_organization_tree(authority.org_id)
     source = _lock_live_folder(authority.org_id, folder_id)
     _refuse_root(source, "/folder_id")
@@ -213,7 +213,7 @@ def delete_folder(authority, folder_id):
     ORG_ALL만 지우므로 수가 숨은 문서를 드러내지 않는다. 폴더 행을 잠근 뒤 센다. 같은 폴더 아래 만들기는 그 행을 잠그므로
     세는 동안 새 하위가 끼어들지 못하고, 이미 끼어든 것은 커밋된 뒤라 세어진다.
     """
-    _require_org_all(authority)
+    require_org_all(authority)
     lock_organization_tree(authority.org_id)
     folder = _lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "/folder_id")
