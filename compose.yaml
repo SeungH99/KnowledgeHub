@@ -21,6 +21,8 @@ x-django-environment: &django-environment
   DEMO_PASSWORD: ${DEMO_PASSWORD:-}
   # 로그인 요청 제한(IP당)의 IP 판정에 쓰는 앞단 프록시 수. 0이면 X-Forwarded-For를 믿지 않는다.
   KH_NUM_PROXIES: ${KH_NUM_PROXIES:-0}
+  # 이 배포가 받는 형식(library/formats/registry.py의 이름, 쉼표 구분). 1단계는 pdf, md, txt다.
+  KH_ENABLED_FORMATS: ${KH_ENABLED_FORMATS:-pdf,md,txt}
 
 # 서비스 네트워크 별칭은 kh- 접두다. 공용 앞단 Nginx에 붙을 때 ERP의 backend와 겹치지 않게 한다(시스템 아키텍처 8.1).
 # 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정, 시스템 아키텍처 5.9).

@@ -19,6 +19,9 @@ if any("*" in host or host.startswith(".") for host in ALLOWED_HOSTS):
 if any("*" in origin for origin in CSRF_TRUSTED_ORIGINS):
     raise ImproperlyConfigured("DJANGO_CSRF_TRUSTED_ORIGINS must list exact origins.")
 
+# 이 배포가 받는 형식(library/formats/registry.py의 이름, 쉼표 구분). 1단계 기본은 pdf, md, txt다. 모르는 이름은 레지스트리가 설정 오류로 낸다.
+ENABLED_FORMATS = env_list("KH_ENABLED_FORMATS", "pdf,md,txt")
+
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
