@@ -20,6 +20,8 @@ CMD ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
 FROM base AS prod
 
 RUN useradd --no-create-home --uid 10001 app
+# 업로드 원본 저장소(compose 볼륨이 붙는 경로). 처음 붙는 볼륨은 이미지의 이 디렉터리 소유자를 물려받는다.
+RUN mkdir -p /data/originals && chown app:app /data/originals
 # 실행에 필요한 것만 복사한다. Django 앱을 새로 만들면 여기에 한 줄을 추가한다.
 COPY manage.py ./
 COPY config ./config

@@ -24,6 +24,9 @@ if any("*" in origin for origin in CSRF_TRUSTED_ORIGINS):
 # 모르는 이름이 있으면 여기서 시작이 실패한다(요청마다 검증하지 않는다). 시스템 검사 library.E001이 설정 값을 다시 본다.
 ENABLED_FORMATS = parse_enabled_formats(os.getenv("KH_ENABLED_FORMATS"))
 
+# 업로드 원본의 비공개 저장소(로컬 볼륨의 내용 주소 파일, library/documents/storage.py). 컨테이너는 compose 볼륨을 이 경로에 붙인다.
+ORIGINAL_STORAGE_ROOT = os.getenv("KH_ORIGINAL_STORAGE_ROOT", "/data/originals")
+
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 

@@ -17,3 +17,9 @@ def pin_enabled_formats(settings):
     # 1단계 기본(pdf, md, txt)을 가정하는 시험이 .env의 KH_ENABLED_FORMATS 값에 흔들리지 않게 시험마다 고정한다.
     # 다른 값이 필요한 시험은 시험 안에서 settings.ENABLED_FORMATS를 다시 정한다.
     settings.ENABLED_FORMATS = ["pdf", "md", "txt"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_original_storage(settings, tmp_path):
+    # 원본 저장소(내용 주소 파일)는 시험마다 빈 임시 디렉터리를 쓴다. 실제 볼륨(/data)을 건드리지 않는다.
+    settings.ORIGINAL_STORAGE_ROOT = str(tmp_path / "originals")
