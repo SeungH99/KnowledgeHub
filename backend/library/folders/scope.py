@@ -33,21 +33,21 @@ def is_selectable(authority, scope):
     return scope.visibility == Visibility.DEPARTMENTS and scope.department_ids <= authority.department_ids
 
 
-def check_selectable(authority, scope):
-    """요청 본문의 범위를 검사한다. 모양 오류는 400 INVALID_INPUT, 관리 범위 밖은 403 SCOPE_NOT_ALLOWED다."""
+def check_selectable(authority, scope, field="/default_scope"):
+    """요청 본문의 범위를 검사한다. 모양 오류는 400 INVALID_INPUT, 관리 범위 밖은 403 SCOPE_NOT_ALLOWED다. field는 오류가 가리킬 본문 위치다."""
     if scope.visibility not in Visibility.values:
-        raise InvalidInput([{"field": "/default_scope/visibility", "message": "ORG 또는 DEPARTMENTS여야 합니다."}])
+        raise InvalidInput([{"field": f"{field}/visibility", "message": "ORG 또는 DEPARTMENTS여야 합니다."}])
     if scope.visibility == Visibility.ORG and scope.department_ids:
-        raise InvalidInput([{"field": "/default_scope/department_ids", "message": "ORG 범위에는 부서를 지정하지 않습니다."}])
+        raise InvalidInput([{"field": f"{field}/department_ids", "message": "ORG 범위에는 부서를 지정하지 않습니다."}])
     if scope.visibility == Visibility.DEPARTMENTS and not scope.department_ids:
-        raise InvalidInput([{"field": "/default_scope/department_ids", "message": "부서를 하나 이상 지정하세요."}])
+        raise InvalidInput([{"field": f"{field}/department_ids", "message": "부서를 하나 이상 지정하세요."}])
     if not is_selectable(authority, scope):
         raise ProblemError("SCOPE_NOT_ALLOWED")
     # 조직 안에 있는 부서인지는 DEPARTMENT 관리자는 위 비교로 이미 확인됐다(자기 부서뿐). ORG_ALL만 여기서 확인한다.
     if scope.department_ids:
         found = Department.objects.filter(org_id=authority.org_id, id__in=scope.department_ids).count()
         if found != len(scope.department_ids):
-            raise InvalidInput([{"field": "/default_scope/department_ids", "message": "이 조직에 없는 부서입니다."}])
+            raise InvalidInput([{"field": f"{field}/department_ids", "message": "이 조직에 없는 부서입니다."}])
 
 
 def effective_default_scope(authority, folder):

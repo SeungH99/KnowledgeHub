@@ -23,6 +23,8 @@ x-django-environment: &django-environment
   KH_NUM_PROXIES: ${KH_NUM_PROXIES:-0}
   # 이 배포가 받는 형식(library/formats/registry.py의 이름, 쉼표 구분). 1단계는 pdf, md, txt다.
   KH_ENABLED_FORMATS: ${KH_ENABLED_FORMATS:-pdf,md,txt}
+  # 업로드 원본의 내용 주소 저장소(로컬 볼륨, 외부 저장 서비스 없음). 아래 originals-data 볼륨이 이 경로에 붙는다.
+  KH_ORIGINAL_STORAGE_ROOT: ${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
 
 # 서비스 네트워크 별칭은 kh- 접두다. 공용 앞단 Nginx에 붙을 때 ERP의 backend와 겹치지 않게 한다(시스템 아키텍처 8.1).
 # 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정, 시스템 아키텍처 5.9).
@@ -61,6 +63,9 @@ services:
       target: dev
     image: *django-image
     environment: *django-environment
+    volumes:
+      # 환경 변수 KH_ORIGINAL_STORAGE_ROOT와 같은 경로에 붙여야 앱이 쓰는 경로가 볼륨 안이다. prod 이미지의 쓰기 권한은 기본 경로(/data/originals)만 준비돼 있다.
+      - originals-data:${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
     ports:
       - "127.0.0.1:${KH_BACKEND_PORT:-8300}:8000"
     networks:
@@ -123,3 +128,4 @@ networks:
 
 volumes:
   postgres-data:
+  originals-data:

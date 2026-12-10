@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from config.api_exceptions import InvalidInput
 from config.pagination import PagePagination
+from config.timeformat import iso
 from config.query_params import parse_uuid
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.folders import services
@@ -32,10 +33,6 @@ from organizations.models import Role
 def serialize_folder(folder):
     has_children = Folder.objects.filter(parent_id=folder.id, deleted_at__isnull=True).exists()
     return folder_body(folder, has_children=has_children, department_ids=department_ids_by_folder([folder])[folder.id])
-
-
-def iso(moment):
-    return moment.isoformat().replace("+00:00", "Z")
 
 
 class FolderApiView(OrganizationScopedMixin, APIView):

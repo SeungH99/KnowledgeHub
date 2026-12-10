@@ -1,0 +1,241 @@
+"""문서 서비스(시스템 아키텍처 5.1·5.2·5.4, ERD 4절). 서비스는 호출하는 쪽의 트랜잭션 안에서 돈다(뷰의 멱등 서비스가 연 트랜잭션).
+
+잠금 순서(시스템 아키텍처 6.1): UploadBatch -> Document(id 순). 이 모듈의 서비스는 `Document` 행 하나를 FOR UPDATE로 잠그고 시작한다
+(관리 범위와 이름 노출 판정은 같은 쿼리, access.get_visible_document). 내용을 읽지 않는 동작이라 관리 범위만 본다(확장 D33).
+"""
+
+from dataclasses import dataclass
+from pathlib import PurePath
+
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+from rest_framework.exceptions import NotFound
+
+from config.api_exceptions import InvalidInput, ProblemError
+from library.documents import access, failures, storage
+from library.documents.models import Document, DocumentVersion, IndexJob, JobKind, JobStatus, Lifecycle, VersionSource, VersionStatus
+from library.folders import services as folder_services
+from library.folders.services import require_manage
+from library.formats import registry
+from library.upload_batch.models import BatchStatus
+
+_REPLACE_FILE = {"next_action": "REPLACE_FILE"}
+
+
+@dataclass(frozen=True)
+class Accepted:
+    document: Document
+    version: DocumentVersion
+    job: IndexJob
+
+
+def discard_unreferenced_original(org_id, stored):
+    """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다."""
+    if not stored.created:
+        return
+    with transaction.atomic():
+        storage.lock_original(stored.key)
+        if not DocumentVersion.objects.filter(org_id=org_id, storage_key=stored.key).exists():
+            storage.delete(stored.key)
+
+
+def _add_version_and_job(document, authority, stored, *, version_no, kind):
+    """새 DocumentVersion(VALIDATED)과 그 색인 작업(QUEUED)을 만든다. 문서의 목표 포인터와 lifecycle은 호출하는 쪽이 정한다."""
+    version = DocumentVersion.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version_no=version_no,
+        format=document.format,
+        source=VersionSource.UPLOAD,
+        status=VersionStatus.VALIDATED,
+        storage_key=stored.key,
+        sha256=stored.sha256,
+        byte_size=stored.byte_size,
+        uploaded_by_user_id=authority.user_id,
+    )
+    job = IndexJob.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version=version,
+        kind=kind,
+        status=JobStatus.QUEUED,
+        requested_by_user_id=authority.user_id,
+    )
+    return version, job
+
+
+@transaction.atomic
+def attach_file(authority, document_id, stored, file_format):
+    """파일 대기 문서를 채운다. Document FOR UPDATE 뒤 UPLOAD_PENDING이고 묶음이 취소되지 않았는지 확인하고 첫 버전과 작업을 만든다.
+
+    다른 상태면 409 DOCUMENT_STATE_CONFLICT다. 행이 없거나(취소가 먼저 지웠다) 묶음이 취소됐으면 없는 문서와 같은 404다(확장 D44, D61).
+    """
+    require_manage(authority)
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.UPLOAD_PENDING:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    if document.upload_batch_id is not None and document.upload_batch.status == BatchStatus.CANCELLED:
+        raise NotFound()
+    if document.format != file_format:
+        raise ProblemError("FORMAT_MISMATCH", extra=_REPLACE_FILE)
+    version, job = _add_version_and_job(document, authority, stored, version_no=1, kind=JobKind.INITIAL)
+    Document.objects.filter(pk=document.pk).update(
+        lifecycle=Lifecycle.READY, target_index_job_id=job.id, updated_at=timezone.now()
+    )
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
+
+
+def _retarget(document, new_job):
+    """문서의 목표를 새 작업으로 바꾼다. 이전 목표 버전이 활성 버전이 아니고 아직 활성화 전이면 DISCARDED로 한다(시스템 아키텍처 5.4).
+
+    이전 목표의 작업 행은 그대로 둔다. 목표가 아니게 된 작업은 끝나도 활성화하지 못한다(워커의 활성 전환 검사, 이슈 6).
+    """
+    previous_id = document.target_index_job_id
+    if previous_id is not None and previous_id != new_job.id:
+        previous = IndexJob.objects.select_related("version").get(id=previous_id)
+        discardable = (VersionStatus.UPLOADED, VersionStatus.VALIDATED, VersionStatus.INDEXING)
+        if (
+            previous.version_id != document.active_version_id
+            and previous.version_id != new_job.version_id
+            and previous.version.status in discardable
+        ):
+            DocumentVersion.objects.filter(pk=previous.version_id).update(status=VersionStatus.DISCARDED)
+    Document.objects.filter(pk=document.pk).update(target_index_job_id=new_job.id, updated_at=timezone.now())
+
+
+def _lock_ready_document(authority, document_id):
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.READY:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    return document
+
+
+@transaction.atomic
+def add_version(authority, document_id, stored, file_format):
+    """새 버전(교체): 새 DocumentVersion(version_no + 1, 문서와 같은 형식만)과 IndexJob(REPLACE), 목표 교체. 활성 버전은 성공 때까지 그대로다."""
+    require_manage(authority)
+    document = _lock_ready_document(authority, document_id)
+    if document.format != file_format:
+        raise ProblemError("FORMAT_MISMATCH", extra=_REPLACE_FILE)
+    latest = DocumentVersion.objects.filter(document_id=document.id).aggregate(latest=Max("version_no"))["latest"] or 0
+    version, job = _add_version_and_job(document, authority, stored, version_no=latest + 1, kind=JobKind.REPLACE)
+    _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
+
+
+@transaction.atomic
+def reindex_document(authority, document_id):
+    """수동 재색인: 활성 버전에 새 IndexJob(REINDEX)를 만들고 목표를 바꾼다. 기존 청크 세트는 성공할 때까지 검색에 남는다."""
+    require_manage(authority)
+    document = _lock_ready_document(authority, document_id)
+    if document.active_version_id is None:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    version = DocumentVersion.objects.get(pk=document.active_version_id)
+    job = IndexJob.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version=version,
+        kind=JobKind.REINDEX,
+        status=JobStatus.QUEUED,
+        requested_by_user_id=authority.user_id,
+    )
+    _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
+
+
+@transaction.atomic
+def retry_job(authority, job_id):
+    """실패한 현재 목표 작업을 다시 시도한다: 같은 버전에 새 IndexJob(RETRY, retry_of)을 만들고 목표를 바꾼다.
+
+    현재 목표가 아니거나 실패 상태가 아니면 409 JOB_NOT_RETRYABLE이다. 입력 자체 실패(파일을 바꿔야 하는 실패)도 같은 코드이고
+    `next_action: REPLACE_FILE`을 싣는다. 잠금 순서: Document -> (읽기만 하는) IndexJob.
+    """
+    require_manage(authority)
+    found = IndexJob.objects.filter(org_id=authority.org_id, id=job_id).values_list("document_id", flat=True).first()
+    if found is None:
+        raise NotFound()
+    document = _lock_ready_document(authority, found)
+    job = IndexJob.objects.select_related("version").get(pk=job_id)
+    if document.target_index_job_id != job.id or job.status != JobStatus.FAILED:
+        raise ProblemError("JOB_NOT_RETRYABLE")
+    if failures.failure_body(job)["next_action"] == failures.REPLACE_FILE:
+        raise ProblemError("JOB_NOT_RETRYABLE", extra=_REPLACE_FILE)
+    version = job.version
+    if version.status == VersionStatus.FAILED:
+        DocumentVersion.objects.filter(pk=version.pk).update(status=VersionStatus.VALIDATED, failure_code=None)
+        version.refresh_from_db()
+    retry = IndexJob.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version=version,
+        kind=JobKind.RETRY,
+        retry_of_job=job,
+        status=JobStatus.QUEUED,
+        requested_by_user_id=authority.user_id,
+    )
+    _retarget(document, retry)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=retry)
+
+
+def _format_of_title(title, current_format):
+    """표시 이름의 확장자가 가리키는 형식(레지스트리 8개 중). 모르는 확장자면 400이다.
+
+    문서의 지금 형식과 같은 확장자면 이 배포에 꺼진 형식이어도 통과한다(이미 있는 문서의 이름 바꾸기). 다른 형식으로 바꾸려면 켜진 형식이어야 한다.
+    """
+    suffix = PurePath(title).suffix.lower()
+    definition = next((item for item in registry.ALL_FORMATS.values() if suffix in item.extensions), None)
+    if definition is None or (definition.name != current_format and definition not in registry.enabled_formats()):
+        raise InvalidInput([{"field": "/title", "message": "지원하는 형식의 확장자로 끝나야 합니다."}])
+    return definition.name
+
+
+def _may_change_format(document):
+    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없을 때만 된다(임시 저장이 비어 있어야 한다는 조건은 편집 이슈 10이 더한다)."""
+    return document.lifecycle == Lifecycle.DRAFT and not DocumentVersion.objects.filter(document_id=document.id).exists()
+
+
+@transaction.atomic
+def update_document(authority, document_id, *, title=None, folder_id=None):
+    """표시 이름 바꾸기와 같은 조직 안 폴더 옮기기. 재색인하지 않고 열람 범위는 바뀌지 않는다. 내용을 읽지 않으므로 관리 범위만 본다(확장 D33).
+
+    잠금 순서: 대상 Folder 행 -> Document. 대상 폴더를 잠가 두면 같은 폴더를 지우려는 요청이 이 트랜잭션 뒤에 문서를 센다.
+    """
+    require_manage(authority)
+    target = folder_services.lock_live_folder(authority.org_id, folder_id) if folder_id is not None else None
+    document = access.get_visible_document(authority, document_id, lock=True)
+    changes = {}
+    if title is not None and title != document.title:
+        new_format = _format_of_title(title, document.format)
+        if new_format != document.format:
+            if not _may_change_format(document):
+                raise ProblemError("DOCUMENT_STATE_CONFLICT")
+            changes["format"] = new_format
+        changes["title"] = title
+    if target is not None and target.id != document.folder_id:
+        changes["folder_id"] = target.id
+    if changes:
+        Document.objects.filter(pk=document.pk).update(updated_at=timezone.now(), **changes)
+        document.refresh_from_db()
+    return document
+
+
+@transaction.atomic
+def delete_document(authority, document_id):
+    """문서를 소프트 삭제한다. 커밋 즉시 목록·검색·인용·원문에서 빠지고, 청크와 원본 정리는 매일 정리가 나중에 한다.
+
+    저장 전·파일 대기 문서는 지우지 않는다(409. 저장 전은 버리기, 파일 대기는 묶음 취소). 목표 작업을 비워 진행 중인 작업이
+    끝나도 활성화하지 못하게 한다. 편집 임대·임시 저장 삭제는 편집 이슈(이슈 10)가 같은 트랜잭션에 더한다.
+    """
+    require_manage(authority)
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.READY:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    now = timezone.now()
+    Document.objects.filter(pk=document.pk).update(deleted_at=now, target_index_job_id=None, updated_at=now)
+    document.refresh_from_db()
+    return document

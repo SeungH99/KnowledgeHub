@@ -6,7 +6,7 @@
 - 프런트엔드: Next.js, TypeScript, Tailwind CSS, shadcn/ui, Lucide
 - 실행: Docker Compose
 
-구현은 GitHub 이슈 순서로 진행합니다. 지금은 인증·조직 단계(이슈 2)까지 끝났습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`)과 인증(`/api/v1/auth/`)입니다.
+구현은 GitHub 이슈 순서로 진행합니다. 지금은 문서·업로드 접수(이슈 5)까지 구현했습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`), 인증(`/api/v1/auth/`), 폴더·형식·문서·업로드·작업(`/api/v1/organizations/{org_id}/`)입니다.
 
 ## 로컬에서 실행하기
 
@@ -85,6 +85,22 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 멈추려면 `docker compose down`, 데이터베이스 볼륨까지 지우려면 `docker compose down --volumes`입니다.
 
+### 문서·업로드 API
+
+조직 업무 경로 `/api/v1/organizations/{org_id}/` 아래입니다. 모두 `ADMIN`만 쓰고(`MEMBER`·`DEMO`의 읽기 전용 목록은 열람 ACL이 생기는 이슈 7에서 추가됩니다) 쓰기는 `Idempotency-Key`(UUIDv4)가 필수입니다. 문서는 `AdminScope` 안에서만 보입니다(`ORG_ALL`은 조직 전체, `DEPARTMENT`는 자기 부서에만 열람이 제한된 문서). 저장 전·파일 대기 문서의 이름은 만든 사람과 `ORG_ALL`만 봅니다. 그 밖은 없는 문서와 같은 404입니다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `POST upload-batches/` | `target_folder_id`, `scope`(필수), `items[]`(`relative_path`, `size`). 한 트랜잭션으로 상한 검사, 폴더 만들기(위에서 아래, 이미 있는 이름은 합침), 파일마다 `UPLOAD_PENDING` 문서를 만들고 201. 확장자가 맞지 않거나 형식별 상한을 넘은 파일은 `skipped[]`. 묶음 상한(50개, 200 MiB, `config/limits.py`)을 넘으면 413 `LIMIT_EXCEEDED`(`limit_kind`) |
+| `POST documents/{id}/file/` | `multipart/form-data` `file`. 확장자+매직 바이트, 형식별 크기, 암호 PDF를 동기 검증하고 원본을 내용 주소로 저장한 뒤 버전(`VALIDATED`)과 작업(`QUEUED`, `INITIAL`)을 만들고 202. 파일 대기 문서만 되고 다른 상태는 409 `DOCUMENT_STATE_CONFLICT`. 같은 키 재전송은 202를 재생하고 작업이 늘지 않습니다 |
+| `GET upload-batches/{id}/`, `POST upload-batches/{id}/cancel/` | 요약(폴더별 완료·진행·실패, 파일별 단계, `skipped[]`)과 취소. 만든 사람과 `ORG_ALL`만이고 그 밖은 404. 취소는 묶음 -> 문서(id 순) 잠금 뒤 대기 문서만 물리 삭제하고(도착과 겹치면 `READY` 보존) 그 문서를 대상으로 가진 멱등 기록을 지웁니다 |
+| `GET documents/`, `GET documents/{id}/` | `updated_at DESC, id DESC`, 선택 `folder_id`·`format`·`job_status` |
+| `PATCH documents/{id}/`, `DELETE documents/{id}/` | `title`·`folder_id`만(열람 범위는 바뀌지 않음), 소프트 삭제 |
+| `POST documents/{id}/versions/`, `POST documents/{id}/reindex/` | 새 버전은 문서와 같은 형식만(다르면 422 `FORMAT_MISMATCH`), 작업 `REPLACE`·`REINDEX` 접수 |
+| `GET documents/{id}/jobs/`, `GET jobs/{id}/`, `GET jobs/?idempotency_key=`, `POST jobs/{id}/retry/` | 작업 조회와 재시도(현재 목표의 실패만, 입력 자체 실패는 409 `JOB_NOT_RETRYABLE`) |
+
+색인 워커(작업 가져오기·임대·활성 전환)는 이슈 6입니다. 이 이슈는 `QUEUED` 작업 행을 만듭니다. 업로드 원본은 로컬 볼륨의 내용 주소 파일(`org/{org_id}/sha256/{sha256}`)이고 경로는 `KH_ORIGINAL_STORAGE_ROOT`(기본 `/data/originals`, compose `originals-data` 볼륨)입니다.
+
 ### 형식 API와 형식 모듈
 
 `GET /api/v1/organizations/{org_id}/formats/`는 이 배포에 켜진 형식 표를 줍니다. 조직 구성원이면 역할과 상관없이 읽고(`ADMIN`·`MEMBER`·`DEMO`), 응답은 목록 규약(`count`, `next`, `previous`, `results`)입니다. 한 항목은 `format`, `label`, `extensions`, `magic_summary`, `locator_kind`, `viewer`, `edit_grade`, `max_bytes`(업로드 상한), `icon_key`(Lucide 이름)입니다. 켜는 형식은 `KH_ENABLED_FORMATS`(쉼표 구분, 대소문자 무시, 기본 `pdf,md,txt`)로 정합니다. 모르는 이름이 있으면 시작할 때 설정 읽기가 실패하고(요청마다 검증하지 않습니다) 시스템 검사 `library.E001`이 설정 값을 다시 봅니다. `edit_grade` 값 이름(`UPLOAD_ONLY`, `SOURCE_TEXT`, `RICH_TEXT`, `TABLE_VALUES`, `SLIDE_FORM`)은 잠정입니다.
@@ -137,7 +153,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
-            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`). 자리만 있는 패키지: documents, viewer, converters, upload_batch
+            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소). 자리만 있는 패키지: viewer, converters
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
 compose.yaml, .github/workflows/ci.yml
