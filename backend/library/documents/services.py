@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from pathlib import PurePath
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
 from config.api_exceptions import InvalidInput, ProblemError
-from library.documents import access, storage
+from library.documents import access, failures, storage
 from library.documents.models import Document, DocumentVersion, IndexJob, JobKind, JobStatus, Lifecycle, VersionSource, VersionStatus
 from library.folders import services as folder_services
 from library.folders.services import require_manage
@@ -82,6 +83,101 @@ def attach_file(authority, document_id, stored, file_format):
     )
     document.refresh_from_db()
     return Accepted(document=document, version=version, job=job)
+
+
+def _retarget(document, new_job):
+    """문서의 목표를 새 작업으로 바꾼다. 이전 목표 버전이 활성 버전이 아니고 아직 활성화 전이면 DISCARDED로 한다(시스템 아키텍처 5.4).
+
+    이전 목표의 작업 행은 그대로 둔다. 목표가 아니게 된 작업은 끝나도 활성화하지 못한다(워커의 활성 전환 검사, 이슈 6).
+    """
+    previous_id = document.target_index_job_id
+    if previous_id is not None and previous_id != new_job.id:
+        previous = IndexJob.objects.select_related("version").get(id=previous_id)
+        discardable = (VersionStatus.UPLOADED, VersionStatus.VALIDATED, VersionStatus.INDEXING)
+        if (
+            previous.version_id != document.active_version_id
+            and previous.version_id != new_job.version_id
+            and previous.version.status in discardable
+        ):
+            DocumentVersion.objects.filter(pk=previous.version_id).update(status=VersionStatus.DISCARDED)
+    Document.objects.filter(pk=document.pk).update(target_index_job_id=new_job.id, updated_at=timezone.now())
+
+
+def _lock_ready_document(authority, document_id):
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.READY:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    return document
+
+
+@transaction.atomic
+def add_version(authority, document_id, stored, file_format):
+    """새 버전(교체): 새 DocumentVersion(version_no + 1, 문서와 같은 형식만)과 IndexJob(REPLACE), 목표 교체. 활성 버전은 성공 때까지 그대로다."""
+    require_manage(authority)
+    document = _lock_ready_document(authority, document_id)
+    if document.format != file_format:
+        raise ProblemError("FORMAT_MISMATCH", extra=_REPLACE_FILE)
+    latest = DocumentVersion.objects.filter(document_id=document.id).aggregate(latest=Max("version_no"))["latest"] or 0
+    version, job = _add_version_and_job(document, authority, stored, version_no=latest + 1, kind=JobKind.REPLACE)
+    _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
+
+
+@transaction.atomic
+def reindex_document(authority, document_id):
+    """수동 재색인: 활성 버전에 새 IndexJob(REINDEX)를 만들고 목표를 바꾼다. 기존 청크 세트는 성공할 때까지 검색에 남는다."""
+    require_manage(authority)
+    document = _lock_ready_document(authority, document_id)
+    if document.active_version_id is None:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    version = DocumentVersion.objects.get(pk=document.active_version_id)
+    job = IndexJob.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version=version,
+        kind=JobKind.REINDEX,
+        status=JobStatus.QUEUED,
+        requested_by_user_id=authority.user_id,
+    )
+    _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
+
+
+@transaction.atomic
+def retry_job(authority, job_id):
+    """실패한 현재 목표 작업을 다시 시도한다: 같은 버전에 새 IndexJob(RETRY, retry_of)을 만들고 목표를 바꾼다.
+
+    현재 목표가 아니거나 실패 상태가 아니면 409 JOB_NOT_RETRYABLE이다. 입력 자체 실패(파일을 바꿔야 하는 실패)도 같은 코드이고
+    `next_action: REPLACE_FILE`을 싣는다. 잠금 순서: Document -> (읽기만 하는) IndexJob.
+    """
+    require_manage(authority)
+    found = IndexJob.objects.filter(org_id=authority.org_id, id=job_id).values_list("document_id", flat=True).first()
+    if found is None:
+        raise NotFound()
+    document = _lock_ready_document(authority, found)
+    job = IndexJob.objects.select_related("version").get(pk=job_id)
+    if document.target_index_job_id != job.id or job.status != JobStatus.FAILED:
+        raise ProblemError("JOB_NOT_RETRYABLE")
+    if failures.failure_body(job)["next_action"] == failures.REPLACE_FILE:
+        raise ProblemError("JOB_NOT_RETRYABLE", extra=_REPLACE_FILE)
+    version = job.version
+    if version.status == VersionStatus.FAILED:
+        DocumentVersion.objects.filter(pk=version.pk).update(status=VersionStatus.VALIDATED, failure_code=None)
+        version.refresh_from_db()
+    retry = IndexJob.objects.create(
+        org_id=document.org_id,
+        document=document,
+        version=version,
+        kind=JobKind.RETRY,
+        retry_of_job=job,
+        status=JobStatus.QUEUED,
+        requested_by_user_id=authority.user_id,
+    )
+    _retarget(document, retry)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=retry)
 
 
 def _format_of_title(title):

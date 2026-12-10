@@ -12,7 +12,7 @@ from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents import access, intake, services, storage
 from library.documents.models import JobStatus
-from library.documents.serializers import UpdateDocumentSerializer, document_bodies, document_body, job_summary
+from library.documents.serializers import UpdateDocumentSerializer, document_bodies, document_body, job_body
 from library.folders import services as folder_services
 from library.folders.authority import admin_authority
 from library.formats.names import FORMAT_NAMES
@@ -36,8 +36,12 @@ class DocumentApiView(OrganizationScopedMixin, APIView):
 
 
 def accepted_body(accepted):
-    """202 접수 응답: 문서 상세에 접수한 작업(`job`)을 더한다."""
-    return {**document_body(accepted.document), "job": job_summary(accepted.job, accepted.version.version_no)}
+    """202 접수 응답: 문서 상세에 접수한 작업(`job`)과 그 버전(`version`)을 더한다."""
+    return {
+        **document_body(accepted.document),
+        "job": job_body(accepted.job, accepted.version.version_no),
+        "version": {"id": str(accepted.version.id), "version_no": accepted.version.version_no},
+    }
 
 
 def uploaded_file(request):
@@ -59,8 +63,12 @@ def run_with_stored_original(request, *, membership, stored, **idempotent):
     return response
 
 
-class DocumentFile(DocumentApiView):
+class DocumentUpload(DocumentApiView):
+    """파일을 받아 접수하는 경로의 공통 흐름: 키 -> 문서 확인(404) -> 동기 검증 -> 원본 저장 -> 멱등 서비스 안의 접수 트랜잭션."""
+
     parser_classes = [MultiPartParser]
+    operation = None  # 멱등 작업 이름
+    service = None  # services의 접수 함수(authority, document_id, stored, file_format) -> Accepted
 
     def post(self, request, org_id, document_id):
         document_id = self.path_id(document_id)
@@ -71,19 +79,51 @@ class DocumentFile(DocumentApiView):
         uploaded = uploaded_file(request)
         validated = intake.validate_upload(uploaded, expected_format=document.format)
         stored = storage.store(self.organization_id, uploaded)
+        accept = getattr(services, self.service)
 
         def work():
-            accepted = services.attach_file(authority, document_id, stored, validated.format)
-            return 202, accepted_body(accepted)
+            return 202, accepted_body(accept(authority, document_id, stored, validated.format))
 
         return run_with_stored_original(
             request,
             membership=self.membership,
             stored=stored,
             key=key,
-            operation="documents.file",
+            operation=self.operation,
             target_key=str(document_id),
             canonical={"sha256": stored.sha256},
+            work=work,
+        )
+
+
+class DocumentFile(DocumentUpload):
+    operation = "documents.file"
+    service = "attach_file"
+
+
+class DocumentVersions(DocumentUpload):
+    operation = "documents.versions"
+    service = "add_version"
+
+
+class DocumentReindex(DocumentApiView):
+    def post(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        access.get_visible_document(authority, document_id)
+
+        def work():
+            return 202, accepted_body(services.reindex_document(authority, document_id))
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.reindex",
+            target_key=str(document_id),
+            canonical={},
             work=work,
         )
 
