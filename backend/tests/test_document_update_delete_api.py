@@ -291,3 +291,23 @@ def test_a_deleted_document_does_not_block_deleting_its_folder_but_blocks_purgin
 
     assert occupancy.count_documents(org.id, folder.id) == 0  # 폴더 지우기는 막지 않는다
     assert folder.id in occupancy.folder_ids_with_documents(org.id)  # 물리 정리는 문서 정리 뒤
+
+
+def test_a_document_of_a_format_this_deployment_disabled_can_still_be_renamed_with_the_same_extension(org, boss):
+    # docx는 1단계 기본 설정에서 꺼져 있다. 이미 있는 docx 문서의 이름 바꾸기는 확장자가 그대로면 된다.
+    client, user = boss
+    document, _, _ = make_ready_document(org, user=user, title="가상 규정.docx", format="docx")
+
+    response = patch(client, org, document, {"title": "가상 새 규정.DOCX"})
+
+    assert response.status_code == 200
+    assert (body(response)["title"], body(response)["format"]) == ("가상 새 규정.DOCX", "docx")
+
+
+def test_the_extension_of_a_disabled_format_is_still_refused_for_a_different_document_format(org, boss):
+    client, user = boss
+    document = make_document(org, user=user, title="새 문서.md", format="md", lifecycle="DRAFT")
+
+    response = patch(client, org, document, {"title": "새 문서.docx"})
+
+    assert (response.status_code, body(response)["code"]) == (400, "INVALID_INPUT")

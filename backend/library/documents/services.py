@@ -182,11 +182,14 @@ def retry_job(authority, job_id):
     return Accepted(document=document, version=version, job=retry)
 
 
-def _format_of_title(title):
-    """표시 이름의 확장자가 가리키는 형식(레지스트리 8개 중). 모르는 확장자거나 이 배포에 켜지지 않은 형식이면 400이다."""
+def _format_of_title(title, current_format):
+    """표시 이름의 확장자가 가리키는 형식(레지스트리 8개 중). 모르는 확장자면 400이다.
+
+    문서의 지금 형식과 같은 확장자면 이 배포에 꺼진 형식이어도 통과한다(이미 있는 문서의 이름 바꾸기). 다른 형식으로 바꾸려면 켜진 형식이어야 한다.
+    """
     suffix = PurePath(title).suffix.lower()
     definition = next((item for item in registry.ALL_FORMATS.values() if suffix in item.extensions), None)
-    if definition is None or definition not in registry.enabled_formats():
+    if definition is None or (definition.name != current_format and definition not in registry.enabled_formats()):
         raise InvalidInput([{"field": "/title", "message": "지원하는 형식의 확장자로 끝나야 합니다."}])
     return definition.name
 
@@ -207,7 +210,7 @@ def update_document(authority, document_id, *, title=None, folder_id=None):
     document = access.get_visible_document(authority, document_id, lock=True)
     changes = {}
     if title is not None and title != document.title:
-        new_format = _format_of_title(title)
+        new_format = _format_of_title(title, document.format)
         if new_format != document.format:
             if not _may_change_format(document):
                 raise ProblemError("DOCUMENT_STATE_CONFLICT")
