@@ -246,3 +246,72 @@ def test_the_chunk_text_has_a_gin_bigm_index_that_a_two_syllable_like_can_use(or
 
     assert definition is not None and "gin_bigm_ops" in definition[0]
     assert "Bitmap Index Scan on chunk_text_bigm_idx" in plan
+
+
+def test_the_statement_timeout_does_not_leak_out_of_candidates_inside_an_outer_transaction(org, reader):
+    from django.db import transaction
+
+    make_indexed_document(org, text="구매 규정")
+
+    def current_timeout():
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            return cursor.fetchone()[0]
+
+    with transaction.atomic():
+        before = current_timeout()
+        found(org, reader, "구매 규정")
+        after = current_timeout()
+
+    assert after == before
+    assert before != "5s"
+
+
+def test_a_failed_query_inside_an_outer_transaction_also_restores_the_timeout(org, reader, monkeypatch):
+    from django.db import transaction
+
+    make_indexed_document(org)
+
+    def broken(*args, **kwargs):
+        raise OperationalError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(hybrid, "_keyword_rows", broken)
+
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            before = cursor.fetchone()[0]
+        with pytest.raises(ProblemError):
+            found(org, reader, "구매")
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            assert cursor.fetchone()[0] == before
+
+
+def test_a_code_bug_in_the_query_is_not_hidden_as_a_503(org, reader, monkeypatch):
+    from django.db import ProgrammingError
+
+    make_indexed_document(org)
+
+    def broken(*args, **kwargs):
+        raise ProgrammingError("column does not exist")
+
+    monkeypatch.setattr(hybrid, "_keyword_rows", broken)
+
+    with pytest.raises(ProgrammingError):
+        found(org, reader, "구매")
+
+
+def test_a_timeout_is_logged_with_the_original_error_before_the_503(org, reader, monkeypatch, caplog):
+    make_indexed_document(org)
+
+    def cancelled(*args, **kwargs):
+        raise OperationalError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(hybrid, "_keyword_rows", cancelled)
+
+    with caplog.at_level("ERROR", logger="knowledgehub.search"):
+        with pytest.raises(ProblemError):
+            found(org, reader, "구매")
+
+    assert any("statement timeout" in (record.exc_text or record.getMessage()) for record in caplog.records)

@@ -5,16 +5,19 @@
 후보 수·RRF 상수는 설정값이고 이슈 18에서 확정한다(OPEN-18). 질의 임베딩 실패와 DB 시간 초과는 503 SEARCH_UNAVAILABLE이다(OPEN-12).
 """
 
+import logging
 import re
 from dataclasses import dataclass
 
 from django.conf import settings
-from django.db import DatabaseError, connection, transaction
+from django.db import OperationalError, connection, transaction
 
 from config.api_exceptions import ProblemError
 from library.embeddings.backend import get_embedder
 from library.embeddings.errors import EmbeddingFailed
 from search import acl
+
+logger = logging.getLogger("knowledgehub.search")
 
 # 낱말은 글자와 숫자만이다(밑줄과 문장부호, LIKE 와일드카드 %·_는 낱말이 아니다). 그래서 LIKE 패턴에 이스케이프할 문자가 없다.
 _WORD = re.compile(r"[^\W_]+")
@@ -100,10 +103,18 @@ def candidates(scope, query, *, embedder=None, limit=None):
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
+                cursor.execute("SELECT current_setting('statement_timeout')")
+                previous_timeout = cursor.fetchone()[0]
                 cursor.execute("SELECT set_config('statement_timeout', %s, true)", [str(settings.SEARCH_STATEMENT_TIMEOUT_MS)])
             keyword_ids = _keyword_rows(scope, query, words)
             vector_rows = _vector_rows(scope, vector, embedder.model_key)
-    except DatabaseError as error:
+            # SET LOCAL은 트랜잭션 단위라 바깥 atomic 안에서는 savepoint를 풀어도 남는다. 성공하면 원래 값으로 되돌린다
+            # (실패하면 savepoint 롤백이 GUC도 되돌린다).
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous_timeout])
+    except OperationalError as error:
+        # 시간 초과(QueryCanceled)나 연결 오류만 503이다. 코드 오류(ProgrammingError 등)는 그대로 올려 500으로 드러낸다.
+        logger.error("검색 질의가 DB에서 실패했습니다", exc_info=error)
         raise ProblemError("SEARCH_UNAVAILABLE") from error
     similarities = {chunk_id: float(similarity) for chunk_id, similarity in vector_rows}
     merged = rrf_merge(keyword_ids, [chunk_id for chunk_id, _ in vector_rows], settings.SEARCH_RRF_K, similarities)
