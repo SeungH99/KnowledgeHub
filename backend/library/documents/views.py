@@ -159,6 +159,16 @@ def _filter_documents(queryset, params, managed=None):
     return queryset
 
 
+def _reader_item(document):
+    return {
+        "id": str(document.id),
+        "title": document.title,
+        "format": document.format,
+        "folder_id": str(document.folder_id),
+        "updated_at": iso(document.updated_at),
+    }
+
+
 class DocumentCollection(DocumentApiView):
     """GET documents/. ADMIN: 관리 범위 안 문서(저장 전·파일 대기는 만든 사람과 ORG_ALL) 합집합 열람할 수 있는 READY 문서.
     MEMBER·DEMO: 열람할 수 있는 READY 문서만(`search.allowed_documents`), 항목은 id, title, format, folder_id, updated_at뿐이다."""
@@ -173,27 +183,19 @@ class DocumentCollection(DocumentApiView):
             if "job_status" in params:
                 raise PermissionDenied()
             page = paginator.paginate_queryset(_filter_documents(readable, params).order_by("-updated_at", "-id"), request, view=self)
-            return paginator.get_paginated_response(
-                [
-                    {
-                        "id": str(document.id),
-                        "title": document.title,
-                        "format": document.format,
-                        "folder_id": str(document.folder_id),
-                        "updated_at": iso(document.updated_at),
-                    }
-                    for document in page
-                ]
-            )
+            return paginator.get_paginated_response([_reader_item(document) for document in page])
         managed = access.visible_documents(self.authority())
         union = Document.objects.filter(Q(pk__in=managed.values("pk")) | Q(pk__in=readable.values("pk")))
         page = paginator.paginate_queryset(_filter_documents(union, params, managed).order_by("-updated_at", "-id"), request, view=self)
         managed_ids = set(managed.filter(pk__in=[document.id for document in page]).values_list("pk", flat=True))
-        bodies = document_bodies(page)
-        for document, item in zip(page, bodies, strict=True):
-            if document.id not in managed_ids:
-                # 관리 범위 밖이지만 열람할 수 있는 문서는 작업 상태 같은 관리 정보를 싣지 않는다.
-                item["target_job"] = None
+        bodies = []
+        for document, item in zip(page, document_bodies(page), strict=True):
+            if document.id in managed_ids:
+                bodies.append({**item, "can_manage": True})
+            else:
+                # 관리 범위 밖이지만 열람할 수 있는 문서는 MEMBER와 같은 5개 필드뿐이다(열람 부서, 상태, 작업 같은 관리 정보를 싣지 않는다).
+                # can_manage가 false면 GET documents/{id}/(관리 범위 안만)가 404라 화면이 상세로 잇지 않는다.
+                bodies.append(_reader_item(document) | {"can_manage": False})
         return paginator.get_paginated_response(bodies)
 
 

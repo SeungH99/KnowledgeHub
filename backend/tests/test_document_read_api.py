@@ -70,6 +70,8 @@ def test_a_list_item_has_the_same_shape_as_the_detail(org, boss):
 
     item = body(list_documents(client, org))["results"][0]
 
+    # 목록 항목은 상세에 can_manage(관리 범위 안이면 true)를 더한 모양이다(이슈 7 리뷰 반영).
+    assert item.pop("can_manage") is True
     assert item == body(detail(client, org, document.id))
 
 

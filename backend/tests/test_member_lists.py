@@ -192,7 +192,7 @@ def test_a_department_admin_lists_managed_documents_plus_readable_ones_outside_m
     by_title = {item["title"]: item for item in body(response)["results"]}
     assert by_title["구매팀 관리.pdf"]["target_job"]["status"] == "READY"
     # 관리 범위 밖이지만 열람할 수 있는 문서는 작업 상태 같은 관리 정보를 싣지 않는다.
-    assert by_title["전사 공개.pdf"]["target_job"] is None
+    assert "target_job" not in by_title["전사 공개.pdf"]
     assert by_title["내 저장 전.md"]["lifecycle"] == "DRAFT"
 
 
@@ -215,3 +215,38 @@ def test_an_org_all_admin_outside_a_department_still_lists_every_document_by_nam
     client, _ = admin_client(org, "boss")
 
     assert titles(documents(client, org)) == ["구매팀용.pdf"]
+
+
+READ_ONLY_KEYS = {"id", "title", "format", "folder_id", "updated_at", "can_manage"}
+
+
+def test_a_read_only_document_in_an_admin_list_carries_only_the_reader_fields_and_never_other_departments(org):
+    purchasing, sales = make_department(org, "구매팀"), make_department(org, "영업팀")
+    membership = make_admin(org, purchasing, username="dept-admin")
+    DepartmentMembership.objects.create(org=org, department=purchasing, user=membership.user)
+    client = logged_in_client("dept-admin")
+    shared, _, _, _ = make_indexed_document(org, title="구매영업 공용.pdf", visibility="DEPARTMENTS", departments=[purchasing, sales])
+    managed, _, _, _ = make_indexed_document(org, title="구매팀만.pdf", visibility="DEPARTMENTS", departments=[purchasing])
+
+    response = documents(client, org)
+
+    by_title = {item["title"]: item for item in body(response)["results"]}
+    assert set(by_title["구매영업 공용.pdf"]) == READ_ONLY_KEYS
+    assert by_title["구매영업 공용.pdf"]["can_manage"] is False
+    assert by_title["구매팀만.pdf"]["can_manage"] is True
+    assert {"visibility", "lifecycle", "active_version", "target_job"} <= set(by_title["구매팀만.pdf"])
+    assert "영업팀" not in response.content.decode().replace("구매영업 공용.pdf", "")
+    assert str(sales.id) not in response.content.decode()
+
+
+def test_can_manage_agrees_with_whether_the_detail_endpoint_opens(org):
+    purchasing = make_department(org, "구매팀")
+    membership = make_admin(org, purchasing, username="dept-admin")
+    DepartmentMembership.objects.create(org=org, department=purchasing, user=membership.user)
+    client = logged_in_client("dept-admin")
+    make_indexed_document(org, title="전사 공개.pdf")
+    make_indexed_document(org, title="구매팀만.pdf", visibility="DEPARTMENTS", departments=[purchasing])
+
+    for item in body(documents(client, org))["results"]:
+        opened = client.get(api_url(org, f"documents/{item['id']}/")).status_code == 200
+        assert opened == item["can_manage"], item["title"]
