@@ -6,7 +6,6 @@
 import uuid
 
 import pytest
-from django.core.files.uploadedfile import SimpleUploadedFile
 
 from library.documents import services
 from library.documents.models import Chunk, ChunkBlock, ChunkEmbedding, Document, DocumentVersion, IndexJob
@@ -15,7 +14,6 @@ from library.embeddings.errors import EmbeddingFailed
 from library.embeddings.fake import FakeEmbedder
 from library.folders.authority import admin_authority
 from library.indexing import finalize, queue
-from library.indexing.heartbeat import Heartbeat
 from library.indexing.parse_runner import ParseFailed, run_parse
 from library.indexing.processor import PARSER_VERSION, process_job
 from organizations.models import Membership

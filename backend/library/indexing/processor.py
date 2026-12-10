@@ -15,13 +15,12 @@ from django.conf import settings
 
 from library.documents import storage
 from library.documents.models import Document, DocumentVersion
-from library.embeddings.errors import EmbeddingFailed
 from library.formats import registry
 from library.formats.errors import JobFailure
 from library.indexing import chunk_writer, finalize
 from library.indexing.errors import LeaseLost
 from library.indexing.heartbeat import Heartbeat
-from library.indexing.parse_runner import ParseFailed, run_parse
+from library.indexing.parse_runner import run_parse
 
 logger = logging.getLogger("kh.index")
 

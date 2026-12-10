@@ -3,7 +3,6 @@
 완료 조건: 한도를 넘는 작업은 그 작업만 실패하고 워커는 계속 돈다. 파싱 자식 프로세스는 진짜이고 임베딩은 결정적 가짜다.
 """
 
-import functools
 import os
 import threading
 

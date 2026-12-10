@@ -18,7 +18,6 @@ from library.formats.chunking import Chunk as ParsedChunk
 from library.indexing import chunk_writer, finalize, queue
 from library.documents.storage import StoredFile
 from organizations.models import Membership
-from tests.document_helpers import make_document, make_job, make_ready_document, make_version
 from tests.factories import make_admin, make_org
 from tests.index_helpers import queued_job, requester
 

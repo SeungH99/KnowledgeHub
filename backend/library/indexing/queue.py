@@ -114,8 +114,7 @@ def claim_next(owner, *, _between_select_and_lock=None):
 
 
 def _close_worker_lost(cursor, job_id):
-    message, next_action = failures.failure_info("WORKER_LOST")
-    del message  # 공개 문구는 failures.failure_body가 표에서 읽는다
+    _, next_action = failures.failure_info("WORKER_LOST")  # 공개 문구는 failures.failure_body가 표에서 읽는다
     cursor.execute(_WORKER_LOST_SQL, {"id": job_id, "code": "WORKER_LOST", "next_action": next_action})
     (version_id,) = cursor.fetchone()
     cursor.execute(_VERSION_LOST_SQL, {"id": version_id, "code": "WORKER_LOST"})
