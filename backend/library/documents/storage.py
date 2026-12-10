@@ -96,3 +96,26 @@ def pin(org_id, stored, uploaded):
         return stored
     rewritten = store(org_id, uploaded)
     return StoredFile(key=rewritten.key, sha256=rewritten.sha256, byte_size=rewritten.byte_size, created=True)
+
+
+def local_path(key):
+    """저장 키의 로컬 파일 경로. 색인 워커가 파싱 자식 프로세스에 파일 이름을 줄 때 쓴다(safe_join이 루트 밖 키를 거절한다)."""
+    return _storage().path(key)
+
+
+def put_bytes(key, data):
+    """키 자리에 바이트를 통째로 쓴다(이미 있으면 바꾼다). 임시 파일에 쓰고 os.replace로 옮겨 읽는 쪽이 덜 쓴 파일을 보지 못한다."""
+    backend = _storage()
+    final_path = backend.path(key)
+    temp_path = backend.path(f"{_TMP_DIR}/{uuid.uuid4().hex}")
+    os.makedirs(os.path.dirname(temp_path), exist_ok=True)
+    os.makedirs(os.path.dirname(final_path), exist_ok=True)
+    try:
+        with open(temp_path, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, final_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
