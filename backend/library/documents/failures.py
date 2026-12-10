@@ -2,7 +2,7 @@
 문서 상세·작업 상세의 `failure`에 실리는 값이다. 워커(이슈 6)는 이 표의 코드만 쓴다.
 
 `next_action`: REPLACE_FILE(원본을 바꿔야 한다), RETRY(같은 파일로 다시 시도하면 된다), CONTACT_OPERATOR(운영자 확인). 정제된 공개 문구만 둔다.
-입력 자체 실패(next_action이 REPLACE_FILE)는 재시도해도 같은 결과라서 재시도를 거절한다(JOB_NOT_RETRYABLE, library/documents/job_services.py).
+입력 자체 실패(next_action이 REPLACE_FILE)는 재시도해도 같은 결과라서 재시도를 거절한다(JOB_NOT_RETRYABLE, library/documents/services.py의 retry_job).
 """
 
 REPLACE_FILE = "REPLACE_FILE"

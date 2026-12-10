@@ -64,7 +64,8 @@ services:
     image: *django-image
     environment: *django-environment
     volumes:
-      - originals-data:/data/originals
+      # 환경 변수 KH_ORIGINAL_STORAGE_ROOT와 같은 경로에 붙여야 앱이 쓰는 경로가 볼륨 안이다. prod 이미지의 쓰기 권한은 기본 경로(/data/originals)만 준비돼 있다.
+      - originals-data:${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
     ports:
       - "127.0.0.1:${KH_BACKEND_PORT:-8300}:8000"
     networks:
