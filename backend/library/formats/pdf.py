@@ -13,7 +13,7 @@ import statistics
 
 import pdfplumber
 from django.conf import settings
-from pdfminer.pdfdocument import PDFDocument, PDFPasswordIncorrect
+from pdfminer.pdfdocument import PDFDocument, PDFEncryptionError, PDFPasswordIncorrect
 from pdfminer.pdfexceptions import PDFException
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdfparser import PDFParser
@@ -202,7 +202,8 @@ def is_encrypted(file):
     file.seek(0)
     try:
         return PDFDocument(PDFParser(file)).encryption is not None
-    except PDFPasswordIncorrect:
+    except (PDFPasswordIncorrect, PDFEncryptionError):
+        # 표준이 아닌 암호 처리기(인증서 방식 /Adobe.PubSec 등)는 PDFEncryptionNotSupported(PDFEncryptionError의 하위)를 던진다. 암호 PDF다.
         return True
     except (PDFException, ValueError, KeyError, TypeError, AssertionError):
         return False

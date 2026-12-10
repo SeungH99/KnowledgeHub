@@ -109,3 +109,31 @@ def test_a_file_of_another_format_than_the_document_is_a_format_mismatch(pdf_byt
 
     assert (error.problem_code, error.extra) == ("FORMAT_MISMATCH", {"next_action": "REPLACE_FILE"})
     assert intake.validate_upload(upload(pdf_bytes, "a.pdf"), expected_format="pdf").format == "pdf"
+
+
+def pubsec_pdf_bytes():
+    """인증서 방식(/Adobe.PubSec) 암호가 걸린 최소 PDF. 표준 암호 처리기가 아니라 pdfminer가 PDFEncryptionNotSupported를 던진다."""
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[]/Count 0>>",
+        b"<</Filter/Adobe.PubSec/SubFilter/adbe.pkcs7.s4/V 4/Length 128>>",
+    ]
+    out = b"%PDF-1.7\n"
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_at = len(out)
+    out += b"xref\n0 4\n0000000000 65535 f \n" + b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += b"trailer\n<</Size 4/Root 1 0 R/Encrypt 3 0 R/ID[<00112233445566778899aabbccddeeff><00112233445566778899aabbccddeeff>]>>\n"
+    out += f"startxref\n{xref_at}\n%%EOF\n".encode()
+    return out
+
+
+def test_a_certificate_encrypted_pdf_is_also_422_pdf_encrypted():
+    import io
+
+    error = rejection(upload(pubsec_pdf_bytes(), "인증서 암호.pdf"))
+
+    assert (error.problem_code, error.extra) == ("PDF_ENCRYPTED", {"next_action": "REPLACE_FILE"})
+    assert pdf_format.is_encrypted(io.BytesIO(pubsec_pdf_bytes())) is True
