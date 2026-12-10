@@ -1,8 +1,13 @@
 """묶음 요청 본문 검증과 응답 모양(API 명세서 3절). 상한과 경로 규칙은 저장 상태와 무관한 값이라도 서비스(upload_batch/services.py)가 한다."""
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from config.timeformat import iso
+from library.documents.failures import failure_body
+from library.documents.models import Document, IndexJob, Lifecycle
+from library.documents.serializers import PENDING_TTL
+from library.folders.models import Folder
 from library.folders.serializers import ScopeSerializer, StrictSerializer, StrictUUIDField
 from organizations.serializers import StringField
 
@@ -42,4 +47,51 @@ def created_body(created):
             for path, document in created.documents
         ],
         "skipped": created.batch.skipped,
+    }
+
+
+def _stage(document, job, now):
+    """파일 단계: 파일 대기, 업로드 안 됨(24시간 안에 안 올라옴), 또는 그 문서 목표 작업의 상태."""
+    if document.lifecycle == Lifecycle.UPLOAD_PENDING:
+        return "UPLOAD_EXPIRED" if now > document.created_at + PENDING_TTL else "UPLOAD_PENDING"
+    return job.status if job is not None else "READY"
+
+
+def summary_body(batch, now=None):
+    """묶음 요약(GET upload-batches/{id}/, 취소 응답). 폴더별 수와 파일별 단계는 딸린 문서와 목표 작업에서 계산한다(ERD 2.2)."""
+    now = now or timezone.now()
+    documents = list(
+        Document.objects.filter(org_id=batch.org_id, upload_batch_id=batch.id, deleted_at__isnull=True).order_by("title", "id")
+    )
+    jobs = {
+        job.id: job
+        for job in IndexJob.objects.filter(id__in=[d.target_index_job_id for d in documents if d.target_index_job_id])
+    }
+    folder_names = dict(Folder.objects.filter(id__in={d.folder_id for d in documents}).values_list("id", "name"))
+    files, counts = [], {}
+    for document in documents:
+        job = jobs.get(document.target_index_job_id)
+        stage = _stage(document, job, now)
+        files.append(
+            {
+                "document_id": str(document.id),
+                "title": document.title,
+                "stage": stage,
+                "failure": failure_body(job) if job is not None else None,
+            }
+        )
+        done, in_progress, failed = counts.setdefault(document.folder_id, [0, 0, 0])
+        group = 0 if stage == "READY" else 2 if stage in ("FAILED", "UPLOAD_EXPIRED") else 1
+        counts[document.folder_id][group] += 1
+    folders = [
+        {"folder_id": str(folder_id), "name": folder_names[folder_id], "done": done, "in_progress": in_progress, "failed": failed}
+        for folder_id, (done, in_progress, failed) in sorted(counts.items(), key=lambda item: (folder_names[item[0]], str(item[0])))
+    ]
+    return {
+        "id": str(batch.id),
+        "status": batch.status,
+        "created_at": iso(batch.created_at),
+        "folders": folders,
+        "files": files,
+        "skipped": batch.skipped,
     }

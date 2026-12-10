@@ -10,14 +10,17 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.db import transaction
 
+from rest_framework.exceptions import NotFound
+
 from config.api_exceptions import InvalidInput, ProblemError
+from idempotency.models import IdempotencyRecord
 from library.documents.models import Document, DocumentDepartment, Lifecycle
 from library.folders import services as folder_services
 from library.folders.models import Folder
 from library.folders.names import FORBIDDEN_NAME_CATEGORIES, clean_folder_name
 from library.folders.scope import check_selectable
 from library.formats import registry
-from library.upload_batch.models import UploadBatch
+from library.upload_batch.models import BatchStatus, UploadBatch
 
 import unicodedata
 
@@ -152,3 +155,41 @@ def create_upload_batch(authority, target_folder_id, scope, items):
     batch.refresh_from_db()
     documents = _create_documents(authority, batch, accepted, folders, scope)
     return BatchCreated(batch=batch, documents=[(entry.relative_path, document) for entry, document in zip(accepted, documents)])
+
+
+def get_batch(authority, batch_id, lock=False):
+    """묶음 하나. 만든 사람과 ORG_ALL만 읽는다(확장 D65). 없는 묶음, 남의 묶음, 다른 조직 묶음은 모두 같은 404다."""
+    queryset = UploadBatch.objects.filter(org_id=authority.org_id, id=batch_id)
+    if not authority.org_all:
+        queryset = queryset.filter(created_by_user_id=authority.user_id)
+    if lock:
+        queryset = queryset.select_for_update()
+    batch = queryset.first()
+    if batch is None:
+        raise NotFound()
+    return batch
+
+
+@transaction.atomic
+def cancel_upload_batch(authority, batch_id):
+    """묶음을 취소한다(확장 D61). 잠금 순서: UploadBatch -> Document(id 순). 이미 취소된 묶음은 그대로 돌려준다.
+
+    그 묶음의 UPLOAD_PENDING 문서만 물리 삭제하고(열람 부서 행 포함) 올라간 파일과 폴더는 남긴다. 문서를 잠근 쿼리의 WHERE가 lifecycle을
+    다시 평가하므로, 취소와 파일 도착이 겹쳐 READY가 된 문서는 잠금을 얻은 뒤 걸러져 보존된다. 지워진 문서를 대상으로 가진 멱등 기록은 무효화한다.
+    """
+    folder_services.require_manage(authority)
+    batch = get_batch(authority, batch_id, lock=True)
+    if batch.status == BatchStatus.CANCELLED:
+        return batch
+    batch.status = BatchStatus.CANCELLED
+    batch.save(update_fields=["status"])
+    waiting = list(
+        Document.objects.select_for_update()
+        .filter(org_id=batch.org_id, upload_batch_id=batch.id, lifecycle=Lifecycle.UPLOAD_PENDING)
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    DocumentDepartment.objects.filter(org_id=batch.org_id, document_id__in=waiting).delete()
+    Document.objects.filter(org_id=batch.org_id, id__in=waiting).delete()
+    IdempotencyRecord.objects.filter(org_id=batch.org_id, target_key__in=[str(document_id) for document_id in waiting]).delete()
+    return batch
