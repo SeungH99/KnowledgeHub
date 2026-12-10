@@ -37,6 +37,8 @@ def test_ready_returns_503_when_one_extension_is_missing(client, extension):
         cursor.execute("DROP TABLE library_folderdepartment, library_folder CASCADE")
         # 임베딩 표의 vector(1024) 열이 vector 타입에 의존하므로(이슈 6) 그 표도 먼저 치운다.
         cursor.execute("DROP TABLE library_chunkembedding")
+        # 청크 본문의 키워드 색인(gin_bigm_ops, 이슈 7)이 pg_bigm 연산자 클래스에 의존하므로 그 색인도 먼저 치운다.
+        cursor.execute("DROP INDEX chunk_text_bigm_idx")
         cursor.execute(f'DROP EXTENSION "{extension}"')
 
     response = client.get(READY_URL)
