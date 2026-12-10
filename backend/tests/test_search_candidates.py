@@ -241,10 +241,10 @@ def test_the_chunk_text_has_a_gin_bigm_index_that_a_two_syllable_like_can_use(or
         cursor.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'chunk_text_bigm_idx'")
         definition = cursor.fetchone()
         cursor.execute("SET LOCAL enable_seqscan = off")
-        cursor.execute("EXPLAIN SELECT id FROM library_chunk WHERE text LIKE %s", ["%구매%"])
+        cursor.execute("EXPLAIN SELECT id FROM library_chunk WHERE lower(text) LIKE lower(%s)", ["%구매%"])
         plan = "\n".join(row[0] for row in cursor.fetchall())
 
-    assert definition is not None and "gin_bigm_ops" in definition[0]
+    assert definition is not None and "gin_bigm_ops" in definition[0] and "lower(text)" in definition[0]
     assert "Bitmap Index Scan on chunk_text_bigm_idx" in plan
 
 
@@ -315,3 +315,11 @@ def test_a_timeout_is_logged_with_the_original_error_before_the_503(org, reader,
             found(org, reader, "구매")
 
     assert any("statement timeout" in (record.exc_text or record.getMessage()) for record in caplog.records)
+
+
+def test_keyword_search_ignores_letter_case_in_both_directions(org, reader):
+    _, _, _, upper = make_indexed_document(org, text="PDF 변환 안내문")
+    _, _, _, lower = make_indexed_document(org, text="excel 서식 안내문")
+
+    assert chunk_ids(found(org, reader, "pdf", embedder=NoVectors())) == [upper[0].id]
+    assert chunk_ids(found(org, reader, "EXCEL", embedder=NoVectors())) == [lower[0].id]

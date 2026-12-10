@@ -58,24 +58,31 @@ def rrf_merge(keyword_ids, vector_ids, k, similarities=None):
     return sorted(merged, key=lambda item: (-item.score, str(item.chunk_id)))
 
 
-def _keyword_rows(scope, query, words):
+def keyword_query(scope, query, words):
+    """키워드 갈래의 (SQL, 매개변수). 측정 도구(measure_search)도 이 조립기로 계획을 본다."""
     source, params = acl.active_chunks_from(scope)
-    conditions = " OR ".join("c.text LIKE %s" for _ in words)
-    matched = " + ".join("(c.text LIKE %s)::int" for _ in words)
+    conditions = " OR ".join("lower(c.text) LIKE lower(%s)" for _ in words)
+    matched = " + ".join("(lower(c.text) LIKE lower(%s))::int" for _ in words)
     patterns = [f"%{word}%" for word in words]
     # 순위: 청크가 가진 질의 낱말 수가 많은 순, 같으면 2-gram 유사도, 같으면 ID. 유사도만 쓰면 짧은 청크가 늘 이긴다.
     sql = f"""
         SELECT c.id {source}
         WHERE {conditions}
-        ORDER BY ({matched}) DESC, bigm_similarity(c.text, %s) DESC, c.id
+        ORDER BY ({matched}) DESC, bigm_similarity(lower(c.text), lower(%s)) DESC, c.id
         LIMIT %s
     """
+    return sql, [*params, *patterns, *patterns, query, settings.SEARCH_KEYWORD_LIMIT]
+
+
+def _keyword_rows(scope, query, words):
+    sql, params = keyword_query(scope, query, words)
     with connection.cursor() as cursor:
-        cursor.execute(sql, [*params, *patterns, *patterns, query, settings.SEARCH_KEYWORD_LIMIT])
+        cursor.execute(sql, params)
         return [row[0] for row in cursor.fetchall()]
 
 
-def _vector_rows(scope, vector, model_key):
+def vector_query(scope, vector, model_key):
+    """벡터 갈래의 (SQL, 매개변수)."""
     source, params = acl.active_chunks_from(scope)
     literal = "[" + ",".join(repr(float(value)) for value in vector) + "]"
     sql = f"""
@@ -85,8 +92,13 @@ def _vector_rows(scope, vector, model_key):
         ORDER BY e.embedding <=> %s::vector, c.id
         LIMIT %s
     """
+    return sql, [literal, *params, model_key, literal, settings.SEARCH_VECTOR_LIMIT]
+
+
+def _vector_rows(scope, vector, model_key):
+    sql, params = vector_query(scope, vector, model_key)
     with connection.cursor() as cursor:
-        cursor.execute(sql, [literal, *params, model_key, literal, settings.SEARCH_VECTOR_LIMIT])
+        cursor.execute(sql, params)
         return cursor.fetchall()
 
 

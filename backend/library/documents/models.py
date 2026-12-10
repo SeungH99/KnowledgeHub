@@ -11,7 +11,6 @@ ORM 쪽 FK 제약은 두지 않고(db_constraint=False) 복합 FK에 맡긴다. 
 
 import uuid
 
-from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models.functions import Now
 from pgvector.django import VectorField
@@ -269,8 +268,8 @@ class Chunk(models.Model):
         ]
         indexes = [
             models.Index(fields=["org", "index_job"], name="chunk_org_job_idx"),
-            # 키워드 검색(pg_bigm 2-gram, 이슈 7). 2음절 한국어 질의도 이 색인을 쓴다(OPEN-03).
-            GinIndex(fields=["text"], name="chunk_text_bigm_idx", opclasses=["gin_bigm_ops"]),
+            # 키워드 검색 색인 chunk_text_bigm_idx(pg_bigm 2-gram, lower(text), 2음절도 씀)는 Django가 표현식 + 연산자 클래스를 못 써서
+            # 마이그레이션 library/0006의 RunSQL이 만든다. 질의는 lower(text) LIKE lower(패턴)이라 대소문자를 가리지 않는다(OPEN-03).
         ]
 
 

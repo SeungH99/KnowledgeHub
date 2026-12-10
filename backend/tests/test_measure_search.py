@@ -24,6 +24,9 @@ def test_it_reports_the_bitmap_scan_plan_percentiles_and_leaves_no_rows_behind()
 
     assert "Bitmap Index Scan on chunk_text_bigm_idx" in output
     assert "chunks: 400" in output
+    # 키워드·벡터 계획은 운영 질의(search/hybrid.py)와 같은 SQL 조립기로 만든다.
+    assert "bigm_similarity(lower(c.text)" in output
+    assert "<=>" in output
     for label in ("p50", "p95", "max"):
         assert label in output
     assert (Chunk.objects.count(), Document.objects.count(), Organization.objects.count()) == before
@@ -32,3 +35,12 @@ def test_it_reports_the_bitmap_scan_plan_percentiles_and_leaves_no_rows_behind()
 def test_the_query_count_must_be_positive():
     with pytest.raises(Exception, match="queries"):
         run(chunks=100, queries=0)
+
+
+def test_the_synthetic_data_hash_cannot_overflow_at_int_min():
+    # abs(hashtext(...))는 INT_MIN에서 정수 넘침이다. bigint로 바꾼 뒤 abs를 쓴다.
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parent.parent / "search/management/commands/measure_search.py").read_text(encoding="utf-8")
+
+    assert source.count("abs(hashtext(") == source.count("::bigint)") > 0

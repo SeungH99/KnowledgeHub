@@ -18,7 +18,7 @@ from library.documents.models import Document, DocumentVersion, IndexJob
 from library.embeddings.fake import FakeEmbedder
 from library.folders.models import Folder
 from organizations.models import Department, DepartmentMembership, Membership, Organization, Role, User
-from search import acl
+from search import hybrid
 from search.api import candidates
 from search.scope import AccessScope
 
@@ -93,11 +93,11 @@ class Command(BaseCommand):
 
         self.stdout.write(f"chunks: {chunks}  documents: {chunks // CHUNKS_PER_DOCUMENT}  queries: {queries}")
         self.stdout.write("== 2음절 LIKE 계획(기본 플래너) ==")
-        self.stdout.write(self._explain("SELECT id FROM library_chunk WHERE text LIKE %s", ["%구매%"]))
+        self.stdout.write(self._explain("SELECT id FROM library_chunk WHERE lower(text) LIKE lower(%s)", ["%구매%"]))
         self.stdout.write("== 2음절 LIKE 계획(enable_seqscan=off, 색인을 쓸 수 있는지) ==")
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL enable_seqscan = off")
-        self.stdout.write(self._explain("SELECT id FROM library_chunk WHERE text LIKE %s", ["%구매%"]))
+        self.stdout.write(self._explain("SELECT id FROM library_chunk WHERE lower(text) LIKE lower(%s)", ["%구매%"]))
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL enable_seqscan = on")
         self.stdout.write("== 키워드 갈래(ACL 조인 포함) ==")
@@ -111,18 +111,12 @@ class Command(BaseCommand):
         )
 
     def _keyword_plan(self, scope):
-        source, params = acl.active_chunks_from(scope)
-        sql = f"SELECT c.id {source} WHERE c.text LIKE %s ORDER BY bigm_similarity(c.text, %s) DESC, c.id LIMIT 30"
-        return self._explain(sql, [*params, "%구매%", "구매 승인"])
+        sql, params = hybrid.keyword_query(scope, "구매 승인", hybrid.keywords("구매 승인"))
+        return self._explain(sql, params)
 
     def _vector_plan(self, scope, embedder):
-        source, params = acl.active_chunks_from(scope)
-        literal = "[" + ",".join(repr(float(v)) for v in embedder.embed_query("구매 승인 한도")) + "]"
-        sql = (
-            f"SELECT c.id {source} JOIN library_chunkembedding e ON e.chunk_id = c.id AND e.model_key = %s "
-            "ORDER BY e.embedding <=> %s::vector, c.id LIMIT 30"
-        )
-        return self._explain(sql, [*params, embedder.model_key, literal])
+        sql, params = hybrid.vector_query(scope, embedder.embed_query("구매 승인 한도"), embedder.model_key)
+        return self._explain(sql, params)
 
     def _load(self, org, user, mine, other, chunks, rng):
         root = Folder.objects.get(org=org, parent__isnull=True)
@@ -167,7 +161,7 @@ class Command(BaseCommand):
                 INSERT INTO library_chunk (id, org_id, document_id, version_id, index_job_id, ordinal, text)
                 SELECT gen_random_uuid(), j.org_id, j.document_id, j.version_id, j.id, g.n,
                        (SELECT string_agg(w.w, ' ') FROM measure_words w
-                        WHERE w.i IN (SELECT (abs(hashtext(j.id::text || g.n::text || k::text)) %% %s) FROM generate_series(1, 10) k))
+                        WHERE w.i IN (SELECT (abs(hashtext(j.id::text || g.n::text || k::text)::bigint) %% %s) FROM generate_series(1, 10) k))
                 FROM library_indexjob j CROSS JOIN generate_series(0, %s) AS g(n) WHERE j.org_id = %s
                 """,
                 [len(WORDS), CHUNKS_PER_DOCUMENT - 1, org.id],
@@ -180,7 +174,7 @@ class Command(BaseCommand):
             cursor.execute(
                 """
                 INSERT INTO library_chunkembedding (org_id, chunk_id, model_key, embedding)
-                SELECT c.org_id, c.id, %s, p.v FROM library_chunk c JOIN measure_pool p ON p.i = (abs(hashtext(c.id::text)) %% 64)
+                SELECT c.org_id, c.id, %s, p.v FROM library_chunk c JOIN measure_pool p ON p.i = (abs(hashtext(c.id::text)::bigint) %% 64)
                 WHERE c.org_id = %s
                 """,
                 [FakeEmbedder.model_key, org.id],
