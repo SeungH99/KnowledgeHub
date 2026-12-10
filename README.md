@@ -6,7 +6,7 @@
 - 프런트엔드: Next.js, TypeScript, Tailwind CSS, shadcn/ui, Lucide
 - 실행: Docker Compose
 
-구현은 GitHub 이슈 순서로 진행합니다. 지금은 문서·업로드 접수(이슈 5)까지 구현했습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`), 인증(`/api/v1/auth/`), 폴더·형식·문서·업로드·작업(`/api/v1/organizations/{org_id}/`)입니다.
+구현은 GitHub 이슈 순서로 진행합니다. 지금은 색인 워커와 임베딩(이슈 6)까지 구현했습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`), 인증(`/api/v1/auth/`), 폴더·형식·문서·업로드·작업(`/api/v1/organizations/{org_id}/`)입니다.
 
 ## 로컬에서 실행하기
 
@@ -19,7 +19,7 @@ cp .env.example .env
 docker compose up --build --detach --wait --wait-timeout 300
 ```
 
-처음에는 PG 이미지를 빌드하면서 pg_bigm을 소스에서 컴파일하므로 몇 분 걸립니다. `--wait`가 끝나면 네 서비스가 모두 준비된 것입니다. 데이터베이스가 뜬 뒤 `migrate` 서비스가 마이그레이션을 적용하고(확장 3개 `vector`, `pg_bigm`, `ltree`를 `CREATE EXTENSION`으로 켭니다), 그다음에 백엔드와 프런트엔드가 시작합니다.
+처음에는 PG 이미지를 빌드하면서 pg_bigm을 소스에서 컴파일하므로 몇 분 걸립니다. `--wait`가 끝나면 서비스(db, backend, 색인 워커 worker, frontend)가 모두 준비된 것입니다. 데이터베이스가 뜬 뒤 `migrate` 서비스가 마이그레이션을 적용하고(확장 3개 `vector`, `pg_bigm`, `ltree`를 `CREATE EXTENSION`으로 켭니다), 그다음에 백엔드와 프런트엔드가 시작합니다.
 
 | 주소 | 내용 |
 | --- | --- |
@@ -99,7 +99,43 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | `POST documents/{id}/versions/`, `POST documents/{id}/reindex/` | 새 버전은 문서와 같은 형식만(다르면 422 `FORMAT_MISMATCH`), 작업 `REPLACE`·`REINDEX` 접수 |
 | `GET documents/{id}/jobs/`, `GET jobs/{id}/`, `GET jobs/?idempotency_key=`, `POST jobs/{id}/retry/` | 작업 조회와 재시도(현재 목표의 실패만, 입력 자체 실패는 409 `JOB_NOT_RETRYABLE`) |
 
-색인 워커(작업 가져오기·임대·활성 전환)는 이슈 6입니다. 이 이슈는 `QUEUED` 작업 행을 만듭니다. 업로드 원본은 로컬 볼륨의 내용 주소 파일(`org/{org_id}/sha256/{sha256}`)이고 경로는 `KH_ORIGINAL_STORAGE_ROOT`(기본 `/data/originals`, compose `originals-data` 볼륨)입니다.
+접수는 `QUEUED` 작업 행을 만들고, 색인 워커(아래 "색인 워커와 임베딩")가 그 행을 가져가 처리합니다. 업로드 원본은 로컬 볼륨의 내용 주소 파일(`org/{org_id}/sha256/{sha256}`)이고 경로는 `KH_ORIGINAL_STORAGE_ROOT`(기본 `/data/originals`, compose `originals-data` 볼륨)입니다.
+
+### 색인 워커와 임베딩
+
+`worker` 서비스(백엔드와 같은 이미지, `python manage.py run_index_worker`, 원본 볼륨 공유, `mem_limit` 없음)가 `QUEUED` 작업을 가져와 문서를 검색 가능한 색인으로 만듭니다. 작업 큐는 `IndexJob` 행이고 Celery와 Redis는 없습니다. `--once`는 큐가 빌 때까지 처리하고 끝납니다(시험·스모크용).
+
+```text
+가져오기(트랜잭션 하나): QUEUED 또는 임대 만료 RUNNING 한 행을 FOR UPDATE SKIP LOCKED로 잡는다(오래된 순).
+  WHERE NOT EXISTS가 사용자별 상한(2)이 찬 사용자를 뺀다. attempt가 최대 시도에 닿은 행은 FAILED(WORKER_LOST)로 닫는다.
+  사용자별 pg_try_advisory_xact_lock(hashtext(user_id))를 못 잡으면 건너뛰고, 잡은 뒤 실행 수를 다시 센다.
+처리: 원본 -> 파싱 자식 프로세스(RLIMIT_AS 512 MiB를 파서 import 전에, 벽시계 60초) -> parse() -> to_html() -> nh3 -> 위치 정합(LOCATOR_MISMATCH)
+  -> 버전별 정화 HTML 저장(PDF 제외) -> 임베딩 -> 청크·블록·벡터 쓰기. 처리 중 임대를 주기적으로 연장한다.
+활성 전환(Document -> IndexJob 잠금): 삭제 안 됨(DOCUMENT_DELETED), 목표 일치(STALE_TARGET), 임대 토큰 일치(LEASE_LOST, 조용히 멈춤)를 확인한 뒤
+  이전 활성 버전 SUPERSEDED, 이 버전 ACTIVE, 활성 포인터 쌍 교체, 작업 READY. 걸리면 작업만 FAILED이고 활성 포인터는 그대로다.
+```
+
+한 파일이 한도를 넘으면 그 작업만 `FAILED`(`PARSE_RESOURCE_LIMIT`, `PARSE_TIMEOUT`, `PDF_PAGE_LIMIT` 등)이고 워커는 다음 작업으로 갑니다. 파싱 실패는 예외 종류로 가르지 않습니다: 설계된 실패(`JobFailure`)는 그 코드 그대로, 그 밖의 모든 예외와 보고 없는 비정상 종료는 한 갈래(메모리 한도 초과로 보이면 `PARSE_RESOURCE_LIMIT`, 아니면 PDF는 `PDF_CORRUPTED`, 다른 형식은 `INTERNAL_ERROR`)입니다. 자식은 `/proc/self/status`의 `VmHWM`을 직접 보고하고, 환경에 DB 비밀번호·장고 비밀 키·임베딩 키를 받지 않습니다.
+
+**임베딩**(OPEN-02, 사용자 결정 2026-12-10): Voyage AI `voyage-4`, 1024차원(`ChunkEmbedding.embedding`은 `vector(1024)`, 인덱스 없음). 색인은 `input_type="document"`, 질의는 `"query"`입니다. 클라이언트는 표준 라이브러리 HTTP로 `https://ai.mongodb.com/v1/embeddings`(Atlas 모델 API 키, 지역 범위 키는 `KH_EMBEDDING_ENDPOINT`)를 부르고, 429·5xx·연결 오류만 한 번 다시 보내며 요청마다 20초 시간 상한이 있습니다. 공급자 오류는 작업 `FAILED`(`EMBEDDING_FAILED`, `next_action: RETRY`)이고 `POST jobs/{id}/retry/`로 다시 시도합니다. 시험·CI·로컬 기본은 결정적 가짜 클라이언트(`fake-hash-1024`, 낱말 해시 특징이라 같은 글은 같은 벡터)이고 네트워크를 쓰지 않습니다.
+
+| 환경 변수 | 내용 |
+| --- | --- |
+| `KH_EMBEDDING_BACKEND` | `fake` 또는 `voyage`. 비워 두면 `VOYAGE_API_KEY`가 있을 때만 `voyage`, 없으면 `fake` |
+| `VOYAGE_API_KEY` | Atlas Voyage 모델 API 키. `.env`에만 두고 커밋하지 않습니다 |
+| `KH_EMBEDDING_ENDPOINT` | 기본 `https://ai.mongodb.com/v1/embeddings` |
+
+**임대·폴링·시도 값(OPEN-12, 잠정)**: `backend/config/limits.py`.
+
+| 값 | 설정 | 근거 |
+| --- | --- | --- |
+| 임대 길이 | `INDEX_LEASE_SECONDS = 120` | 파싱 벽시계(60초)와 임베딩 요청 최악(약 50초) 뒤에도 남는다. 값 사이 관계는 `tests/test_index_limits.py`가 지킵니다 |
+| 연장 주기 | `INDEX_LEASE_RENEW_SECONDS = 30` | 파싱 대기 중 0.25초마다, 임베딩 배치 사이마다 `beat()`를 부르고 30초가 지났을 때만 DB를 갱신한다. 임대 길이의 1/4 |
+| 폴링 주기 | `INDEX_POLL_SECONDS = 2` | 가져오기 한 번이 9 ms(200개 백로그, 사용자 상한 찬 경우 포함)라 2초 폴링의 DB 부담은 무시할 만하다 |
+| 최대 시도 | `INDEX_MAX_ATTEMPTS = 3` | 워커가 죽는 입력을 3번까지 다시 가져가고 그 뒤 `WORKER_LOST`로 닫는다 |
+| 사용자별 동시 작업 | `INDEX_JOBS_PER_USER_CONCURRENT = 2` | OPEN-23 잠정값. 임대가 만료된 작업은 세지 않는다 |
+
+측정(2026-12-10, 로컬 Docker(24 vCPU, 다른 컨테이너와 CPU 공유), 가상 문서, 값은 `docker compose exec backend python manage.py shell`로 잰 것이고 **t3.medium에서는 재지 않았다(OPEN-24)**): 파싱 자식 프로세스 시작(Django import) 약 0.95초. 파싱 시간·`VmHWM`: md 2 KiB 0.95초·57 MiB, md 2 MiB(블록 5,965개) 1.5초·88 MiB, txt 2 MiB 1.1초·72 MiB, PDF 10쪽 1.7초·77 MiB, PDF 100쪽 8.4초·83 MiB(`VmPeak` 113 MiB, 한도 512 MiB). 작업 하나(파싱, 가짜 임베딩, 청크 쓰기, 활성 전환) md 2 KiB 1.1초, md 2 MiB(청크 1,394개) 3.2초, PDF 100쪽 8.7초. 가져오기 9 ms, 임대 연장 1 ms. 한도 값(벽시계 60초, 512 MiB)에 7배 이상의 여유가 있어 임대 120초가 파싱 벽시계보다 길고, 처리 중 연장은 느린 임베딩 공급자 응답을 위한 것이다. 실제 임베딩 지연과 t3.medium 시간이 나오면 값을 다시 정한다.
 
 ### 형식 API와 형식 모듈
 
@@ -117,7 +153,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | `consistency.py` | `check_locators_match()`: 블록 locator 집합 = HTML `data-loc` 집합. 어긋나면 `LocatorMismatch`(작업 실패 코드 `LOCATOR_MISMATCH`) |
 | `chunking.py` | PDF는 한 쪽 안 연속 문단, 나머지는 문서 안 연속 블록. `ordinal`은 0부터, 청크 위치는 첫 블록의 locator |
 | `sniff.py` | 확장자 + 매직 바이트 검사(PDF 시그니처는 앞 1024바이트 안 어디든 됩니다). 어긋나면 415 `FILE_UNSUPPORTED_TYPE`(PDF 확장자는 `PDF_UNSUPPORTED_TYPE`) |
-| `pipeline.py` | `process(format, path)`: parse, to_html, 정화, 정합 검사, 청킹 한 줄(색인 워커가 쓸 자리) |
+| `pipeline.py` | `process(format, path)`: parse, to_html, 정화, 정합 검사, 청킹 한 줄(색인 워커의 파싱 자식 프로세스가 부릅니다) |
 
 PDF 파서는 처리한 쪽의 캐시를 비우고 쪽 객체를 버립니다(`flush_cache()`, `pdf.pages[i] = None`, 0단계 측정 기록 2절). 메모리 수치는 `library/formats/pdf.py`, `tests/test_formats_pdf_memory.py`와 같은 표기입니다. 0단계 측정 기록(extract_text_lines, 300쪽)은 쪽 객체 버림 80 MiB, `flush_cache()`만 857 MiB, 정리 없음 1,365 MiB이고, 이 구현(extract_words)을 이슈 4가 합성 100쪽의 VmHWM으로 다시 잰 값은 버림 51.2 MiB, `flush_cache()`만 51.2 MiB, 정리 없음 449.1 MiB입니다. `tests/test_formats_pdf_memory.py`가 150 MiB 상한으로 정리 없음을 막고, 쪽 객체 버림만 빠지는 회귀는 쪽 객체 생존 시험(`test_formats_pdf.py`)이 막습니다. 시험용 합성 PDF는 `tests/format_samples.py`가 만들고(ReportLab 내장 CJK 글꼴, 가상 회사 새봄유통), 큰 파일은 저장소에 넣지 않습니다. 청크 글자 수 상한 `CHUNK_MAX_CHARS`(800)는 잠정 값이고 이슈 18에서 정합니다.
 
@@ -153,7 +189,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
-            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소). 자리만 있는 패키지: viewer, converters
+            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). 자리만 있는 패키지: viewer, converters
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
 compose.yaml, .github/workflows/ci.yml
