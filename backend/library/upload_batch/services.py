@@ -9,22 +9,19 @@ from dataclasses import dataclass
 
 from django.conf import settings
 from django.db import transaction
-
 from rest_framework.exceptions import NotFound
 
 from config.api_exceptions import InvalidInput, ProblemError
 from idempotency.models import IdempotencyRecord
 from library.documents.models import Document, DocumentDepartment, Lifecycle
+from library.documents.titles import clean_title
 from library.folders import services as folder_services
 from library.folders.models import Folder
-from library.folders.names import FORBIDDEN_NAME_CATEGORIES, clean_folder_name
+from library.folders.names import clean_folder_name
 from library.folders.scope import check_selectable
 from library.formats import registry
 from library.upload_batch.models import BatchStatus, UploadBatch
 
-import unicodedata
-
-TITLE_MAX_LENGTH = 255
 _REPLACE_FILE = "REPLACE_FILE"
 
 
@@ -61,9 +58,10 @@ def parse_relative_path(index, relative_path):
         folder_names = tuple(clean_folder_name(segment) for segment in folders)
     except ValueError as error:
         raise _invalid_path(index, str(error)) from None
-    title = filename.strip()
-    if not title or len(title) > TITLE_MAX_LENGTH or any(unicodedata.category(char) in FORBIDDEN_NAME_CATEGORIES for char in title):
-        raise _invalid_path(index, "파일 이름은 1자 이상 255자 이하이고 제어·서식 문자가 없어야 합니다.")
+    try:
+        title = clean_title(filename)
+    except ValueError as error:
+        raise _invalid_path(index, str(error)) from None
     return folder_names, title
 
 

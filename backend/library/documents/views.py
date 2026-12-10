@@ -8,10 +8,11 @@ from rest_framework.views import APIView
 from config.api_exceptions import InvalidInput
 from config.pagination import PagePagination
 from config.query_params import parse_uuid
+from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents import access, intake, services, storage
 from library.documents.models import JobStatus
-from library.documents.serializers import document_bodies, document_body, job_summary
+from library.documents.serializers import UpdateDocumentSerializer, document_bodies, document_body, job_summary
 from library.folders import services as folder_services
 from library.folders.authority import admin_authority
 from library.formats.names import FORMAT_NAMES
@@ -120,3 +121,47 @@ class DocumentDetail(DocumentApiView):
     def get(self, request, org_id, document_id):
         document = access.get_visible_document(self.authority(), self.path_id(document_id))
         return Response(document_body(document))
+
+    def patch(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        serializer = UpdateDocumentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        folder_id = data.get("folder_id")
+
+        def work():
+            document = services.update_document(authority, document_id, title=data.get("title"), folder_id=folder_id)
+            return 200, document_body(document)
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.update",
+            target_key=str(document_id),
+            canonical={"title": data.get("title"), "folder_id": str(folder_id) if folder_id else None},
+            work=work,
+        )
+
+    def delete(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+
+        def work():
+            document = services.delete_document(authority, document_id)
+            return 200, {"id": str(document.id), "deleted_at": iso(document.deleted_at)}
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.delete",
+            target_key=str(document_id),
+            canonical={},
+            work=work,
+        )

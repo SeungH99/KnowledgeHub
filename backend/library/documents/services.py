@@ -6,14 +6,18 @@
 
 from dataclasses import dataclass
 
+from pathlib import PurePath
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
-from config.api_exceptions import ProblemError
+from config.api_exceptions import InvalidInput, ProblemError
 from library.documents import access, storage
 from library.documents.models import Document, DocumentVersion, IndexJob, JobKind, JobStatus, Lifecycle, VersionSource, VersionStatus
+from library.folders import services as folder_services
 from library.folders.services import require_manage
+from library.formats import registry
 from library.upload_batch.models import BatchStatus
 
 _REPLACE_FILE = {"next_action": "REPLACE_FILE"}
@@ -78,3 +82,59 @@ def attach_file(authority, document_id, stored, file_format):
     )
     document.refresh_from_db()
     return Accepted(document=document, version=version, job=job)
+
+
+def _format_of_title(title):
+    """표시 이름의 확장자가 가리키는 형식(레지스트리 8개 중). 모르는 확장자거나 이 배포에 켜지지 않은 형식이면 400이다."""
+    suffix = PurePath(title).suffix.lower()
+    definition = next((item for item in registry.ALL_FORMATS.values() if suffix in item.extensions), None)
+    if definition is None or definition not in registry.enabled_formats():
+        raise InvalidInput([{"field": "/title", "message": "지원하는 형식의 확장자로 끝나야 합니다."}])
+    return definition.name
+
+
+def _may_change_format(document):
+    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없을 때만 된다(임시 저장이 비어 있어야 한다는 조건은 편집 이슈 10이 더한다)."""
+    return document.lifecycle == Lifecycle.DRAFT and not DocumentVersion.objects.filter(document_id=document.id).exists()
+
+
+@transaction.atomic
+def update_document(authority, document_id, *, title=None, folder_id=None):
+    """표시 이름 바꾸기와 같은 조직 안 폴더 옮기기. 재색인하지 않고 열람 범위는 바뀌지 않는다. 내용을 읽지 않으므로 관리 범위만 본다(확장 D33).
+
+    잠금 순서: 대상 Folder 행 -> Document. 대상 폴더를 잠가 두면 같은 폴더를 지우려는 요청이 이 트랜잭션 뒤에 문서를 센다.
+    """
+    require_manage(authority)
+    target = folder_services.lock_live_folder(authority.org_id, folder_id) if folder_id is not None else None
+    document = access.get_visible_document(authority, document_id, lock=True)
+    changes = {}
+    if title is not None and title != document.title:
+        new_format = _format_of_title(title)
+        if new_format != document.format:
+            if not _may_change_format(document):
+                raise ProblemError("DOCUMENT_STATE_CONFLICT")
+            changes["format"] = new_format
+        changes["title"] = title
+    if target is not None and target.id != document.folder_id:
+        changes["folder_id"] = target.id
+    if changes:
+        Document.objects.filter(pk=document.pk).update(updated_at=timezone.now(), **changes)
+        document.refresh_from_db()
+    return document
+
+
+@transaction.atomic
+def delete_document(authority, document_id):
+    """문서를 소프트 삭제한다. 커밋 즉시 목록·검색·인용·원문에서 빠지고, 청크와 원본 정리는 매일 정리가 나중에 한다.
+
+    저장 전·파일 대기 문서는 지우지 않는다(409. 저장 전은 버리기, 파일 대기는 묶음 취소). 목표 작업을 비워 진행 중인 작업이
+    끝나도 활성화하지 못하게 한다. 편집 임대·임시 저장 삭제는 편집 이슈(이슈 10)가 같은 트랜잭션에 더한다.
+    """
+    require_manage(authority)
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.READY:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    now = timezone.now()
+    Document.objects.filter(pk=document.pk).update(deleted_at=now, target_index_job_id=None, updated_at=now)
+    document.refresh_from_db()
+    return document

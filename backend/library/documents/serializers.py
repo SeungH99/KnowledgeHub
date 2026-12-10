@@ -2,10 +2,15 @@
 
 from datetime import timedelta
 
+from rest_framework import serializers
+
 from config.timeformat import iso
 from library.documents.failures import failure_body
 from library.documents.models import DocumentDepartment, DocumentVersion, IndexJob, Lifecycle
+from library.documents.titles import clean_title
 from library.folders.models import Folder
+from library.folders.serializers import StrictSerializer, StrictUUIDField
+from organizations.serializers import StringField
 
 # 24시간 안에 안 올라온 파일 대기 문서는 "업로드 안 됨"으로 보인다(확장 D31).
 PENDING_TTL = timedelta(hours=24)
@@ -89,3 +94,26 @@ def document_bodies(documents):
 
 def document_body(document):
     return document_bodies([document])[0]
+
+
+class TitleField(StringField):
+    """문서 표시 이름 한 칸. 규칙은 clean_title이다."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        try:
+            return clean_title(value)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from None
+
+
+class UpdateDocumentSerializer(StrictSerializer):
+    """PATCH documents/{id}/: title과 folder_id만. 열람 범위(visibility, department_ids)를 보내면 모르는 필드라 400이다."""
+
+    title = TitleField(required=False)
+    folder_id = StrictUUIDField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("title 또는 folder_id 중 하나 이상을 보내세요.")
+        return attrs
