@@ -6,7 +6,6 @@
 
 import threading
 import time
-import uuid
 
 import pytest
 from django.db import connections, transaction

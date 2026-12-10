@@ -7,13 +7,13 @@ import pytest
 from django.utils import timezone
 
 from idempotency.models import IdempotencyRecord
-from library.documents.models import Document, DocumentDepartment, DocumentVersion, IndexJob
+from library.documents.models import Document, DocumentDepartment, IndexJob
 from library.folders.models import Folder
 from library.upload_batch.models import UploadBatch
 from organizations.models import Role
 from tests.api_client import body, logged_in_client
 from tests.document_api import admin_client, api_url, send
-from tests.document_helpers import make_document, make_job, make_member_user, make_version
+from tests.document_helpers import make_document, make_job, make_version
 from tests.factories import make_department, make_folder, make_membership, make_org, make_user
 
 pytestmark = pytest.mark.django_db

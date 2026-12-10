@@ -5,7 +5,6 @@
 """
 
 from dataclasses import dataclass
-
 from pathlib import PurePath
 
 from django.db import transaction
@@ -41,7 +40,7 @@ def discard_unreferenced_original(org_id, stored):
             storage.delete(stored.key)
 
 
-def _add_version_and_job(document, authority, stored, *, version_no, kind, retry_of=None):
+def _add_version_and_job(document, authority, stored, *, version_no, kind):
     """새 DocumentVersion(VALIDATED)과 그 색인 작업(QUEUED)을 만든다. 문서의 목표 포인터와 lifecycle은 호출하는 쪽이 정한다."""
     version = DocumentVersion.objects.create(
         org_id=document.org_id,
@@ -60,7 +59,6 @@ def _add_version_and_job(document, authority, stored, *, version_no, kind, retry
         document=document,
         version=version,
         kind=kind,
-        retry_of_job=retry_of,
         status=JobStatus.QUEUED,
         requested_by_user_id=authority.user_id,
     )

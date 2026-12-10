@@ -7,7 +7,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
-from library.documents.models import Document, DocumentVersion, IndexJob
+from library.documents.models import Document, IndexJob
 from tests.api_client import body, logged_in_client
 from tests.document_api import admin_client, api_url, send
 from tests.document_helpers import make_document, make_job, make_member_user, make_ready_document, make_version

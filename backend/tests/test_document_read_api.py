@@ -10,11 +10,10 @@ import pytest
 from django.utils import timezone
 
 from library.documents.models import Document
-from library.folders.models import Folder
 from organizations.models import Role
 from tests.api_client import body, logged_in_client
 from tests.document_api import admin_client, api_url
-from tests.document_helpers import make_document, make_job, make_member_user, make_ready_document, make_version
+from tests.document_helpers import make_document, make_job, make_ready_document, make_version
 from tests.factories import make_department, make_folder, make_membership, make_org, make_user
 
 pytestmark = pytest.mark.django_db
