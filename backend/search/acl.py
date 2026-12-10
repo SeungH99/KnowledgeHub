@@ -8,6 +8,9 @@ SQL 안의 `%`는 모두 매개변수 표지이거나 `%%`(리터럴)다. 질의
 """
 
 
+from dataclasses import replace
+
+
 def allowed_sql(scope):
     """사용자가 열람할 수 있는 문서의 (문서 ID, 활성 버전 ID, 활성 색인 작업 ID)를 내는 SELECT.
 
@@ -68,3 +71,31 @@ def chunks_sql(scope, ids):
         WHERE c.id = ANY(%s::uuid[])
     """
     return sql, [*params, scope.org_id, list(ids)]
+
+
+def folders_sql(scope):
+    """보이는 폴더 ID를 내는 SELECT(시스템 아키텍처 3.2 "폴더 가시성"). 폴더 범위 조건은 쓰지 않는다.
+
+    관리자(활성 ADMIN 멤버십)는 지우지 않은 모든 폴더, 그 밖은 위 ACL로 열람할 수 있는 문서가 하위(`path <@`)에 하나라도 있는 폴더다.
+    """
+    allowed, params = allowed_sql(replace(scope, folder_id=None))
+    sql = f"""
+        WITH allowed AS MATERIALIZED ({allowed})
+        SELECT f.id
+        FROM library_folder f
+        WHERE f.org_id = %s AND f.deleted_at IS NULL
+          AND (
+            EXISTS (
+              SELECT 1 FROM organizations_membership am
+              WHERE am.org_id = f.org_id AND am.user_id = %s AND am.is_active AND am.role = 'ADMIN'
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM allowed a
+              JOIN library_document ad ON ad.id = a.document_id
+              JOIN library_folder df ON df.org_id = ad.org_id AND df.id = ad.folder_id
+              WHERE df.path <@ f.path
+            )
+          )
+    """
+    return sql, [*params, scope.org_id, scope.user_id]
