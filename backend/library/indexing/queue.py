@@ -20,6 +20,8 @@ from django.conf import settings
 from django.db import connection, transaction
 
 from library.documents import failures
+from library.documents.models import Document
+from library.indexing import finalize
 
 _CANDIDATE_SQL = """
 SELECT j.id, j.requested_by_user_id, j.attempt
@@ -61,13 +63,7 @@ UPDATE library_indexjob
    SET status = 'FAILED', failure_code = %(code)s, next_action = %(next_action)s, finished_at = now(),
        lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL
  WHERE id = %(id)s
-RETURNING version_id
-"""
-
-# 활성화된 적 없는 버전만 실패로 닫는다. 활성 버전을 다시 색인하던 작업(REINDEX)이 사라져도 그 버전은 그대로 검색된다.
-_VERSION_LOST_SQL = """
-UPDATE library_documentversion SET status = 'FAILED', failure_code = %(code)s
- WHERE id = %(id)s AND status IN ('UPLOADED', 'VALIDATED', 'INDEXING')
+RETURNING document_id, version_id
 """
 
 _VERSION_INDEXING_SQL = "UPDATE library_documentversion SET status = 'INDEXING' WHERE id = %s AND status IN ('UPLOADED', 'VALIDATED')"
@@ -116,8 +112,9 @@ def claim_next(owner, *, _between_select_and_lock=None):
 def _close_worker_lost(cursor, job_id):
     _, next_action = failures.failure_info("WORKER_LOST")  # 공개 문구는 failures.failure_body가 표에서 읽는다
     cursor.execute(_WORKER_LOST_SQL, {"id": job_id, "code": "WORKER_LOST", "next_action": next_action})
-    (version_id,) = cursor.fetchone()
-    cursor.execute(_VERSION_LOST_SQL, {"id": version_id, "code": "WORKER_LOST"})
+    document_id, version_id = cursor.fetchone()
+    # 다른 실패 닫기와 같은 버전 처리(finalize.settle_version). Document는 잠그지 않고 읽기만 한다(잠금 순서 Document -> IndexJob을 거꾸로 잡지 않는다).
+    finalize.settle_version(Document.objects.get(pk=document_id), job_id, version_id, "WORKER_LOST")
 
 
 def _lease(cursor, job_id, owner):

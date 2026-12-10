@@ -229,3 +229,44 @@ def test_extending_a_finished_job_is_refused(org, user):
     IndexJob.objects.filter(pk=claim.job_id).update(status="READY", finished_at=timezone.now())
 
     assert queue.extend_lease(claim.job_id, claim.token) is False
+
+
+# --- 리뷰 지적 4·5: WORKER_LOST로 닫을 때 버전 처리는 다른 실패 닫기와 같다(목표면 FAILED, 밀렸거나 문서가 지워졌으면 DISCARDED) ---
+
+
+def lost_job_of(org, user, settings, **extra):
+    job = running_job(org, user, expires_in=-5, attempt=settings.INDEX_MAX_ATTEMPTS, **extra)
+    DocumentVersion.objects.filter(pk=job.version_id).update(status="INDEXING")
+    return job
+
+
+def test_a_lost_job_that_is_no_longer_the_target_discards_its_version_like_every_other_close(org, user, settings):
+    from library.documents.models import Document
+
+    job = lost_job_of(org, user, settings)
+    Document.objects.filter(pk=job.document_id).update(target_index_job_id=None)
+
+    queue.claim_next("워커-1")
+
+    version = DocumentVersion.objects.get(pk=job.version_id)
+    assert (IndexJob.objects.get(pk=job.pk).failure_code, version.status) == ("WORKER_LOST", "DISCARDED")
+
+
+def test_a_lost_job_of_a_deleted_document_discards_its_version_instead_of_leaving_it_indexing(org, user, settings):
+    from library.documents.models import Document
+
+    job = lost_job_of(org, user, settings)
+    Document.objects.filter(pk=job.document_id).update(deleted_at=timezone.now(), target_index_job_id=None)
+
+    queue.claim_next("워커-1")
+
+    assert DocumentVersion.objects.get(pk=job.version_id).status == "DISCARDED"
+
+
+def test_a_lost_job_that_is_still_the_target_fails_its_version(org, user, settings):
+    job = lost_job_of(org, user, settings)
+
+    queue.claim_next("워커-1")
+
+    version = DocumentVersion.objects.get(pk=job.version_id)
+    assert (version.status, version.failure_code) == ("FAILED", "WORKER_LOST")

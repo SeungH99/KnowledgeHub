@@ -314,3 +314,32 @@ def test_the_voyage_client_never_sends_that_block_whole(org, user, settings):
     assert [len(text) for batch in sent for text in batch] == [settings.EMBEDDING_TEXT_MAX_CHARS]
     assert all(sum(len(text) for text in batch) <= settings.EMBEDDING_BATCH_MAX_CHARS for batch in sent)
     assert Chunk.objects.get(index_job_id=job.id).text.startswith("가" * 1000)
+
+
+# --- 리뷰 지적 4: 처리 중 문서가 지워지면 버전이 INDEXING으로 남지 않는다(두 경로 모두) ---
+
+
+def test_a_document_deleted_while_its_job_runs_leaves_the_version_discarded_when_the_job_finishes(org, user, authority):
+    job = stored_job(org, user, MARKDOWN)
+    claim = queue.claim_next("워커-1")
+    assert DocumentVersion.objects.get(pk=job.version_id).status == "INDEXING"
+
+    def delete_during_parse(format_name, path, **options):
+        services.delete_document(authority, job.document_id)
+        return run_parse(format_name, path, **options)
+
+    outcome = process_job(claim, FakeEmbedder(), parse=delete_during_parse)
+
+    assert outcome == "DOCUMENT_DELETED"
+    assert DocumentVersion.objects.get(pk=job.version_id).status == "DISCARDED"
+
+
+def test_a_document_deleted_before_the_worker_looks_leaves_the_version_discarded_too(org, user, authority):
+    job = stored_job(org, user, MARKDOWN)
+    claim = queue.claim_next("워커-1")
+    services.delete_document(authority, job.document_id)
+
+    outcome = process_job(claim, FakeEmbedder())
+
+    assert outcome == "DOCUMENT_DELETED"
+    assert DocumentVersion.objects.get(pk=job.version_id).status == "DISCARDED"

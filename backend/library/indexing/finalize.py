@@ -34,13 +34,17 @@ def _lock(claim):
     return document, job
 
 
-def _close_failed(document, job, code):
-    _, next_action = failures.failure_info(code)
-    IndexJob.objects.filter(pk=job.pk).update(status=JobStatus.FAILED, failure_code=code, next_action=next_action, finished_at=Now())
-    version = DocumentVersion.objects.get(pk=job.version_id)
+def settle_version(document, job_id, version_id, code):
+    """실패로 닫힌 작업의 버전을 정리한다. 실패를 닫는 모든 경로(활성 전환 검사, 처리 실패, 최대 시도 WORKER_LOST)가 이 함수 하나를 쓴다.
+
+    - 활성이었거나 교체된 버전은 그대로다(수동 재색인이 실패해도 검색은 유지된다).
+    - 이 작업이 문서의 현재 목표면 버전은 FAILED(재시도가 같은 버전을 다시 쓴다).
+    - 목표에서 밀렸거나 문서가 지워졌으면 DISCARDED(INDEXING으로 남지 않는다). 현재 활성 버전이거나 현재 목표 작업의 버전이면 건드리지 않는다.
+    """
+    version = DocumentVersion.objects.get(pk=version_id)
     if version.status not in _BEFORE_ACTIVATION:
-        return  # 활성이었거나 교체된 버전은 이 작업이 실패해도 그대로다(수동 재색인이 실패해도 검색은 유지된다)
-    is_target = document.deleted_at is None and document.target_index_job_id == job.pk
+        return
+    is_target = document.deleted_at is None and document.target_index_job_id == job_id
     if is_target:
         DocumentVersion.objects.filter(pk=version.pk).update(status=VersionStatus.FAILED, failure_code=code)
         return
@@ -49,6 +53,12 @@ def _close_failed(document, job, code):
         target_version_id = IndexJob.objects.filter(pk=document.target_index_job_id).values_list("version_id", flat=True).first()
     if version.pk not in (document.active_version_id, target_version_id):
         DocumentVersion.objects.filter(pk=version.pk).update(status=VersionStatus.DISCARDED)
+
+
+def _close_failed(document, job, code):
+    _, next_action = failures.failure_info(code)
+    IndexJob.objects.filter(pk=job.pk).update(status=JobStatus.FAILED, failure_code=code, next_action=next_action, finished_at=Now())
+    settle_version(document, job.pk, job.version_id, code)
 
 
 @transaction.atomic
