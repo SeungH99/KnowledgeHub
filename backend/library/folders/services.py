@@ -45,7 +45,7 @@ def require_manage(authority):
         raise PermissionDenied()
 
 
-def _lock_live_folder(org_id, folder_id):
+def lock_live_folder(org_id, folder_id):
     """지우지 않은 폴더 행을 FOR UPDATE로 잠그고 돌려준다. 없는·지운·다른 조직 폴더는 모두 같은 404다."""
     folder = Folder.objects.select_for_update().filter(org_id=org_id, id=folder_id, deleted_at__isnull=True).first()
     if folder is None:
@@ -69,7 +69,7 @@ def _same_name_exists(org_id, parent_id, name, excluding=None):
 def create_folder(authority, parent_id, name, scope=None):
     """부모 행 FOR UPDATE 뒤 같은 부모 아래 이름을 확인하고 만든다(확장 D30). scope가 없으면 effective_default_scope다."""
     require_manage(authority)
-    parent = _lock_live_folder(authority.org_id, parent_id)
+    parent = lock_live_folder(authority.org_id, parent_id)
     if scope is None:
         scope = effective_default_scope(authority, parent)
     else:
@@ -120,7 +120,7 @@ def _refuse_root(folder, field):
 def rename_folder(authority, folder_id, name):
     """이름만 바꾼다. 경로는 라벨이 id라서 그대로다. DEPARTMENT 관리자는 자기가 만든 폴더만 바꾼다(확장 D52)."""
     require_manage(authority)
-    folder = _lock_live_folder(authority.org_id, folder_id)
+    folder = lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "/name")
     if not authority.org_all and folder.created_by_user_id != authority.user_id:
         raise PermissionDenied()
@@ -143,7 +143,7 @@ def rename_folder(authority, folder_id, name):
 def set_default_scope(authority, folder_id, scope):
     """폴더의 기본 열람 범위를 바꾼다(ORG_ALL만). 이미 있는 문서의 범위는 바뀌지 않는다."""
     require_org_all(authority)
-    folder = _lock_live_folder(authority.org_id, folder_id)
+    folder = lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "/default_scope")
     check_selectable(authority, scope)
     folder.visibility = scope.visibility
@@ -182,9 +182,9 @@ def move_folder(authority, folder_id, new_parent_id):
     """
     require_org_all(authority)
     lock_organization_tree(authority.org_id)
-    source = _lock_live_folder(authority.org_id, folder_id)
+    source = lock_live_folder(authority.org_id, folder_id)
     _refuse_root(source, "")
-    target = _lock_live_folder(authority.org_id, new_parent_id)
+    target = lock_live_folder(authority.org_id, new_parent_id)
     if _is_inside(target.path, source.path):
         raise InvalidInput([{"field": "/new_parent_id", "message": "자기 자신이나 하위 폴더로 옮길 수 없습니다."}])
     if target.id == source.parent_id:
@@ -221,7 +221,7 @@ def delete_folder(authority, folder_id):
     """
     require_org_all(authority)
     lock_organization_tree(authority.org_id)
-    folder = _lock_live_folder(authority.org_id, folder_id)
+    folder = lock_live_folder(authority.org_id, folder_id)
     _refuse_root(folder, "")
     child_folder_count = Folder.objects.filter(org_id=folder.org_id, parent_id=folder.id, deleted_at__isnull=True).count()
     document_count = occupancy.count_documents(folder.org_id, folder.id)
