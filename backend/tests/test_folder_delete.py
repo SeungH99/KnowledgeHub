@@ -182,3 +182,72 @@ def test_purge_only_touches_the_given_organization(org, root, admin):
     purge_deleted_folders(org.id)
 
     assert Folder.objects.filter(id=other.id).exists()
+
+
+# --- 문서가 생긴 뒤(이슈 5): occupancy가 실제 Document 행을 센다 ---
+
+
+def test_count_documents_counts_drafts_and_pending_files_but_not_deleted_ones(org, root):
+    from tests.document_helpers import make_document
+
+    folder = make_folder(org)
+    child = make_folder(org, parent=folder)
+    make_document(org, folder, lifecycle="DRAFT")
+    make_document(org, folder, lifecycle="UPLOAD_PENDING")
+    make_document(org, folder, lifecycle="READY")
+    make_document(org, folder, lifecycle="READY", deleted_at=timezone.now())
+    make_document(org, child)
+
+    assert occupancy.count_documents(org.id, folder.id) == 3  # 바로 아래만, 지운 문서 제외
+    assert occupancy.count_documents(org.id, child.id) == 1
+    assert occupancy.count_documents(org.id, root.id) == 0
+
+
+def test_count_documents_ignores_other_organizations(org):
+    from tests.document_helpers import make_document
+
+    folder = make_folder(org)
+    make_document(org, folder)
+
+    assert occupancy.count_documents(make_org().id, folder.id) == 0
+
+
+def test_folder_ids_with_documents_include_folders_that_only_hold_deleted_documents(org):
+    from tests.document_helpers import make_document
+
+    live, soft_deleted, empty = make_folder(org), make_folder(org), make_folder(org)
+    make_document(org, live)
+    make_document(org, soft_deleted, deleted_at=timezone.now())
+
+    assert occupancy.folder_ids_with_documents(org.id) == {live.id, soft_deleted.id}
+    assert empty.id not in occupancy.folder_ids_with_documents(org.id)
+    assert occupancy.folder_ids_with_documents(make_org().id) == set()
+
+
+def test_a_folder_holding_only_a_draft_or_a_pending_file_cannot_be_deleted(org, root, admin):
+    from tests.document_helpers import make_document
+
+    folder = create_folder(admin, root.id, "저장 전과 파일 대기만")
+    make_document(org, folder, lifecycle="DRAFT")
+    make_document(org, folder, lifecycle="UPLOAD_PENDING")
+
+    with pytest.raises(ProblemError) as caught:
+        delete_folder(admin, folder.id)
+
+    assert caught.value.problem_code == "FOLDER_NOT_EMPTY"
+    assert caught.value.extra == {"child_folder_count": 0, "document_count": 2}
+
+
+def test_purge_keeps_a_deleted_folder_that_still_holds_a_soft_deleted_document(org, root, admin):
+    from tests.document_helpers import make_document
+
+    kept = create_folder(admin, root.id, "지운 문서가 남음")
+    freed = create_folder(admin, root.id, "문서 없음")
+    make_document(org, kept, deleted_at=timezone.now())
+    delete_folder(admin, freed.id)
+    Folder.objects.filter(id=kept.id).update(deleted_at=timezone.now())
+
+    assert purge_deleted_folders(org.id) == 1
+
+    assert Folder.objects.filter(id=kept.id).exists()
+    assert not Folder.objects.filter(id=freed.id).exists()
