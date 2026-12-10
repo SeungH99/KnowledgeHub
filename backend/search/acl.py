@@ -1,0 +1,70 @@
+"""열람 ACL 집합 SQL. 조건 6개의 SQL은 이 파일 한 곳에만 있다(시스템 아키텍처 2절·3.2, ERD 5절).
+
+키워드·벡터 후보, 청크·문서 판정, 폴더 가시성이 모두 `allowed_sql()`을 부분 질의로 쓴다. 이 파일 밖에는 ACL 조건(`is_active`, `lifecycle`,
+`deleted_at`, 부서 EXISTS, 활성 색인 조인)이 나오지 않는다. 모든 함수는 (SQL 조각, 위치 매개변수 목록)을 돌려주고 호출하는 쪽은
+조각을 질의에 끼워 넣을 뿐이다. 조각은 `search` 밖으로 내보내지 않는다(공개 함수는 QuerySet이나 값만 돌려준다).
+
+SQL 안의 `%`는 모두 매개변수 표지이거나 `%%`(리터럴)다. 질의마다 조건에 쓰는 값은 전부 매개변수다.
+"""
+
+
+def allowed_sql(scope):
+    """사용자가 열람할 수 있는 문서의 (문서 ID, 활성 버전 ID, 활성 색인 작업 ID)를 내는 SELECT.
+
+    조건 1 활성 멤버십, 2 같은 조직·지우지 않음, 3 READY와 활성 색인, 4 조직 공개 또는 지정 부서 소속, 6 폴더 범위(있을 때만).
+    조건 5(청크가 활성 색인에 속함)는 청크를 조인하는 쪽이 `index_job_id = active_index_job_id`로 건다(`chunks_sql`, 키워드·벡터 후보).
+    """
+    folder_clause = ""
+    params = [scope.user_id, scope.org_id]
+    if scope.folder_id is not None:
+        folder_clause = (
+            "AND f.path <@ (SELECT sf.path FROM library_folder sf WHERE sf.org_id = d.org_id AND sf.id = %s)"
+        )
+        params.append(scope.folder_id)
+    params.extend([scope.user_id])
+    sql = f"""
+        SELECT d.id AS document_id, d.active_version_id, d.active_index_job_id
+        FROM library_document d
+        JOIN organizations_membership m ON m.org_id = d.org_id AND m.user_id = %s AND m.is_active
+        JOIN library_folder f ON f.org_id = d.org_id AND f.id = d.folder_id
+        WHERE d.org_id = %s
+          AND d.deleted_at IS NULL
+          AND d.lifecycle = 'READY'
+          AND d.active_index_job_id IS NOT NULL
+          {folder_clause}
+          AND (
+            d.visibility = 'ORG'
+            OR EXISTS (
+              SELECT 1
+              FROM library_documentdepartment dd
+              JOIN organizations_departmentmembership dm
+                ON dm.org_id = dd.org_id AND dm.department_id = dd.department_id AND dm.user_id = %s
+              WHERE dd.org_id = d.org_id AND dd.document_id = d.id
+            )
+          )
+    """
+    return sql, params
+
+
+def documents_sql(scope, ids=None):
+    """허용 문서 ID만 내는 SELECT. ids가 있으면 그 안으로 좁힌다."""
+    allowed, params = allowed_sql(scope)
+    sql = f"SELECT a.document_id FROM ({allowed}) a"
+    if ids is not None:
+        sql += " WHERE a.document_id = ANY(%s::uuid[])"
+        params = [*params, list(ids)]
+    return sql, params
+
+
+def chunks_sql(scope, ids):
+    """허용 청크 ID만 내는 SELECT. 청크는 문서의 활성 색인 작업·활성 버전에 속해야 한다(조건 5)."""
+    allowed, params = allowed_sql(scope)
+    sql = f"""
+        SELECT c.id
+        FROM ({allowed}) a
+        JOIN library_chunk c
+          ON c.org_id = %s AND c.document_id = a.document_id
+         AND c.index_job_id = a.active_index_job_id AND c.version_id = a.active_version_id
+        WHERE c.id = ANY(%s::uuid[])
+    """
+    return sql, [*params, scope.org_id, list(ids)]
