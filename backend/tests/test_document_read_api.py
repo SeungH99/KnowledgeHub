@@ -1,6 +1,6 @@
 """GET documents/ 와 GET documents/{id}/ (API 명세서 3절, 확장 D63). 관리 범위 안의 문서만, 저장 전·파일 대기는 만든 사람과 ORG_ALL만 이름을 노출한다.
 
-MEMBER·DEMO의 읽기 전용 목록(visible_documents와 열람 ACL)은 이슈 7이다. 이 이슈에서는 ADMIN만 읽는다.
+MEMBER·DEMO의 읽기 전용 목록과 ADMIN 목록의 열람 가능 READY 합집합은 tests/test_member_lists.py다(이슈 7). 문서 상세는 ADMIN만이다.
 """
 
 import uuid
@@ -131,14 +131,13 @@ def test_the_other_organizations_documents_are_never_counted(org, boss):
     assert body(list_documents(client, org))["count"] == 0
 
 
-def test_members_get_403_and_scopeless_admins_see_an_empty_list(org):
+def test_members_get_403_on_the_detail_and_scopeless_admins_see_an_empty_list(org):
     member = make_user("member")
     make_membership(org, member, Role.MEMBER)
     scopeless = make_user("scopeless")
     make_membership(org, scopeless, Role.ADMIN)
     make_document(org)
 
-    assert list_documents(logged_in_client("member"), org).status_code == 403
     assert detail(logged_in_client("member"), org, uuid.uuid4()).status_code == 403
     response = list_documents(logged_in_client("scopeless"), org)
     assert (response.status_code, body(response)["count"]) == (200, 0)
