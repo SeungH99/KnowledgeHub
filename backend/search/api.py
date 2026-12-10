@@ -4,7 +4,7 @@ from django.db.models.expressions import RawSQL
 
 from library.documents.models import Chunk, Document
 from library.folders.models import Folder
-from search import acl, explain
+from search import acl, explain, hybrid
 
 
 def allowed_documents(scope, ids=None):
@@ -34,3 +34,8 @@ def visible_folders(scope):
 def explain_access(scope, document_id):
     """scope.user_id 사용자가 문서를 열람할 수 있는지와 사유(KH-F09). 집합 SQL을 쓰지 않고 행을 하나씩 읽는다."""
     return explain.explain_access(scope, document_id)
+
+
+def candidates(scope, query, **options):
+    """질의의 후보 청크(키워드 + 벡터 + RRF). 둘 다 ACL을 순위 전에 적용한다. 임베딩 실패·시간 초과는 503 SEARCH_UNAVAILABLE."""
+    return hybrid.candidates(scope, query, **options)

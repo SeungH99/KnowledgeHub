@@ -59,18 +59,25 @@ def documents_sql(scope, ids=None):
     return sql, params
 
 
-def chunks_sql(scope, ids):
-    """허용 청크 ID만 내는 SELECT. 청크는 문서의 활성 색인 작업·활성 버전에 속해야 한다(조건 5)."""
+def active_chunks_from(scope):
+    """FROM 절 조각: 허용 문서(별칭 a)와 그 문서의 활성 색인·활성 버전에 속한 청크(별칭 c)의 조인(조건 5).
+
+    키워드·벡터 후보와 청크 판정이 이 조각을 쓴다. 청크의 org_id도 조직과 맞춘다.
+    """
     allowed, params = allowed_sql(scope)
     sql = f"""
-        SELECT c.id
         FROM ({allowed}) a
         JOIN library_chunk c
           ON c.org_id = %s AND c.document_id = a.document_id
          AND c.index_job_id = a.active_index_job_id AND c.version_id = a.active_version_id
-        WHERE c.id = ANY(%s::uuid[])
     """
-    return sql, [*params, scope.org_id, list(ids)]
+    return sql, [*params, scope.org_id]
+
+
+def chunks_sql(scope, ids):
+    """허용 청크 ID만 내는 SELECT."""
+    source, params = active_chunks_from(scope)
+    return f"SELECT c.id {source} WHERE c.id = ANY(%s::uuid[])", [*params, list(ids)]
 
 
 def folders_sql(scope):

@@ -11,6 +11,7 @@ ORM 쪽 FK 제약은 두지 않고(db_constraint=False) 복합 FK에 맡긴다. 
 
 import uuid
 
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models.functions import Now
 from pgvector.django import VectorField
@@ -266,7 +267,11 @@ class Chunk(models.Model):
             models.CheckConstraint(condition=models.Q(ordinal__gte=0), name="chunk_ordinal_nonneg"),
             models.CheckConstraint(condition=~models.Q(text=""), name="chunk_text_nonempty"),
         ]
-        indexes = [models.Index(fields=["org", "index_job"], name="chunk_org_job_idx")]
+        indexes = [
+            models.Index(fields=["org", "index_job"], name="chunk_org_job_idx"),
+            # 키워드 검색(pg_bigm 2-gram, 이슈 7). 2음절 한국어 질의도 이 색인을 쓴다(OPEN-03).
+            GinIndex(fields=["text"], name="chunk_text_bigm_idx", opclasses=["gin_bigm_ops"]),
+        ]
 
 
 class ChunkBlock(models.Model):
