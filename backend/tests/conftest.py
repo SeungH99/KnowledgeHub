@@ -23,3 +23,9 @@ def pin_enabled_formats(settings):
 def isolated_original_storage(settings, tmp_path):
     # 원본 저장소(내용 주소 파일)는 시험마다 빈 임시 디렉터리를 쓴다. 실제 볼륨(/data)을 건드리지 않는다.
     settings.ORIGINAL_STORAGE_ROOT = str(tmp_path / "originals")
+
+
+@pytest.fixture(autouse=True)
+def pin_fake_embedding_backend(settings):
+    # 시험은 네트워크를 쓰지 않는다. .env의 KH_EMBEDDING_BACKEND·VOYAGE_API_KEY 값에 흔들리지 않게 가짜 백엔드로 고정한다.
+    settings.EMBEDDING_BACKEND = "fake"
