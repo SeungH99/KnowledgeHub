@@ -59,8 +59,9 @@ def path_batch_id(raw):
 
 class UploadBatchDetail(UploadBatchApiView):
     def get(self, request, org_id, batch_id):
-        batch = services.get_batch(self.authority(), path_batch_id(batch_id))
-        return Response(summary_body(batch))
+        authority = self.authority()
+        batch = services.get_batch(authority, path_batch_id(batch_id))
+        return Response(summary_body(batch, authority))
 
 
 class UploadBatchCancel(UploadBatchApiView):
@@ -72,7 +73,7 @@ class UploadBatchCancel(UploadBatchApiView):
 
         def work():
             batch = services.cancel_upload_batch(authority, batch_id)
-            return 200, summary_body(batch)
+            return 200, summary_body(batch, authority)
 
         return run_idempotent(
             request,

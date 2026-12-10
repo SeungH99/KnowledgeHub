@@ -4,6 +4,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from config.timeformat import iso
+from library.documents import access
 from library.documents.failures import failure_body
 from library.documents.models import Document, IndexJob, Lifecycle
 from library.documents.serializers import PENDING_TTL
@@ -57,12 +58,11 @@ def _stage(document, job, now):
     return job.status if job is not None else "READY"
 
 
-def summary_body(batch, now=None):
+def summary_body(batch, authority, now=None):
     """묶음 요약(GET upload-batches/{id}/, 취소 응답). 폴더별 수와 파일별 단계는 딸린 문서와 목표 작업에서 계산한다(ERD 2.2)."""
     now = now or timezone.now()
-    documents = list(
-        Document.objects.filter(org_id=batch.org_id, upload_batch_id=batch.id, deleted_at__isnull=True).order_by("title", "id")
-    )
+    # 만든 사람이라도 관리 범위가 줄었으면 범위 밖이 된 문서의 이름·상태는 보지 못한다(visible_documents가 같은 규칙이다).
+    documents = list(access.visible_documents(authority).filter(upload_batch_id=batch.id).order_by("title", "id"))
     jobs = {
         job.id: job
         for job in IndexJob.objects.filter(id__in=[d.target_index_job_id for d in documents if d.target_index_job_id])

@@ -258,3 +258,23 @@ def test_a_cancel_needs_a_key_and_a_known_batch(org, boss):
     assert (missing_key.status_code, body(missing_key)["errors"][0]["field"]) == (400, "Idempotency-Key")
     assert unknown.status_code == 404
     assert UploadBatch.objects.get(id=batch.id).status == "OPEN"
+
+
+def test_a_creator_whose_admin_scope_shrank_no_longer_sees_titles_of_documents_outside_it(org):
+    from organizations.models import AdminScope
+
+    purchasing, sales = make_department(org, "구매팀"), make_department(org, "영업팀")
+    client, owner = admin_client(org, "owner", purchasing, sales)
+    batch = make_batch(org, owner.user, skipped=[{"relative_path": "메모.hwp", "reason": "FILE_UNSUPPORTED_TYPE"}])
+    mine = make_document(org, None, owner.user, title="구매 문서.md", format="md", lifecycle="UPLOAD_PENDING", upload_batch=batch, visibility="DEPARTMENTS", departments=[purchasing])
+    make_document(org, None, owner.user, title="영업 비밀.md", format="md", lifecycle="UPLOAD_PENDING", upload_batch=batch, visibility="DEPARTMENTS", departments=[sales])
+    AdminScope.objects.filter(org=org, user=owner.user, department=sales).delete()  # 관리 범위가 줄었다
+
+    data = body(get_summary(client, org, batch))
+
+    assert [file["title"] for file in data["files"]] == ["구매 문서.md"]
+    assert [folder["folder_id"] for folder in data["folders"]] == [str(mine.folder_id)]
+    assert sum(folder["in_progress"] for folder in data["folders"]) == 1  # 숨은 문서는 수에도 들어가지 않는다
+    assert data["skipped"] == [{"relative_path": "메모.hwp", "reason": "FILE_UNSUPPORTED_TYPE"}]
+    cancelled = body(cancel(client, org, batch))
+    assert cancelled["files"] == [] and cancelled["status"] == "CANCELLED"
