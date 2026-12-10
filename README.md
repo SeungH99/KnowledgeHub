@@ -94,7 +94,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | `POST upload-batches/` | `target_folder_id`, `scope`(필수), `items[]`(`relative_path`, `size`). 한 트랜잭션으로 상한 검사, 폴더 만들기(위에서 아래, 이미 있는 이름은 합침), 파일마다 `UPLOAD_PENDING` 문서를 만들고 201. 확장자가 맞지 않거나 형식별 상한을 넘은 파일은 `skipped[]`. 묶음 상한(50개, 200 MiB, `config/limits.py`)을 넘으면 413 `LIMIT_EXCEEDED`(`limit_kind`) |
 | `POST documents/{id}/file/` | `multipart/form-data` `file`. 확장자+매직 바이트, 형식별 크기, 암호 PDF를 동기 검증하고 원본을 내용 주소로 저장한 뒤 버전(`VALIDATED`)과 작업(`QUEUED`, `INITIAL`)을 만들고 202. 파일 대기 문서만 되고 다른 상태는 409 `DOCUMENT_STATE_CONFLICT`. 같은 키 재전송은 202를 재생하고 작업이 늘지 않습니다 |
 | `GET upload-batches/{id}/`, `POST upload-batches/{id}/cancel/` | 요약(폴더별 완료·진행·실패, 파일별 단계, `skipped[]`)과 취소. 만든 사람과 `ORG_ALL`만이고 그 밖은 404. 취소는 묶음 -> 문서(id 순) 잠금 뒤 대기 문서만 물리 삭제하고(도착과 겹치면 `READY` 보존) 그 문서를 대상으로 가진 멱등 기록을 지웁니다 |
-| `GET documents/`, `GET documents/{id}/` | `updated_at DESC, id DESC`, 선택 `folder_id`·`format`·`job_status`(`ADMIN`만, 관리 범위 안 문서에만 걸림). 목록은 `ADMIN`이 관리 범위 안 문서와 열람할 수 있는 `READY` 문서의 합집합(관리 범위 밖 문서에는 작업 상태를 싣지 않음), `MEMBER`·`DEMO`가 열람할 수 있는 `READY` 문서만(`id`, `title`, `format`, `folder_id`, `updated_at`). 상세는 `ADMIN`만 |
+| `GET documents/`, `GET documents/{id}/` | `updated_at DESC, id DESC`, 선택 `folder_id`·`format`·`job_status`(`ADMIN`만, 관리 범위 안 문서에만 걸림). 목록은 `ADMIN`이 관리 범위 안 문서(상세와 같은 모양 + `can_manage: true`)와 열람할 수 있는 `READY` 문서의 합집합(관리 범위 밖 문서는 `MEMBER`와 같은 5개 필드 + `can_manage: false`뿐이고 상세는 404), `MEMBER`·`DEMO`가 열람할 수 있는 `READY` 문서만(`id`, `title`, `format`, `folder_id`, `updated_at`). 상세는 `ADMIN`만 |
 | `PATCH documents/{id}/`, `DELETE documents/{id}/` | `title`·`folder_id`만(열람 범위는 바뀌지 않음), 소프트 삭제 |
 | `POST documents/{id}/versions/`, `POST documents/{id}/reindex/` | 새 버전은 문서와 같은 형식만(다르면 422 `FORMAT_MISMATCH`), 작업 `REPLACE`·`REINDEX` 접수 |
 | `GET documents/{id}/jobs/`, `GET jobs/{id}/`, `GET jobs/?idempotency_key=`, `POST jobs/{id}/retry/` | 작업 조회와 재시도(현재 목표의 실패만, 입력 자체 실패는 409 `JOB_NOT_RETRYABLE`) |
@@ -144,26 +144,27 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
 | --- | --- |
 | `GET chunks/{id}/` | 모든 역할. 문서·버전·첫 블록 위치(`locator`, `location_label`)·`blocks[]`·`file_url`. 열람 ACL과 활성 색인 소속을 요청마다 판정 |
-| `GET documents/{id}/versions/{vid}/file/` | 활성 버전 원본. PDF는 `Accept-Ranges: bytes`, 구간 하나는 206, 만족할 수 없으면 416(`Content-Range: bytes */크기`), 모양이 틀리거나 구간이 여럿이면 `Range`를 무시하고 200. 그 밖의 형식과 `?download=1`은 `attachment`. 조각마다 판정 |
+| `GET documents/{id}/versions/{vid}/file/` | 활성 버전 원본. PDF는 `Accept-Ranges: bytes`, 구간 하나는 206, 만족할 수 없으면 416(`Content-Range: bytes */크기`), 모양이 틀리거나 구간이 여럿이면 `Range`를 무시하고 200. 그 밖의 형식과 `?download=1`은 `attachment`. `Content-Type`은 문서 제목이 아니라 형식으로 정합니다. 조각마다 판정 |
 | `GET documents/{id}/view/` | 열람 전용 문서 화면: `viewer`(`pdfjs`, `html`, `table_html`), `content_url`, 선택 `?version_id=`가 활성이 아니면 현재 버전을 열고 `notice`(`cited_version_no`, `current_version_no`, `message`) |
-| `GET documents/{id}/view/content/` | 저장된 정화 HTML(`text/html`), `Content-Security-Policy: sandbox; default-src 'none'`. PDF에는 없다(404) |
+| `GET documents/{id}/view/content/` | 저장된 정화 HTML(`text/html`), `Content-Security-Policy: sandbox; default-src 'none'`와 `X-Frame-Options: DENY`(화면은 fetch로 읽어 iframe `srcdoc`에 넣습니다). PDF에는 없다(404) |
 | `GET access-check/users/`, `access-check/documents/`, `access-check/?user_id=&document_id=` | 접근 판정 확인. `ADMIN`만(`MEMBER`·`DEMO`는 403). 사용자는 현재 조직 유효 멤버, 문서는 이름이 보이는 관리 범위 안 문서. 범위 밖은 같은 404. 사유 4개(`MEMBERSHIP`, `DEPARTMENT`, `DELETED`, `ACTIVE_VERSION`) |
 
 위 열람 응답은 모두 `Cache-Control: no-store, private`이고(거절 404와 401에도) 없는·권한 없는·지운·저장 전·파일 대기·활성 색인 없는 문서는 같은 404 본문입니다. 철회(멤버십·부서·열람 범위·삭제·재색인)는 커밋 직후 첫 요청부터 반영됩니다(결과 캐시가 없고 요청마다 판정).
 
-**검색 후보**(`candidates`): 질의에서 글자·숫자 낱말(최대 8개)을 뽑아 `c.text LIKE '%낱말%'`로 후보를 고르고(pg_bigm `gin_bigm_ops` GIN 색인, 2음절도 색인을 씁니다) 질의 낱말을 많이 가진 순으로 순위를 매기며, 벡터는 현재 임베딩 모델의 벡터만 코사인 거리 정확 검색(색인 없음)입니다. 두 갈래 모두 ACL 조인을 순위 계산 전에 적용하고 RRF(k=60)로 합칩니다. 후보 수(30, 30, 결과 20)·RRF 상수·`statement_timeout` 5초는 `config/limits.py`의 잠정값이고 검색 평가(이슈 18)에서 확정합니다. 질의 임베딩 실패와 DB 시간 초과는 503 `SEARCH_UNAVAILABLE`입니다. 근거 충분성 판정은 `search/sufficiency.py`의 자리만 있고 τ(`EVIDENCE_TAU`)는 이슈 18이 정합니다. 시험과 CI는 가짜 임베딩만 씁니다.
+**검색 후보**(`candidates`): 질의에서 글자·숫자 낱말(최대 8개)을 뽑아 `lower(c.text) LIKE lower('%낱말%')`로 후보를 고르고(대소문자를 가리지 않습니다. `lower(text)`에 건 pg_bigm `gin_bigm_ops` GIN 색인 `chunk_text_bigm_idx`, 2음절도 색인을 씁니다) 질의 낱말을 많이 가진 순으로 순위를 매기며, 벡터는 현재 임베딩 모델의 벡터만 코사인 거리 정확 검색(색인 없음)입니다. 두 갈래 모두 ACL 조인을 순위 계산 전에 적용하고 RRF(k=60)로 합칩니다. 후보 수(30, 30, 결과 20)·RRF 상수·`statement_timeout` 5초는 `config/limits.py`의 잠정값이고 검색 평가(이슈 18)에서 확정합니다. 질의 임베딩 실패와 DB 시간 초과는 503 `SEARCH_UNAVAILABLE`입니다. 근거 충분성 판정은 `search/sufficiency.py`의 자리만 있고 τ(`EVIDENCE_TAU`)는 이슈 18이 정합니다. 시험과 CI는 가짜 임베딩만 씁니다.
 
 **측정**(OPEN-03·04, 2026-12-10, 로컬 Docker(24 vCPU, 다른 컨테이너와 CPU 공유), 합성 가상 한글 코퍼스, `docker compose exec backend python manage.py measure_search --chunks N --queries Q`가 한 트랜잭션에서 만들고 되돌립니다. **t3.medium에서는 재지 않았고(OPEN-24) 임베딩 호출은 가짜라 네트워크 시간이 없습니다**). 문서의 70%는 조직 공개, 20%는 사용자의 부서, 10%는 다른 부서(ACL이 거름). 질의 8종(2음절 한 낱말부터 4낱말까지)을 돌려가며 `candidates()` 한 번(키워드 + 벡터 + RRF)의 벽시계를 쟀습니다.
 
 | 청크 수 | p50 | p95 | max | 키워드 갈래 단독(`EXPLAIN ANALYZE`) | 벡터 갈래 단독(정확 검색) |
 | --- | --- | --- | --- | --- | --- |
-| 20,000 | 266 ms | 295 ms | 312 ms | 31 ms | 159 ms |
-| 50,000 | 764 ms | 851 ms | 901 ms | 64 ms | 487 ms |
-| 100,000 | 1,359 ms | 1,509 ms | 1,566 ms | 112 ms | 862 ms |
+| 20,000 | 284 ms | 347 ms | 372 ms | 71 ms | 190 ms |
+| 50,000 | 858 ms | 1,066 ms | 1,117 ms | 128 ms | 693 ms |
+| 100,000 | 1,955 ms | 2,247 ms | 2,362 ms | 296 ms | 1,496 ms |
 
-- **2음절 `LIKE '%구매%'` 계획**(10만 청크, 22,295행이 걸리는 흔한 낱말): 기본 플래너가 `Bitmap Heap Scan on library_chunk` 아래 **`Bitmap Index Scan on chunk_text_bigm_idx`**(index 1.7 ms, 전체 13.8 ms)를 고릅니다. 순차 스캔은 24 ms였습니다. 키워드 갈래 전체 계획(ACL 조인 포함)도 같은 색인을 씁니다.
-- **p95 예산 800 ms**(OPEN-03): 합성 코퍼스에서 청크 약 4만 5천 개 근처를 넘습니다(2만 개 p95 295 ms 안, 5만 개 851 ms 밖). 시간의 대부분은 벡터 정확 검색(청크마다 1024차원 거리 계산과 `chunkembedding` 조회)이고 합성 낱말 40개라 키워드 낱말마다 청크의 약 22%가 걸리는 최악에 가깝습니다. 실제 코퍼스는 낱말이 더 흩어져 키워드 갈래가 더 쌉니다.
-- **OPEN-04 판정**: MVP 가상 코퍼스(수백~수천 청크)는 정확 검색으로 예산 안입니다. 청크가 약 4만 개를 넘기면 HNSW와 반복 스캔(pgvector 1.0 기본 켜짐)으로 가는 것이 이 측정의 결론입니다(지금은 인덱스를 두지 않았습니다).
+- **2음절 `lower(text) LIKE lower('%구매%')` 계획**(10만 청크, 22,478행이 걸리는 흔한 낱말): 기본 플래너가 `Bitmap Heap Scan on library_chunk` 아래 **`Bitmap Index Scan on chunk_text_bigm_idx`**(색인 1.4 ms, 전체 14.4 ms)를 고릅니다. 키워드 갈래 전체 계획(ACL 조인 포함)도 같은 색인을 씁니다. 색인이 `lower(text)` 표현식이라 대소문자를 가리지 않습니다.
+- **측정의 흔들림**: 위 표는 PR 리뷰 반영(키워드 갈래 `lower()`) 뒤 다시 잰 값이고 같은 PC에서 다른 컨테이너가 시험을 돌리던 때라 흔들립니다. 벡터 SQL은 그대로인데 벡터 갈래만 잰 값이 리뷰 전 159, 487, 862 ms에서 190, 693, 1,496 ms로 늘었으므로 부하만으로 최대 70% 흔들립니다(리뷰 전 `candidates()` p95는 295, 851, 1,509 ms). 키워드 갈래는 `lower()`를 청크마다 계산해 리뷰 전 31, 64, 112 ms에서 71, 128, 296 ms로 늘었으며 부하를 빼도 약 2배(대소문자 무시의 값)로 봅니다.
+- **p95 예산 800 ms**(OPEN-03): 합성 코퍼스에서 청크 2만 개(p95 347 ms)는 안, 5만 개(1,066 ms)는 밖이고 사이 어디서 넘는지는 이 측정만으로 정하지 못합니다(조용한 호스트의 리뷰 전 측정은 약 4만 5천 근처). 시간의 대부분은 벡터 정확 검색(청크마다 1024차원 거리 계산과 `chunkembedding` 조회)이고 합성 낱말 40개라 키워드 낱말마다 청크의 약 22%가 걸리는 최악에 가깝습니다. 실제 코퍼스는 낱말이 더 흩어져 키워드 갈래가 더 쌉니다.
+- **OPEN-04 판정**: MVP 가상 코퍼스(수백~수천 청크)는 정확 검색으로 예산 안입니다. 청크가 2만~4만 개를 넘기기 전에 다시 재고 HNSW와 반복 스캔(pgvector 1.0 기본 켜짐)으로 갈지 정합니다(지금은 인덱스를 두지 않았습니다).
 
 ### 형식 API와 형식 모듈
 
