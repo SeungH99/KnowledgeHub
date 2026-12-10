@@ -34,6 +34,9 @@ VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
 EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
 EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
 
+# 색인 워커의 생존 표시 파일(워커가 반복마다 수정 시각을 갱신하고 compose 상태 확인이 읽는다).
+INDEX_WORKER_LIVENESS_FILE = os.getenv("KH_WORKER_LIVENESS_FILE", "/tmp/kh-index-worker.alive")
+
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
