@@ -18,7 +18,8 @@ def api_response_headers(get_response):
             response = get_response(request)
 
         response.headers["X-Request-ID"] = request.request_id
-        response.headers["Cache-Control"] = "no-store"
+        # 뷰어·원문 응답은 뷰가 no-store, private를 먼저 정한다(API 명세서 1절). 정하지 않은 응답만 no-store다.
+        response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     return middleware

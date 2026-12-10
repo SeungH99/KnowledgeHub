@@ -7,6 +7,7 @@ urlpatterns = [
     path("api/v1/organizations/<str:org_id>/folders/", include("library.folders.urls")),
     path("api/v1/organizations/<str:org_id>/documents/", include("library.documents.urls")),
     path("api/v1/organizations/<str:org_id>/formats/", include("library.formats.urls")),
+    path("api/v1/organizations/<str:org_id>/chunks/", include("library.viewer.chunk_urls")),
     path("api/v1/organizations/<str:org_id>/jobs/", include("library.documents.job_urls")),
     path("api/v1/organizations/<str:org_id>/upload-batches/", include("library.upload_batch.urls")),
     path("api/v1/health/live/", health.live),
