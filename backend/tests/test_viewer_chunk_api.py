@@ -161,3 +161,14 @@ def test_a_reindex_makes_the_old_chunk_id_a_404_and_the_new_one_readable(org):
 )
 def test_the_location_label_reads_naturally_for_each_locator_kind(value, label):
     assert locators.label(value) == label
+
+
+def test_a_chunk_without_blocks_is_the_same_404_not_a_500(org):
+    document, version, job, _ = make_stored_document(org)
+    bare = Chunk.objects.create(org=org, document=document, version=version, index_job=job, ordinal=9, text="블록 없는 청크")
+    client, _ = reader_client(org, "reader")
+
+    response = client.get(chunk_url(org, bare.id))
+
+    assert response.status_code == 404
+    assert body(response)["code"] == "NOT_FOUND"

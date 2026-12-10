@@ -21,6 +21,9 @@ class ChunkDetail(ReadApiView):
         document = Document.objects.get(pk=chunk.document_id)
         version = DocumentVersion.objects.get(pk=chunk.version_id)
         blocks = list(ChunkBlock.objects.filter(chunk_id=chunk.id).order_by("block_index"))
+        if not blocks:
+            # 블록이 없는 청크는 인용할 위치가 없어 읽을 수 없는 청크와 같다.
+            raise NotFound()
         first = blocks[0].locator
         return Response(
             {

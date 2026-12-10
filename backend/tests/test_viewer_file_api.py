@@ -194,3 +194,17 @@ def test_an_unauthenticated_request_is_401(org):
     document, version, _, _ = make_stored_document(org)
 
     assert new_client().get(file_url(org, document, version)).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "format, content_type",
+    [("pdf", "application/pdf"), ("md", "text/markdown; charset=utf-8"), ("txt", "text/plain; charset=utf-8")],
+)
+def test_the_content_type_comes_from_the_format_not_from_the_editable_title(org, format, content_type):
+    document, version, _, _ = make_stored_document(org, format=format, title="가상.exe")
+    client, _ = reader_client(org, "reader")
+
+    response = client.get(file_url(org, document, version))
+
+    assert response.status_code == 200
+    assert response["Content-Type"] == content_type

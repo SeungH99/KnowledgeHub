@@ -3,8 +3,6 @@
 판정은 요청마다, 조각마다 `search.allowed_documents` 한 곳이다. 버전은 문서의 활성 버전이어야 한다. 없는 파일은 같은 404다.
 """
 
-import mimetypes
-
 from django.http import StreamingHttpResponse
 from django.utils.http import content_disposition_header
 from rest_framework.exceptions import NotFound
@@ -41,10 +39,22 @@ def _iter_range(handle, first, last):
         handle.close()
 
 
+# 형식 이름 -> 내용 유형. 문서 제목(관리자가 바꿀 수 있다)이 아니라 형식으로 정한다. 텍스트 계열은 문자 집합을 명시한다.
+_OOXML = "application/vnd.openxmlformats-officedocument"
+CONTENT_TYPES = {
+    "pdf": "application/pdf",
+    "md": "text/markdown; charset=utf-8",
+    "txt": "text/plain; charset=utf-8",
+    "csv": "text/csv; charset=utf-8",
+    "html": "text/html; charset=utf-8",
+    "docx": f"{_OOXML}.wordprocessingml.document",
+    "xlsx": f"{_OOXML}.spreadsheetml.sheet",
+    "pptx": f"{_OOXML}.presentationml.presentation",
+}
+
+
 def _content_type(document):
-    if document.format == "pdf":
-        return "application/pdf"
-    return mimetypes.guess_type(document.title)[0] or "application/octet-stream"
+    return CONTENT_TYPES.get(document.format, "application/octet-stream")
 
 
 class VersionFile(ReadApiView):
