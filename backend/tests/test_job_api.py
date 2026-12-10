@@ -284,3 +284,32 @@ def test_retry_needs_a_key_and_respects_scope_and_roles(org, boss):
     assert send(client, "post", api_url(org, f"jobs/{uuid.uuid4()}/retry/"), None).status_code == 404
     assert send(client, "post", api_url(org, "jobs/not-a-uuid/retry/"), None).status_code == 404
     assert IndexJob.objects.filter(document=failed.document).count() == 1
+
+
+def test_one_key_that_produced_several_jobs_returns_all_of_them_newest_first(org, boss):
+    # 같은 키가 다른 작업·대상에 쓰이면 202 기록이 여럿일 수 있다(멱등 범위는 작업+대상+키). 모두 돌려주고 queued_at DESC, id DESC로 정렬한다.
+    from idempotency.models import IdempotencyRecord
+
+    client, user = boss
+    key = uuid.uuid4()
+    jobs = []
+    for number in range(3):
+        document, _, job = make_ready_document(org, user=user, title=f"가상{number}.md", format="md")
+        IndexJob.objects.filter(pk=job.pk).update(queued_at=timezone.now() - timedelta(minutes=10 - number))
+        IdempotencyRecord.objects.create(
+            org=org, user=user, operation=f"documents.op{number}", target_key=str(document.id), key=key,
+            request_hash=f"{number}" * 64, response_status=202, response_body={"job": {"id": str(job.id)}},
+        )
+        jobs.append(job)
+    other_user_record_doc, _, other_job = make_ready_document(org, user=user, title="다른 사람.md", format="md")
+    stranger_client, stranger = admin_client(org, "stranger")
+    IdempotencyRecord.objects.create(
+        org=org, user=stranger.user, operation="documents.file", target_key=str(other_job.document_id), key=key,
+        request_hash="9" * 64, response_status=202, response_body={"job": {"id": str(other_job.id)}},
+    )
+
+    data = body(client.get(api_url(org, f"jobs/?idempotency_key={key}")))
+
+    assert data["count"] == 3
+    assert [item["id"] for item in data["results"]] == [str(job.id) for job in reversed(jobs)]  # 가장 최근이 먼저
+    assert [item["id"] for item in body(stranger_client.get(api_url(org, f"jobs/?idempotency_key={key}")))["results"]] == [str(other_job.id)]

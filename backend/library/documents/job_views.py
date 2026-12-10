@@ -34,22 +34,22 @@ class DocumentJobList(DocumentApiView):
 
 class JobCollection(DocumentApiView):
     def get(self, request, org_id):
-        """`?idempotency_key=` : 본인이 보낸 키로 만든 작업을 찾는다. 접수 응답을 잃었을 때 결과를 먼저 확인하는 경로다(8절 5항)."""
+        """`?idempotency_key=` : 본인이 보낸 키로 만든 작업을 모두 찾는다. 접수 응답을 잃었을 때 결과를 먼저 확인하는 경로다(8절 5항)."""
         authority = self.authority()
         raw = request.query_params.get("idempotency_key")
         key = parse_uuid(raw) if raw else None
         if key is None:
             raise InvalidInput([{"field": "/idempotency_key", "message": "본인이 보낸 요청 키(UUID)를 보내세요."}])
-        jobs = []
-        record = IdempotencyRecord.objects.filter(
+        # 멱등 범위가 작업+대상+키라 같은 키의 202 기록이 여럿일 수 있다. 계약: 그 키로 만든 보이는 작업을 모두 queued_at DESC, id DESC로 돌려준다.
+        records = IdempotencyRecord.objects.filter(
             org_id=authority.org_id, user_id=authority.user_id, key=key, response_status=202
-        ).first()
-        job_id = parse_uuid(((record.response_body or {}).get("job") or {}).get("id", "")) if record else None
-        if job_id is not None:
-            try:
-                jobs = [_visible_job(authority, job_id)]
-            except NotFound:
-                jobs = []
+        ).values_list("response_body", flat=True)
+        job_ids = {parse_uuid(((body or {}).get("job") or {}).get("id", "")) for body in records} - {None}
+        jobs = (
+            IndexJob.objects.select_related("version")
+            .filter(org_id=authority.org_id, id__in=job_ids, document_id__in=access.visible_documents(authority).values("id"))
+            .order_by("-queued_at", "-id")
+        )
         paginator = PagePagination()
         page = paginator.paginate_queryset(jobs, request, view=self)
         return paginator.get_paginated_response([job_body(job, job.version.version_no) for job in page])
