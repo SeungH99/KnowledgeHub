@@ -10,3 +10,10 @@ def clear_throttle_counters():
     cache.clear()
     yield
     cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def pin_enabled_formats(settings):
+    # 1단계 기본(pdf, md, txt)을 가정하는 시험이 .env의 KH_ENABLED_FORMATS 값에 흔들리지 않게 시험마다 고정한다.
+    # 다른 값이 필요한 시험은 시험 안에서 settings.ENABLED_FORMATS를 다시 정한다.
+    settings.ENABLED_FORMATS = ["pdf", "md", "txt"]

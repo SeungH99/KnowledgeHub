@@ -6,3 +6,4 @@ class LibraryConfig(AppConfig):
 
     def ready(self):
         from library import signals  # noqa: F401
+        from library.formats import checks  # noqa: F401

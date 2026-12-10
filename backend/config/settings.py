@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 # 처리 한도 설정 값(config/limits.py). 정본은 시스템 아키텍처 5.9절이다.
 from config.limits import *  # noqa: F401,F403
+from library.formats.names import parse_enabled_formats
 
 
 def env_list(name, default=""):
@@ -18,6 +19,10 @@ if any("*" in host or host.startswith(".") for host in ALLOWED_HOSTS):
     raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must list exact hosts.")
 if any("*" in origin for origin in CSRF_TRUSTED_ORIGINS):
     raise ImproperlyConfigured("DJANGO_CSRF_TRUSTED_ORIGINS must list exact origins.")
+
+# 이 배포가 받는 형식(library/formats/registry.py의 이름, 쉼표 구분, 대소문자 무시). 1단계 기본은 pdf, md, txt다.
+# 모르는 이름이 있으면 여기서 시작이 실패한다(요청마다 검증하지 않는다). 시스템 검사 library.E001이 설정 값을 다시 본다.
+ENABLED_FORMATS = parse_enabled_formats(os.getenv("KH_ENABLED_FORMATS"))
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
