@@ -70,6 +70,7 @@ class DocumentViewContent(ReadApiView):
             raise NotFound() from None
         response = HttpResponse(html, content_type="text/html; charset=utf-8")
         response["X-Content-Type-Options"] = "nosniff"
-        # 저장본은 정화를 마친 HTML이지만 직접 열어도 스크립트와 외부 자원이 돌지 못하게 한 겹 더 막는다(시스템 아키텍처 3.5의 iframe 격리와 같은 방침).
-        response["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        # 저장본은 정화를 마친 HTML이지만 직접 열어도 스크립트와 외부 자원이 돌지 못하게 한 겹 더 막는다. 정화 HTML은 style을 쓰지 않아 인라인 스타일도 허용하지 않는다.
+        # 화면은 이 응답을 fetch로 읽어 iframe의 srcdoc에 넣는다(시스템 아키텍처 3.5). 응답 URL 자체를 프레임에 열지 않으므로 X-Frame-Options: DENY(미들웨어)를 그대로 둔다.
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
         return response

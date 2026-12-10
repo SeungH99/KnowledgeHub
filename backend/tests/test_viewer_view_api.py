@@ -84,8 +84,10 @@ def test_the_content_is_the_stored_sanitized_html_unchanged_with_isolation_heade
     assert response["Content-Type"] == "text/html; charset=utf-8"
     assert response["Cache-Control"] == "no-store, private"
     assert response["X-Content-Type-Options"] == "nosniff"
-    assert "default-src 'none'" in response["Content-Security-Policy"]
-    assert "sandbox" in response["Content-Security-Policy"]
+    # 정화 HTML은 style 속성을 쓰지 않으므로 인라인 스타일도 허용하지 않는다(README와 같은 값).
+    assert response["Content-Security-Policy"] == "sandbox; default-src 'none'"
+    # 화면은 content_url을 iframe src로 열지 않고 가져온 HTML을 srcdoc에 넣는다(시스템 아키텍처 3.5). 그래서 어디서도 프레임에 못 들어간다.
+    assert response["X-Frame-Options"] == "DENY"
 
 
 def test_a_pdf_has_no_html_content_so_view_content_is_404(org):
