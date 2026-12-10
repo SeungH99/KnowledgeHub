@@ -33,8 +33,12 @@ class Accepted:
 
 def discard_unreferenced_original(org_id, stored):
     """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다."""
-    if stored.created and not DocumentVersion.objects.filter(org_id=org_id, storage_key=stored.key).exists():
-        storage.delete(stored.key)
+    if not stored.created:
+        return
+    with transaction.atomic():
+        storage.lock_original(stored.key)
+        if not DocumentVersion.objects.filter(org_id=org_id, storage_key=stored.key).exists():
+            storage.delete(stored.key)
 
 
 def _add_version_and_job(document, authority, stored, *, version_no, kind, retry_of=None):

@@ -5,6 +5,10 @@
 
 원본 쓰기는 DB 트랜잭션 밖이다. 임시 파일에 쓰며 sha256을 계산한 뒤 `os.replace`로 제자리에 옮기므로 읽는 쪽이 덜 쓴 파일을 보지 못한다.
 경로 해석은 `FileSystemStorage.path()`(safe_join)가 맡아 루트 밖으로 나가는 키를 거절한다.
+
+같은 조직의 같은 내용은 같은 파일이라서, 접수가 실패해 원본을 지우려는 요청과 같은 파일을 가리키며 접수하는 요청이 겹칠 수 있다.
+둘은 키마다 트랜잭션 advisory lock(`lock_original`)으로 줄을 선다: 접수 트랜잭션은 `pin`으로 잠그고 파일이 없으면 다시 쓰며, 정리는 같은 잠금
+아래에서 참조가 없을 때만 지운다. 접수 트랜잭션이 커밋(잠금 해제)하기 전에는 정리가 참조를 볼 수 없으므로 기다린다.
 """
 
 import hashlib
@@ -14,6 +18,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
+from django.db import connection
 
 _TMP_DIR = "tmp"
 
@@ -73,3 +78,16 @@ def open_original(key):
 def delete(key):
     """파일을 지운다. 없으면 아무 일도 하지 않는다."""
     _storage().delete(key)
+
+
+def lock_original(key):
+    """원본 하나의 쓰기·정리를 줄 세우는 트랜잭션 advisory lock. 트랜잭션이 끝나면 풀린다. 트랜잭션 안에서만 부른다."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"kh:original:{key}"])
+
+
+def pin(org_id, stored, uploaded):
+    """접수 트랜잭션 안에서 원본을 잠그고, 그 사이 다른 요청의 정리가 지웠으면 같은 내용을 다시 쓴다."""
+    lock_original(stored.key)
+    if not exists(stored.key):
+        store(org_id, uploaded)

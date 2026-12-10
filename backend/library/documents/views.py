@@ -82,6 +82,7 @@ class DocumentUpload(DocumentApiView):
         accept = getattr(services, self.service)
 
         def work():
+            storage.pin(self.organization_id, stored, uploaded)
             return 202, accepted_body(accept(authority, document_id, stored, validated.format))
 
         return run_with_stored_original(

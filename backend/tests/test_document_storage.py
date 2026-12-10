@@ -92,3 +92,65 @@ def test_delete_removes_the_file_and_ignores_a_missing_one():
 def test_a_key_that_escapes_the_root_is_refused():
     with pytest.raises(Exception):
         storage.exists("../../etc/passwd")
+
+
+# --- 원본 쓰기(트랜잭션 밖)와 접수 트랜잭션의 만남: 같은 내용의 요청이 서로의 원본을 지우지 않게 한다 ---
+
+
+@pytest.mark.django_db
+def test_pin_restores_an_original_that_a_failed_request_deleted():
+    first = upload()
+    stored = storage.store(ORG_ID, first)
+    storage.delete(stored.key)  # 같은 내용을 먼저 쓴 다른 요청이 실패해 지웠다
+
+    from django.db import transaction
+
+    with transaction.atomic():
+        storage.pin(ORG_ID, stored, upload())
+
+    assert storage.exists(stored.key)
+    with storage.open_original(stored.key) as handle:
+        assert hashlib.sha256(handle.read()).hexdigest() == stored.sha256
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_waits_for_an_intake_that_pins_the_same_original_and_then_keeps_it():
+    import threading
+    import time
+
+    from django.db import connections, transaction
+
+    from library.documents import services
+    from library.documents.models import DocumentVersion
+    from tests.document_helpers import make_document, make_member_user
+    from tests.factories import make_org
+
+    org = make_org("원본 경합")
+    user = make_member_user(org)
+    document = make_document(org, user=user)
+    writer = storage.store(org.id, upload())  # 요청 A: 원본을 새로 썼고 접수가 실패해 정리하려 한다
+    reader = storage.store(org.id, upload())  # 요청 B: 같은 내용이라 이미 있는 파일을 가리킨다
+    assert (writer.created, reader.created) == (True, False)
+    cleaned = []
+
+    def cleanup():
+        try:
+            services.discard_unreferenced_original(org.id, writer)
+            cleaned.append("done")
+        finally:
+            connections.close_all()
+
+    with transaction.atomic():
+        storage.pin(org.id, reader, upload())  # B의 접수 트랜잭션이 원본을 쥐었다(아직 커밋 전)
+        thread = threading.Thread(target=cleanup)
+        thread.start()
+        time.sleep(0.6)
+        assert thread.is_alive(), "정리가 접수 트랜잭션의 원본 잠금을 기다리지 않았다"
+        DocumentVersion.objects.create(
+            org=org, document=document, version_no=1, format="pdf", source="UPLOAD", status="VALIDATED",
+            storage_key=reader.key, sha256=reader.sha256, byte_size=reader.byte_size, uploaded_by_user=user,
+        )
+    thread.join(timeout=30)
+
+    assert cleaned == ["done"]
+    assert storage.exists(reader.key)  # 버전이 가리키는 원본은 정리가 지우지 않는다
