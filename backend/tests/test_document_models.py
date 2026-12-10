@@ -23,6 +23,8 @@ from tests.factories import make_department, make_folder, make_org
 
 pytestmark = pytest.mark.django_db
 
+VECTOR = [0.0] * 1024
+
 
 @contextmanager
 def violates(constraint):
@@ -115,7 +117,7 @@ def test_chunk_blocks_and_embeddings_must_stay_in_the_chunks_organization(org, o
     with violates("chunkblock_org_chunk_fk"):
         ChunkBlock.objects.create(org=other_org, chunk=chunk, block_index=0, text="본문", locator={"kind": "line", "start": 1, "end": 1})
     with violates("chunkemb_org_chunk_fk"):
-        ChunkEmbedding.objects.create(org=other_org, chunk=chunk, model_key="가상-모델")
+        ChunkEmbedding.objects.create(org=other_org, chunk=chunk, model_key="가상-모델", embedding=VECTOR)
 
 
 def test_a_folder_that_still_holds_a_document_cannot_be_physically_deleted(org):
@@ -359,11 +361,11 @@ def test_chunk_ordinals_are_unique_inside_a_job(org):
 def test_a_chunk_has_one_embedding_per_model_key(org):
     document, version, job = make_ready_document(org)
     chunk = Chunk.objects.create(org=org, document=document, version=version, index_job=job, ordinal=0, text="가상 본문")
-    ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="가상-모델")
-    ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="다른-모델")
+    ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="가상-모델", embedding=VECTOR)
+    ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="다른-모델", embedding=VECTOR)
 
     with pytest.raises(IntegrityError), transaction.atomic():
-        ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="가상-모델")
+        ChunkEmbedding.objects.create(org=org, chunk=chunk, model_key="가상-모델", embedding=VECTOR)
 
 
 def test_the_batch_documents_back_reference_works(org):
@@ -372,11 +374,6 @@ def test_the_batch_documents_back_reference_works(org):
     document = make_document(org, user=user, lifecycle="UPLOAD_PENDING", upload_batch=batch)
 
     assert list(Document.objects.filter(upload_batch=batch)) == [document]
-
-
-def test_a_vector_column_is_not_part_of_this_issue():
-    # 벡터 열은 이슈 6(임베딩 공급자 확정 뒤, OPEN-02)이다. 이 이슈의 ChunkEmbedding은 키 열만 가진다.
-    assert "embedding" not in {field.name for field in ChunkEmbedding._meta.get_fields()}
 
 
 def test_deleting_a_document_with_versions_is_refused(org):
