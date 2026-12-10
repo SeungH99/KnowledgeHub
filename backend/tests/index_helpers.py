@@ -36,3 +36,17 @@ def running_job(org, user, *, expires_in=60, attempt=1, minute=0, **job_extra):
 
 def requester(org):
     return make_member_user(org)
+
+
+def stored_job(org, user, content, *, format="md", minute=0, kind="INITIAL"):
+    """실제 원본 파일을 저장소에 쓰고 그것을 가리키는 QUEUED 작업을 만든다(처리 시험용)."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from library.documents import storage
+
+    stored = storage.store(org.id, SimpleUploadedFile(f"가상.{format}", content))
+    document = make_document(org, user=user, format=format)
+    version = make_version(document, user, status="VALIDATED", storage_key=stored.key, sha256=stored.sha256, byte_size=stored.byte_size)
+    job = make_job(version, user, kind=kind, queued_at=BASE_TIME + datetime.timedelta(minutes=minute))
+    Document.objects.filter(pk=document.pk).update(target_index_job_id=job.id)
+    return job
