@@ -55,3 +55,20 @@ EDITOR_JSON_MAX_NODES = 50_000
 EDITOR_JSON_MAX_TABLE_CELLS = 10_000
 EDITOR_JSON_MAX_DEPTH = 48
 EDITOR_VALIDATION_SECONDS = 10
+
+# 임베딩 클라이언트(OPEN-02 사용자 결정 2026-12-10: Voyage AI voyage-4, 1024차원). 시간·재시도 값은 잠정이다(OPEN-12).
+# 요청 하나의 최악 시간은 (재시도 + 1) x 요청 시간 상한 + 대기라서 임대 길이보다 훨씬 짧아야 한다(시험이 지킨다).
+EMBEDDING_MODEL = "voyage-4"
+EMBEDDING_REQUEST_TIMEOUT_SECONDS = 20  # 요청 한 번의 전체 마감 시각(소켓 동작마다가 아니다. 응답을 흘려 보내도 이 시간 뒤에는 끝난다)
+EMBEDDING_MAX_RETRIES = 1
+EMBEDDING_BATCH_MAX_TEXTS = 128  # 공급자 상한은 요청당 1,000개
+# 근거(2026-12-10 확인): voyage-4 글 하나는 문맥 32,000 토큰(Anthropic 임베딩 안내), 요청 하나는 글 1,000개·320K 토큰(Voyage 문서). 한 글자를 한 토큰으로 쳐도 넘지 않는 값이다.
+# 글 하나는 임베딩 입력만 이 길이에서 자른다(청크 원문과 키워드 검색은 그대로). 거대한 블록 하나가 요청 한도를 넘어 영영 실패하는 것을 막는다.
+EMBEDDING_TEXT_MAX_CHARS = 8_000
+EMBEDDING_BATCH_MAX_CHARS = 200_000  # 공급자 상한은 voyage-4 요청당 320K 토큰이라 한 글자를 한 토큰으로 쳐도 넘지 않는 값
+
+# 색인 워커(manage.py run_index_worker, 시스템 아키텍처 5.3, OPEN-07·12). 값은 모두 잠정이고 README에 측정 기록을 남겼다.
+INDEX_LEASE_SECONDS = 120  # 가져갈 때와 연장할 때 lease_expires_at = 지금 + 이 값. 파싱 벽시계(60초)보다 길다
+INDEX_LEASE_RENEW_SECONDS = 30  # 처리 중 이 간격마다 임대를 연장한다. 임대 길이보다 충분히 짧아야 한다
+INDEX_POLL_SECONDS = 2  # 가져갈 작업이 없을 때 다음 폴링까지 기다리는 시간
+INDEX_MAX_ATTEMPTS = 3  # 가져가기(attempt)가 이 값에 닿은 작업은 다시 가져가지 않고 WORKER_LOST로 닫는다

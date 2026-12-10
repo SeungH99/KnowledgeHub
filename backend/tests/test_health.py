@@ -35,6 +35,8 @@ def test_ready_returns_503_when_one_extension_is_missing(client, extension):
         # 폴더 표가 ltree 타입과 GiST 연산자 클래스에 의존하므로 확장을 지우기 전에 먼저 치운다(DROP EXTENSION CASCADE는 PG가 내부 오류를 낸다).
         # 문서 표의 복합 FK가 폴더 표를 가리키므로 CASCADE로 그 제약만 함께 치운다(표는 남는다).
         cursor.execute("DROP TABLE library_folderdepartment, library_folder CASCADE")
+        # 임베딩 표의 vector(1024) 열이 vector 타입에 의존하므로(이슈 6) 그 표도 먼저 치운다.
+        cursor.execute("DROP TABLE library_chunkembedding")
         cursor.execute(f'DROP EXTENSION "{extension}"')
 
     response = client.get(READY_URL)

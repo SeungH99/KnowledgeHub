@@ -25,6 +25,13 @@ x-django-environment: &django-environment
   KH_ENABLED_FORMATS: ${KH_ENABLED_FORMATS:-pdf,md,txt}
   # 업로드 원본의 내용 주소 저장소(로컬 볼륨, 외부 저장 서비스 없음). 아래 originals-data 볼륨이 이 경로에 붙는다.
   KH_ORIGINAL_STORAGE_ROOT: ${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
+  # 임베딩 백엔드: 비워 두면 VOYAGE_API_KEY가 있을 때만 voyage이고 없으면 fake(결정적 가짜, 네트워크 없음)다. CI에는 키가 없어 fake로 돈다.
+  # 키는 .env에만 두고 커밋하지 않는다. 지역 범위 Atlas 키는 KH_EMBEDDING_ENDPOINT를 그 지역 주소로 바꾼다(기본 https://ai.mongodb.com/v1/embeddings).
+  KH_EMBEDDING_BACKEND: ${KH_EMBEDDING_BACKEND:-}
+  VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+  KH_EMBEDDING_ENDPOINT: ${KH_EMBEDDING_ENDPOINT:-https://ai.mongodb.com/v1/embeddings}
+  # 색인 워커의 생존 표시 파일. 워커(설정 INDEX_WORKER_LIVENESS_FILE)와 worker 서비스 상태 확인이 같은 환경 변수를 읽는다.
+  KH_WORKER_LIVENESS_FILE: ${KH_WORKER_LIVENESS_FILE:-/tmp/kh-index-worker.alive}
 
 # 서비스 네트워크 별칭은 kh- 접두다. 공용 앞단 Nginx에 붙을 때 ERP의 backend와 겹치지 않게 한다(시스템 아키텍처 8.1).
 # 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정, 시스템 아키텍처 5.9).
@@ -88,6 +95,39 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+
+  # 색인 워커(시스템 아키텍처 5.3). 백엔드와 같은 이미지에 명령만 다르고 원본 볼륨을 같이 쓴다. mem_limit은 걸지 않는다(2026-12-09 사용자 결정).
+  # 임베딩 공급자를 부르려면 바깥으로 나가야 하므로 app 네트워크에도 붙는다(database 네트워크는 internal이다).
+  # 종료 신호를 받으면 처리 중인 작업을 큐로 돌려놓고(파싱 자식을 죽이고 임대 반납, 시도 횟수 되돌림) 멈춘다. 걸리는 시간은 파싱 대기 0.25초와
+  # 임베딩 대기 1초 단위의 확인 주기에 짧은 DB 단계를 더한 정도라 30초면 충분하다. 작업 시간(파싱 60초 + 임베딩)을 기다리지 않는다.
+  worker:
+    image: *django-image
+    pull_policy: never
+    command: ["python", "manage.py", "run_index_worker"]
+    environment: *django-environment
+    volumes:
+      - originals-data:${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
+    networks:
+      - app
+      - database
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # 워커가 반복마다, 임대를 늘릴 때마다 생존 표시 파일(KH_WORKER_LIVENESS_FILE)의 수정 시각을 갱신한다. 90초 넘게 그대로면 멈춘 것이다.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, sys, time;
+          path = os.environ.get('KH_WORKER_LIVENESS_FILE', '/tmp/kh-index-worker.alive');
+          sys.exit(0 if time.time() - os.path.getmtime(path) < 90 else 1)
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
 
   frontend:
     build:

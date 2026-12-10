@@ -169,3 +169,31 @@ def test_pin_keeps_created_as_is_when_the_file_is_still_there():
 
     assert pinned == again and pinned.created is False
     assert reader.key == pinned.key
+
+
+# --- 색인 워커가 쓰는 두 함수(이슈 6): 파싱 자식 프로세스에 줄 로컬 경로, 버전별 정화 HTML 쓰기 ---
+
+
+def test_local_path_points_at_the_stored_file(settings):
+    stored = storage.store(ORG_ID, upload(b"abc"))
+
+    path = storage.local_path(stored.key)
+
+    assert path == os.path.join(settings.ORIGINAL_STORAGE_ROOT, "org", str(ORG_ID), "sha256", stored.sha256)
+    assert open(path, "rb").read() == b"abc"
+
+
+def test_local_path_refuses_a_key_that_leaves_the_storage_root():
+    with pytest.raises(Exception, match="outside|base path"):
+        storage.local_path("../../etc/passwd")
+
+
+def test_put_bytes_writes_a_file_readable_by_key_and_replaces_whole(settings):
+    key = f"org/{ORG_ID}/html/version/job.html"
+
+    storage.put_bytes(key, "<p>첫</p>".encode())
+    storage.put_bytes(key, "<p>둘째</p>".encode())
+
+    with storage.open_original(key) as handle:
+        assert handle.read() == "<p>둘째</p>".encode()
+    assert os.listdir(os.path.join(settings.ORIGINAL_STORAGE_ROOT, "tmp")) == []

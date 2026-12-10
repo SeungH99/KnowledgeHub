@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 # 처리 한도 설정 값(config/limits.py). 정본은 시스템 아키텍처 5.9절이다.
 from config.limits import *  # noqa: F401,F403
+from library.embeddings.backend import resolve_backend_name
 from library.formats.names import parse_enabled_formats
 
 
@@ -26,6 +27,15 @@ ENABLED_FORMATS = parse_enabled_formats(os.getenv("KH_ENABLED_FORMATS"))
 
 # 업로드 원본의 비공개 저장소(로컬 볼륨의 내용 주소 파일, library/documents/storage.py). 컨테이너는 compose 볼륨을 이 경로에 붙인다.
 ORIGINAL_STORAGE_ROOT = os.getenv("KH_ORIGINAL_STORAGE_ROOT", "/data/originals")
+
+# 임베딩 백엔드(library/embeddings/backend.py): fake(결정적 가짜, 시험·CI·로컬 기본) 또는 voyage. 비워 두면 VOYAGE_API_KEY가 있을 때만 voyage다.
+# 키는 환경 변수로만 주고 저장소와 로그에 넣지 않는다. Atlas 모델 API 키의 엔드포인트가 다르면(지역 범위 키) KH_EMBEDDING_ENDPOINT로 바꾼다.
+VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
+EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
+EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
+
+# 색인 워커의 생존 표시 파일(워커가 반복마다 수정 시각을 갱신하고 compose 상태 확인이 읽는다).
+INDEX_WORKER_LIVENESS_FILE = os.getenv("KH_WORKER_LIVENESS_FILE", "/tmp/kh-index-worker.alive")
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"

@@ -6,14 +6,16 @@
 
 조직 격리 복합 FK, 활성·목표 포인터 FK, 로케이터 CHECK는 ORM이 만들지 못해 마이그레이션의 RunSQL이 만든다(ERD 3.1, 3.3).
 모델의 단일 열 FK는 그 위에 더한 이중 장치다. 포인터 세 개와 `IndexJob.retry_of_job`은 순환 참조이거나 같은 표를 가리켜서
-ORM 쪽 FK 제약은 두지 않고(db_constraint=False) 복합 FK에 맡긴다. 벡터 열(`ChunkEmbedding.embedding`)은 이슈 6이다(OPEN-02).
+ORM 쪽 FK 제약은 두지 않고(db_constraint=False) 복합 FK에 맡긴다. 벡터 열(`ChunkEmbedding.embedding`)은 이슈 6이 더했다(OPEN-02).
 """
 
 import uuid
 
 from django.db import models
 from django.db.models.functions import Now
+from pgvector.django import VectorField
 
+from library import embeddings
 from library.folders.models import Folder, Visibility
 from library.formats.names import FORMAT_NAMES
 from library.upload_batch.models import UploadBatch
@@ -286,10 +288,12 @@ class ChunkBlock(models.Model):
 class ChunkEmbedding(models.Model):
     """청크당 벡터 하나(외부 임베딩 API 한 모델). model_key를 키에 남긴 것은 모델을 바꿀 때 새 벡터를 채운 뒤 전환하려는 것이다.
 
-    벡터 열은 임베딩 공급자 확정 뒤 이슈 6이 더한다(차원 TBD, OPEN-02).
+    벡터는 Voyage AI `voyage-4`의 1024차원이다(OPEN-02, 사용자 결정 2026-12-10). 길이 1로 정규화돼 오므로 코사인 = 내적이다.
+    벡터 인덱스는 두지 않는다(정확 검색, OPEN-04).
     """
 
     pk = models.CompositePrimaryKey("chunk_id", "model_key")
     org = models.ForeignKey(Organization, on_delete=models.PROTECT)
     chunk = models.ForeignKey(Chunk, on_delete=models.PROTECT, related_name="embeddings")
     model_key = models.CharField(max_length=128)
+    embedding = VectorField(dimensions=embeddings.DIMENSIONS)
