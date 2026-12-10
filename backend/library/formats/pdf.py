@@ -13,7 +13,10 @@ import statistics
 
 import pdfplumber
 from django.conf import settings
+from pdfminer.pdfdocument import PDFDocument, PDFPasswordIncorrect
+from pdfminer.pdfexceptions import PDFException
 from pdfminer.pdfpage import PDFPage
+from pdfminer.pdfparser import PDFParser
 
 from library.formats.blocks import Block, render_blocks
 from library.formats.errors import PdfPageLimitExceeded
@@ -188,3 +191,20 @@ def parse(path):
 
 def to_html(blocks):
     return render_blocks(blocks)
+
+
+def is_encrypted(file):
+    """암호가 걸린 PDF인가(접수 단계의 동기 검사, PDF_ENCRYPTED). 파일 객체의 위치는 처음으로 되돌린다.
+
+    trailer의 Encrypt 항목만 본다(쪽 내용은 읽지 않는다). 구조가 깨져 열 수 없는 파일은 여기서 판단하지 않는다.
+    손상(PDF_CORRUPTED)은 워커의 파서가 작업 실패로 낸다.
+    """
+    file.seek(0)
+    try:
+        return PDFDocument(PDFParser(file)).encryption is not None
+    except PDFPasswordIncorrect:
+        return True
+    except (PDFException, ValueError, KeyError, TypeError, AssertionError):
+        return False
+    finally:
+        file.seek(0)
