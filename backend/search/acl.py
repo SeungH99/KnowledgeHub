@@ -18,7 +18,7 @@ def allowed_sql(scope):
     조건 5(청크가 활성 색인에 속함)는 청크를 조인하는 쪽이 `index_job_id = active_index_job_id`로 건다(`chunks_sql`, 키워드·벡터 후보).
     """
     folder_clause = ""
-    params = [scope.user_id, scope.org_id]
+    params = [scope.org_id, scope.org_id, scope.user_id]
     if scope.folder_id is not None:
         folder_clause = (
             "AND f.path <@ (SELECT sf.path FROM library_folder sf WHERE sf.org_id = d.org_id AND sf.id = %s)"
@@ -28,9 +28,11 @@ def allowed_sql(scope):
     sql = f"""
         SELECT d.id AS document_id, d.active_version_id, d.active_index_job_id
         FROM library_document d
-        JOIN organizations_membership m ON m.org_id = d.org_id AND m.user_id = %s AND m.is_active
         JOIN library_folder f ON f.org_id = d.org_id AND f.id = d.folder_id
         WHERE d.org_id = %s
+          AND EXISTS (
+            SELECT 1 FROM organizations_membership m WHERE m.org_id = %s AND m.user_id = %s AND m.is_active
+          )
           AND d.deleted_at IS NULL
           AND d.lifecycle = 'READY'
           AND d.active_index_job_id IS NOT NULL
