@@ -51,15 +51,18 @@ def uploaded_file(request):
     return uploaded
 
 
-def run_with_stored_original(request, *, membership, stored, **idempotent):
-    """원본은 DB 트랜잭션 밖에서 먼저 쓴다. 접수가 거절되거나 예외로 끝나면 이 요청이 새로 쓴 원본을 지운다(고아 원본 방지)."""
+def run_with_stored_original(request, *, membership, holder, **idempotent):
+    """원본은 DB 트랜잭션 밖에서 먼저 쓴다. 접수가 거절되거나 예외로 끝나면 이 요청이 새로 쓴 원본을 지운다(고아 원본 방지).
+
+    holder["stored"]는 접수 트랜잭션이 `storage.pin`으로 원본을 다시 썼으면 created=True인 값으로 바뀐다. 정리는 마지막 값을 쓴다.
+    """
     try:
         response = run_idempotent(request, membership=membership, **idempotent)
     except BaseException:
-        services.discard_unreferenced_original(membership.org_id, stored)
+        services.discard_unreferenced_original(membership.org_id, holder["stored"])
         raise
     if response.status_code >= 400:
-        services.discard_unreferenced_original(membership.org_id, stored)
+        services.discard_unreferenced_original(membership.org_id, holder["stored"])
     return response
 
 
@@ -79,16 +82,17 @@ class DocumentUpload(DocumentApiView):
         uploaded = uploaded_file(request)
         validated = intake.validate_upload(uploaded, expected_format=document.format)
         stored = storage.store(self.organization_id, uploaded)
+        holder = {"stored": stored}
         accept = getattr(services, self.service)
 
         def work():
-            storage.pin(self.organization_id, stored, uploaded)
-            return 202, accepted_body(accept(authority, document_id, stored, validated.format))
+            holder["stored"] = storage.pin(self.organization_id, stored, uploaded)
+            return 202, accepted_body(accept(authority, document_id, holder["stored"], validated.format))
 
         return run_with_stored_original(
             request,
             membership=self.membership,
-            stored=stored,
+            holder=holder,
             key=key,
             operation=self.operation,
             target_key=str(document_id),

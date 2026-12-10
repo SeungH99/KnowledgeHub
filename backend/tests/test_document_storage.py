@@ -106,9 +106,10 @@ def test_pin_restores_an_original_that_a_failed_request_deleted():
     from django.db import transaction
 
     with transaction.atomic():
-        storage.pin(ORG_ID, stored, upload())
+        pinned = storage.pin(ORG_ID, stored, upload())
 
     assert storage.exists(stored.key)
+    assert pinned.created is True  # 이 요청이 다시 썼으니 접수가 실패하면 이 요청이 지워야 한다
     with storage.open_original(stored.key) as handle:
         assert hashlib.sha256(handle.read()).hexdigest() == stored.sha256
 
@@ -154,3 +155,17 @@ def test_cleanup_waits_for_an_intake_that_pins_the_same_original_and_then_keeps_
 
     assert cleaned == ["done"]
     assert storage.exists(reader.key)  # 버전이 가리키는 원본은 정리가 지우지 않는다
+
+
+@pytest.mark.django_db
+def test_pin_keeps_created_as_is_when_the_file_is_still_there():
+    from django.db import transaction
+
+    reader = storage.store(ORG_ID, upload())
+    again = storage.store(ORG_ID, upload())  # created False
+
+    with transaction.atomic():
+        pinned = storage.pin(ORG_ID, again, upload())
+
+    assert pinned == again and pinned.created is False
+    assert reader.key == pinned.key

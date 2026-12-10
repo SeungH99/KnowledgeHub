@@ -329,3 +329,21 @@ def test_filling_bumps_the_documents_updated_at(org, admin):
     put_file(client, org, document)
 
     assert Document.objects.get(pk=document.pk).updated_at > before
+
+
+def test_a_failing_request_removes_an_original_it_had_to_rewrite_after_a_concurrent_cleanup(org, admin, settings, monkeypatch):
+    client, user = admin
+    document = make_document(org, user=user, title="가상.md", format="md", lifecycle="READY")  # 채우기가 409로 끝난다
+    real_pin = storage.pin
+    storage.store(org.id, SimpleUploadedFile("먼저.md", MARKDOWN))  # 다른 요청이 같은 내용을 먼저 써 두었다: 이 요청은 created=False를 받는다
+
+    def pin_after_a_cleanup_deleted_the_file(org_id, stored, uploaded):
+        storage.delete(stored.key)  # 같은 내용을 먼저 쓴 다른 요청의 실패 정리가 그 사이 지웠다
+        return real_pin(org_id, stored, uploaded)
+
+    monkeypatch.setattr(storage, "pin", pin_after_a_cleanup_deleted_the_file)
+
+    response = put_file(client, org, document)
+
+    assert response.status_code == 409
+    assert original_files(settings) == []  # 이 요청이 다시 쓴 파일이 고아로 남지 않는다

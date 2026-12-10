@@ -87,7 +87,12 @@ def lock_original(key):
 
 
 def pin(org_id, stored, uploaded):
-    """접수 트랜잭션 안에서 원본을 잠그고, 그 사이 다른 요청의 정리가 지웠으면 같은 내용을 다시 쓴다."""
+    """접수 트랜잭션 안에서 원본을 잠그고, 그 사이 다른 요청의 정리가 지웠으면 같은 내용을 다시 쓴다.
+
+    돌려주는 StoredFile은 이 요청이 파일을 다시 썼으면 created=True다. 그 요청은 접수가 실패할 때 자기가 쓴 파일을 지워야 한다.
+    """
     lock_original(stored.key)
-    if not exists(stored.key):
-        store(org_id, uploaded)
+    if exists(stored.key):
+        return stored
+    rewritten = store(org_id, uploaded)
+    return StoredFile(key=rewritten.key, sha256=rewritten.sha256, byte_size=rewritten.byte_size, created=True)
