@@ -16,6 +16,7 @@ import importlib
 import json
 import os
 import resource
+import signal
 import sys
 import traceback
 
@@ -56,9 +57,12 @@ def main(argv=None):
     parser.add_argument("--result", required=True)
     parser.add_argument("--rlimit", required=True, type=int)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--wall-clock", type=int, default=0, help="이 초가 지나면 SIGALRM으로 스스로 죽는다(0이면 없음). 부모가 사라진 고아 자식 방지용 안전망이다.")
     args = parser.parse_args(argv)
 
     resource.setrlimit(resource.RLIMIT_AS, (args.rlimit, args.rlimit))
+    if args.wall_clock:
+        signal.alarm(args.wall_clock)
 
     try:
         os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")

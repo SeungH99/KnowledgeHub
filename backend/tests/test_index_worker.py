@@ -120,7 +120,7 @@ def test_an_idle_worker_sleeps_the_poll_interval_between_polls(org, liveness, se
     assert sleeps == [settings.INDEX_POLL_SECONDS] * 3
 
 
-def test_a_stop_request_ends_the_loop_after_the_current_job(org, liveness):
+def test_a_stop_request_hands_the_current_job_back_and_ends_the_loop(org, liveness):
     for number in range(3):
         stored_job(org, requester(org), MARKDOWN + f"{number}".encode(), minute=number)
     stop = threading.Event()
@@ -133,8 +133,10 @@ def test_a_stop_request_ends_the_loop_after_the_current_job(org, liveness):
 
     instance.run(stop)
 
-    assert IndexJob.objects.filter(status="READY").count() == 1
-    assert IndexJob.objects.filter(status="QUEUED").count() == 2
+    # 첫 작업은 종료 요청을 받고 큐로 돌아갔다(시도 횟수를 쓰지 않았다). 나머지는 건드리지 않았다.
+    assert IndexJob.objects.filter(status="QUEUED").count() == 3
+    assert set(IndexJob.objects.values_list("attempt", flat=True)) == {0}
+    assert Chunk.objects.count() == 0
 
 
 def test_the_liveness_file_is_touched_for_the_container_health_check(org, liveness):

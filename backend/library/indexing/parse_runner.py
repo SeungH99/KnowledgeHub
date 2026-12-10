@@ -35,6 +35,8 @@ DEFAULT_TARGET = "library.formats.pipeline:process"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 # 최대 주소 공간이 한도의 이 비율을 넘은 채 실패했으면 메모리 한도 초과로 본다.
 RESOURCE_LIMIT_RATIO = 0.8
+# 자식은 부모의 벽시계(PARSE_WALL_CLOCK_SECONDS)에 이 값을 더한 시간 뒤 스스로 죽는다(SIGALRM). 새 세션이라 부모가 갑자기 사라져도(SIGKILL) 자식이 남지 않게 하는 안전망이다.
+ORPHAN_GRACE_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -137,11 +139,15 @@ def run_parse(
         command = [
             sys.executable, "-m", "library.indexing.parse_child",
             "--format", format_name, "--input", str(path), "--result", result_path, "--rlimit", str(rlimit), "--target", target,
+            "--wall-clock", str(int(wall_clock) + ORPHAN_GRACE_SECONDS),
         ]  # fmt: skip
         started = time.monotonic()
+        # 새 세션: 터미널의 Ctrl-C(SIGINT)와 프로세스 그룹 신호가 자식에게 닿지 않는다. 종료는 부모가 정하고(heartbeat가 ShutdownRequested를 던지면 자식을 죽이고
+        # 작업을 큐로 돌린다) 자식이 신호로 죽어 파싱 실패(PDF_CORRUPTED 등)로 잘못 닫히는 일이 없다.
         process = subprocess.Popen(
-            command, cwd=BACKEND_DIR, env=_child_env(env_extra), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
-        )
+            command, cwd=BACKEND_DIR, env=_child_env(env_extra), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            start_new_session=True,
+        )  # fmt: skip
         if on_start is not None:
             on_start(process.pid)
         try:

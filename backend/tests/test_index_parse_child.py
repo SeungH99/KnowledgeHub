@@ -97,7 +97,7 @@ def test_the_child_entry_sets_the_limit_before_it_imports_anything_heavy():
         for alias in (node.names if isinstance(node, ast.Import) else [ast.alias(name=node.module or "")])
     }
 
-    assert top_level_imports <= {"argparse", "json", "os", "resource", "sys", "importlib", "traceback"}
+    assert top_level_imports <= {"argparse", "json", "os", "resource", "signal", "sys", "importlib", "traceback"}
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
     steps = sorted(
         (node.lineno, ast.unparse(node)) for node in ast.walk(main) if isinstance(node, (ast.Call, ast.Import, ast.ImportFrom))

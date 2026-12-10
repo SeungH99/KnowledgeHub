@@ -66,6 +66,14 @@ UPDATE library_indexjob
 RETURNING document_id, version_id
 """
 
+_RELEASE_SQL = """
+UPDATE library_indexjob
+   SET status = 'QUEUED', lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, started_at = NULL,
+       attempt = GREATEST(attempt - 1, 0)
+ WHERE id = %s AND lease_token = %s AND status = 'RUNNING'
+RETURNING version_id
+"""
+
 _VERSION_INDEXING_SQL = "UPDATE library_documentversion SET status = 'INDEXING' WHERE id = %s AND status IN ('UPLOADED', 'VALIDATED')"
 
 
@@ -123,6 +131,20 @@ def _lease(cursor, job_id, owner):
     org_id, document_id, version_id, user_id, kind, attempt = cursor.fetchone()
     cursor.execute(_VERSION_INDEXING_SQL, [version_id])
     return Claim(job_id, token, org_id, document_id, version_id, user_id, kind, attempt)
+
+
+def release_lease(claim):
+    """워커가 종료하면서 작업을 큐로 돌려놓는다: QUEUED, 임대 비움, 시도 횟수 되돌림(이 시도는 작업 탓이 아니다), 버전 INDEXING -> VALIDATED.
+
+    임대 토큰이 같고 RUNNING일 때만 한다(이미 다른 워커가 이어받았으면 False). 오래된 작업 순서(queued_at)는 그대로라 다음 워커가 바로 가져간다.
+    """
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(_RELEASE_SQL, [claim.job_id, claim.token])
+        row = cursor.fetchone()
+        if row is None:
+            return False
+        cursor.execute("UPDATE library_documentversion SET status = 'VALIDATED' WHERE id = %s AND status = 'INDEXING'", [row[0]])
+        return True
 
 
 def extend_lease(job_id, token):

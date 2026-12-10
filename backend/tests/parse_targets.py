@@ -76,3 +76,8 @@ def raise_page_limit(format_name, path):
 
 def exit_without_report(format_name, path):
     os._exit(7)
+
+
+def report_process_group(format_name, path):
+    """자식의 프로세스 그룹과 세션 번호를 글로 돌려준다."""
+    return _processed(f"pgid={os.getpgid(0)};sid={os.getsid(0)}")

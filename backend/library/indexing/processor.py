@@ -18,13 +18,15 @@ from library.documents.models import Document, DocumentVersion
 from library.formats import registry
 from library.formats.errors import JobFailure
 from library.indexing import chunk_writer, finalize
-from library.indexing.errors import LeaseLost
+from library.indexing import queue
+from library.indexing.errors import LeaseLost, ShutdownRequested
 from library.indexing.heartbeat import Heartbeat
 from library.indexing.parse_runner import run_parse
 
 logger = logging.getLogger("kh.index")
 
 PARSER_VERSION = "kh-parse-1"
+RELEASED = "RELEASED"  # 종료 요청으로 작업을 큐에 돌려놓았다(임대 반납, 시도 횟수 되돌림)
 
 
 def _chunk_spec():
@@ -56,6 +58,10 @@ def process_job(claim, embedder, *, parse=run_parse, heartbeat=None):
     except LeaseLost:
         logger.info("lease lost: job=%s", claim.job_id)
         return finalize.LEASE_LOST
+    except ShutdownRequested:
+        released = queue.release_lease(claim)
+        logger.info("shutdown: job=%s released=%s", claim.job_id, released)
+        return RELEASED if released else finalize.LEASE_LOST
     except JobFailure as failure:
         logger.warning("job failed: job=%s code=%s", claim.job_id, failure.code)
         return _close(claim, failure.code)
