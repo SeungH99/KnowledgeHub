@@ -18,6 +18,13 @@ UPLOAD_MAX_BYTES = {
     "txt": 2 * _MIB,
 }
 
+# 묶음 등록 상한(OPEN-23 잠정값, 사용자 결정 2026-12-10). 가상 코퍼스와 t3.medium 실측(OPEN-24) 뒤 다시 정한다.
+# 묶음 상한은 접수 단계(POST upload-batches/)가 LIMIT_EXCEEDED로 거절한다. 사용자별 동시 색인 작업 수는 워커(이슈 6)가
+# 작업 가져오기의 WHERE에서 건다. 값은 여기서 먼저 정해 둔다(시스템 아키텍처 5.3, ERD 4절 "작업 가져오기").
+UPLOAD_BATCH_MAX_FILES = 50
+UPLOAD_BATCH_MAX_BYTES = 200 * _MIB
+INDEX_JOBS_PER_USER_CONCURRENT = 2
+
 # 구조 상한. XLSX·CSV는 스트리밍 중 초과하면 중단한다.
 PDF_MAX_PAGES = 100
 PPTX_MAX_SLIDES = 50

@@ -57,3 +57,10 @@ def test_editor_json_caps():
 def test_no_container_memory_limit_is_a_django_setting():
     # mem_limit은 ERP·KH 모두 걸지 않는다(2026-12-09 사용자 결정). 파싱 자식의 RLIMIT_AS만 있다.
     assert not hasattr(settings, "CONTAINER_MEM_LIMIT")
+
+
+def test_upload_batch_limits_are_the_open_23_provisional_values():
+    # 사용자 결정 2026-12-10: 묶음당 파일 50개, 묶음 전체 200 MiB, 사용자별 동시 색인 작업 2건(잠정, OPEN-24 실측 뒤 재확정).
+    assert settings.UPLOAD_BATCH_MAX_FILES == 50
+    assert settings.UPLOAD_BATCH_MAX_BYTES == 200 * MIB
+    assert settings.INDEX_JOBS_PER_USER_CONCURRENT == 2

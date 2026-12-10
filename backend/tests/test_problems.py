@@ -76,6 +76,14 @@ def test_extra_fields_cannot_overwrite_base_fields():
         ("FOLDER_NOT_EMPTY", 409),
         ("FILE_UNSUPPORTED_TYPE", 415),
         ("PDF_UNSUPPORTED_TYPE", 415),
+        # 이슈 5: 문서·업로드 거절 코드(API 명세서 9절 표). FORMAT_MISMATCH는 422다(시스템 아키텍처 5.2의 409가 아니라 API 명세서를 따른다).
+        ("LIMIT_EXCEEDED", 413),
+        ("FILE_TOO_LARGE", 413),
+        ("PDF_TOO_LARGE", 413),
+        ("PDF_ENCRYPTED", 422),
+        ("FORMAT_MISMATCH", 422),
+        ("DOCUMENT_STATE_CONFLICT", 409),
+        ("JOB_NOT_RETRYABLE", 409),
     ],
 )
 def test_problem_codes_use_the_status_from_the_api_spec(code, status):
@@ -110,3 +118,14 @@ def test_disallowed_host_is_a_problem_json_400():
     assert response.status_code == 400
     assert response["Content-Type"] == "application/problem+json"
     assert body_of(response)["code"] == "INVALID_INPUT"
+
+
+UPLOAD_REJECTION_CODES = ("LIMIT_EXCEEDED", "FILE_TOO_LARGE", "PDF_TOO_LARGE", "PDF_ENCRYPTED", "FORMAT_MISMATCH")
+
+
+@pytest.mark.parametrize("code", UPLOAD_REJECTION_CODES)
+def test_upload_rejections_have_korean_text_and_a_recovery(code):
+    status, title, detail, recovery = problems.PROBLEMS[code]
+
+    assert title and detail and recovery
+    assert any("\uac00" <= char <= "\ud7a3" for char in title)
