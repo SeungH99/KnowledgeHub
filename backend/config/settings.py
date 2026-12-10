@@ -108,4 +108,6 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "NUM_PROXIES": NUM_PROXIES,
+    # DRF는 ?format=을 렌더러 선택(내용 협상)에 쓴다. 문서 목록의 형식 필터(?format=pdf)와 이름이 같아 404가 나므로 끈다.
+    "URL_FORMAT_OVERRIDE": None,
 }

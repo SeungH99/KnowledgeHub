@@ -2,15 +2,19 @@
 
 from rest_framework.exceptions import NotFound
 from rest_framework.parsers import MultiPartParser
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from config.api_exceptions import InvalidInput
+from config.pagination import PagePagination
 from config.query_params import parse_uuid
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents import access, intake, services, storage
-from library.documents.serializers import document_body, job_summary
+from library.documents.models import JobStatus
+from library.documents.serializers import document_bodies, document_body, job_summary
 from library.folders import services as folder_services
 from library.folders.authority import admin_authority
+from library.formats.names import FORMAT_NAMES
 from organizations.access import OrganizationScopedMixin
 from organizations.models import Role
 
@@ -81,3 +85,38 @@ class DocumentFile(DocumentApiView):
             canonical={"sha256": stored.sha256},
             work=work,
         )
+
+
+def _filter_documents(queryset, params):
+    """목록의 선택 필터. 모양이 틀린 값은 400이고, 없는·숨은·다른 조직 folder_id는 빈 범위와 같은 응답(빈 목록)이다."""
+    raw_folder = params.get("folder_id")
+    if raw_folder is not None:
+        folder_id = parse_uuid(raw_folder)
+        if folder_id is None:
+            raise InvalidInput([{"field": "/folder_id", "message": "UUID 형식이어야 합니다."}])
+        queryset = queryset.filter(folder_id=folder_id)
+    raw_format = params.get("format")
+    if raw_format is not None:
+        if raw_format not in FORMAT_NAMES:
+            raise InvalidInput([{"field": "/format", "message": f"{', '.join(FORMAT_NAMES)} 중 하나여야 합니다."}])
+        queryset = queryset.filter(format=raw_format)
+    raw_status = params.get("job_status")
+    if raw_status is not None:
+        if raw_status not in JobStatus.values:
+            raise InvalidInput([{"field": "/job_status", "message": f"{', '.join(JobStatus.values)} 중 하나여야 합니다."}])
+        queryset = queryset.filter(target_index_job__status=raw_status)
+    return queryset
+
+
+class DocumentCollection(DocumentApiView):
+    def get(self, request, org_id):
+        queryset = _filter_documents(access.visible_documents(self.authority()), request.query_params)
+        paginator = PagePagination()
+        page = paginator.paginate_queryset(queryset.order_by("-updated_at", "-id"), request, view=self)
+        return paginator.get_paginated_response(document_bodies(page))
+
+
+class DocumentDetail(DocumentApiView):
+    def get(self, request, org_id, document_id):
+        document = access.get_visible_document(self.authority(), self.path_id(document_id))
+        return Response(document_body(document))
