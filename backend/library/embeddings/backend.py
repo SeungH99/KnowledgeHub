@@ -29,5 +29,6 @@ def get_embedder():
             max_retries=settings.EMBEDDING_MAX_RETRIES,
             batch_max_texts=settings.EMBEDDING_BATCH_MAX_TEXTS,
             batch_max_chars=settings.EMBEDDING_BATCH_MAX_CHARS,
+            text_max_chars=settings.EMBEDDING_TEXT_MAX_CHARS,
         )
     raise ImproperlyConfigured(f"KH_EMBEDDING_BACKEND는 {' 또는 '.join(BACKENDS)}여야 합니다: {name!r}")

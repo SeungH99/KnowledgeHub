@@ -277,3 +277,40 @@ def test_the_stored_html_of_a_failed_activation_is_not_pointed_at_by_the_version
 
     assert outcome == "STALE_TARGET"
     assert DocumentVersion.objects.get(pk=job.version_id).html_storage_key is None
+
+
+# --- 리뷰 지적 1: 거대한 블록 하나 ---
+
+
+def test_a_one_million_character_single_line_indexes_to_ready_and_keeps_its_full_text_for_keyword_search(org, user):
+    job = stored_job(org, user, ("가" * 1_000_000).encode(), format="txt")
+
+    _, outcome = run(job)
+
+    assert outcome == finalize.ACTIVATED
+    chunk = Chunk.objects.get(index_job_id=job.id)
+    assert len(chunk.text) == 1_000_000
+
+
+def test_the_voyage_client_never_sends_that_block_whole(org, user, settings):
+    import json
+
+    from library.embeddings.voyage import VoyageEmbedder
+
+    sent = []
+
+    def stub(url, headers, body, timeout):
+        inputs = json.loads(body)["input"]
+        sent.append(inputs)
+        data = [{"index": index, "embedding": [0.0] * 1023 + [1.0]} for index in range(len(inputs))]
+        return 200, json.dumps({"data": data}).encode()
+
+    job = stored_job(org, user, ("가" * 1_000_000).encode(), format="txt")
+    embedder = VoyageEmbedder(api_key="test-key-not-a-secret", endpoint="https://embeddings.example.test", model="voyage-4", transport=stub)
+
+    _, outcome = run(job, embedder)
+
+    assert outcome == finalize.ACTIVATED
+    assert [len(text) for batch in sent for text in batch] == [settings.EMBEDDING_TEXT_MAX_CHARS]
+    assert all(sum(len(text) for text in batch) <= settings.EMBEDDING_BATCH_MAX_CHARS for batch in sent)
+    assert Chunk.objects.get(index_job_id=job.id).text.startswith("가" * 1000)

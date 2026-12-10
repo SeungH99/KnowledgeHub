@@ -45,7 +45,7 @@ def failure(status, body=b'{"detail": "boom"}', headers=None):
 
 
 def make(transport, **overrides):
-    options = {"api_key": KEY, "endpoint": URL, "model": "voyage-4", "sleep": lambda seconds: None}
+    options = {"api_key": KEY, "endpoint": URL, "model": "voyage-4", "sleep": lambda seconds: None, "wait_poll": 0.02}
     options.update(overrides)
     return VoyageEmbedder(transport=transport, **options)
 
@@ -205,3 +205,204 @@ def test_every_request_has_an_explicit_timeout():
     make(transport, timeout=7).embed_documents(["가"])
 
     assert transport.requests[0]["timeout"] == 7
+
+
+# --- 리뷰 지적 1: 글 하나·요청 하나의 상한 ---
+# 근거(2026-12-10 확인): voyage-4 글 하나의 문맥 길이 32,000 토큰(Anthropic 임베딩 안내 "Available models" 표),
+# 요청 하나는 글 1,000개 이하·총 320K 토큰 이하(Voyage 문서 Text Embeddings API, https://docs.voyageai.com/reference/embeddings-api).
+# 한 글자를 한 토큰으로 쳐도 넘지 않게 글 하나 8,000자, 요청 하나 200,000자로 막는다.
+
+
+def test_a_text_over_the_cap_is_cut_before_it_is_sent_but_the_batch_count_follows_the_cut_length():
+    transport = FakeTransport(ok(2), ok(1))
+
+    make(transport, text_max_chars=10, batch_max_chars=20).embed_documents(["가" * 25, "나" * 25, "다" * 3])
+
+    sent = [request["body"]["input"] for request in transport.requests]
+    assert sent == [["가" * 10, "나" * 10], ["다" * 3]]
+
+
+def test_a_query_over_the_cap_is_cut_too():
+    transport = FakeTransport(ok(1))
+
+    make(transport, text_max_chars=10).embed_query("질" * 50)
+
+    assert transport.requests[0]["body"]["input"] == ["질" * 10]
+
+
+def test_no_request_ever_exceeds_the_text_count_the_per_text_cap_or_the_character_budget():
+    import random
+
+    rng = random.Random(3)
+    texts = [("가" * rng.choice([1, 5, 40, 300, 5000])) for _ in range(200)]
+
+    class Recording(FakeTransport):
+        def __call__(self, url, headers, body, timeout):
+            inputs = json.loads(body)["input"]
+            self.requests.append({"body": {"input": inputs}})
+            return ok(len(inputs))
+
+    transport = Recording()
+    make(transport, batch_max_texts=16, batch_max_chars=1000, text_max_chars=200).embed_documents(texts)
+
+    assert sum(len(request["body"]["input"]) for request in transport.requests) == 200
+    for request in transport.requests:
+        inputs = request["body"]["input"]
+        assert len(inputs) <= 16
+        assert all(len(text) <= 200 for text in inputs)
+        assert sum(len(text) for text in inputs) <= 1000 or len(inputs) == 1
+
+
+def test_the_default_caps_stay_below_the_provider_limits():
+    from django.conf import settings
+
+    # voyage-4: 글 하나 32,000 토큰, 요청 하나 320K 토큰·1,000개. 한 글자를 한 토큰으로 봐도 넘지 않아야 한다.
+    assert settings.EMBEDDING_TEXT_MAX_CHARS <= 32_000
+    assert settings.EMBEDDING_BATCH_MAX_CHARS <= 320_000
+    assert settings.EMBEDDING_BATCH_MAX_TEXTS <= 1000
+    assert settings.EMBEDDING_TEXT_MAX_CHARS <= settings.EMBEDDING_BATCH_MAX_CHARS
+
+
+# --- 리뷰 지적 2: 요청 하나의 전체 마감 시각과 기다리는 동안의 박동 ---
+
+
+def test_a_response_that_never_finishes_fails_within_the_deadline_not_after_it():
+    import time
+
+    def dripping(url, headers, body, timeout):
+        time.sleep(5)
+        return ok(1)
+
+    started = time.monotonic()
+    with pytest.raises(EmbeddingFailed):
+        make(dripping, timeout=0.3, max_retries=0, wait_poll=0.02).embed_documents(["가"])
+
+    assert time.monotonic() - started < 2
+
+
+def test_the_retry_budget_is_spent_in_whole_deadlines_not_per_socket_operation():
+    import time
+
+    calls = []
+
+    def dripping(url, headers, body, timeout):
+        calls.append(1)
+        time.sleep(5)
+
+    started = time.monotonic()
+    with pytest.raises(EmbeddingFailed):
+        make(dripping, timeout=0.2, max_retries=2, wait_poll=0.02).embed_documents(["가"])
+
+    assert len(calls) == 3
+    assert time.monotonic() - started < 3
+
+
+def test_the_heartbeat_keeps_running_while_waiting_for_a_slow_response():
+    import time
+
+    def slow(url, headers, body, timeout):
+        time.sleep(0.4)
+        return ok(1)
+
+    beats = []
+
+    result = make(slow, timeout=5, wait_poll=0.05).embed_documents(["가"], heartbeat=lambda: beats.append(1))
+
+    assert result == [vector(0)]
+    assert len(beats) >= 5
+
+
+def test_a_heartbeat_that_raises_stops_the_wait_at_once():
+    import time
+
+    class Stop(Exception):
+        pass
+
+    def slow(url, headers, body, timeout):
+        time.sleep(5)
+
+    def heartbeat():
+        if time.monotonic() - started > 0.2:
+            raise Stop
+
+    started = time.monotonic()
+    with pytest.raises(Stop):
+        make(slow, timeout=20, wait_poll=0.05).embed_documents(["가"], heartbeat=heartbeat)
+
+    assert time.monotonic() - started < 2
+
+
+# --- 리뷰 지적 3: http.client 예외도 연결 오류다 ---
+
+
+@pytest.mark.parametrize("error", [__import__("http.client").client.IncompleteRead(b"ab"), __import__("http.client").client.BadStatusLine("x")])
+def test_http_client_errors_are_connection_errors_retried_then_failed(error):
+    transport = FakeTransport(error, error)
+
+    with pytest.raises(EmbeddingFailed):
+        make(transport, max_retries=1).embed_documents(["가"])
+
+    assert len(transport.requests) == 2
+
+
+class LocalServer:
+    """시험 안에서만 쓰는 127.0.0.1 소켓 서버. 응답 줄을 한 바이트씩 흘리거나 깨진 상태 줄을 준다(외부 네트워크 아님)."""
+
+    def __init__(self, mode):
+        import socket
+        import threading
+
+        self.mode = mode
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}/v1/embeddings"
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        import time
+
+        try:
+            conn, _ = self.sock.accept()
+            conn.recv(65536)
+            if self.mode == "garbage":
+                conn.sendall(b"NOT-HTTP garbage\r\n\r\n")
+            else:
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+                for _ in range(1000):
+                    conn.sendall(b"x")
+                    time.sleep(0.1)
+            conn.close()
+        except OSError:
+            pass
+
+    def close(self):
+        self.sock.close()
+
+
+def test_the_real_transport_gives_up_on_a_body_that_drips_past_its_deadline():
+    import time
+
+    from library.embeddings.voyage import urllib_transport
+
+    server = LocalServer("drip")
+    started = time.monotonic()
+    try:
+        with pytest.raises(OSError):
+            urllib_transport(server.url, {}, b"{}", 0.5)
+    finally:
+        server.close()
+
+    assert time.monotonic() - started < 2
+
+
+def test_the_real_transport_turns_a_malformed_response_into_a_connection_error():
+    from library.embeddings.voyage import urllib_transport
+
+    server = LocalServer("garbage")
+    try:
+        with pytest.raises(OSError):
+            urllib_transport(server.url, {}, b"{}", 2)
+    finally:
+        server.close()
