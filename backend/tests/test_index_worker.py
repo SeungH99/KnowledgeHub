@@ -183,3 +183,64 @@ def test_the_command_in_once_mode_drains_the_queue_and_exits(org, settings, tmp_
 
     assert IndexJob.objects.get(pk=job.pk).status == "READY"
     assert os.path.exists(settings.INDEX_WORKER_LIVENESS_FILE)
+
+
+# --- 워커 중단과 최대 시도(KH02 "커밋 후 워커 부재·워커 중단·최대 시도 초과") ---
+
+
+def expire_lease(job):
+    import datetime
+
+    from django.utils import timezone
+
+    IndexJob.objects.filter(pk=job.pk).update(lease_expires_at=timezone.now() - datetime.timedelta(seconds=1))
+
+
+def test_a_job_a_dead_worker_left_behind_is_finished_by_another_worker_with_one_chunk_set(org, liveness):
+    job = stored_job(org, requester(org), MARKDOWN)
+    dead = queue.claim_next("죽은-워커")  # 가져간 뒤 아무것도 못 하고 사라진다
+    expire_lease(job)
+
+    handled = worker(liveness).run_until_idle()
+
+    job.refresh_from_db()
+    document = Document.objects.get(pk=job.document_id)
+    assert (handled, job.status, job.attempt, job.lease_owner) == (1, "READY", 2, "워커-시험")
+    assert job.lease_token != dead.token
+    assert document.active_index_job_id == job.id
+    assert Chunk.objects.filter(index_job_id=job.id).count() == 1
+
+
+def test_a_worker_that_died_after_writing_chunks_leaves_no_duplicate_set(org, liveness):
+    from library.embeddings.fake import FakeEmbedder as Fake
+    from library.formats.blocks import Block
+    from library.formats.chunking import Chunk as ParsedChunk
+    from library.indexing import chunk_writer
+
+    job = stored_job(org, requester(org), MARKDOWN)
+    dead = queue.claim_next("죽은-워커")
+    stale_chunks = [ParsedChunk(n, (Block(f"남은 청크 {n}", {"kind": "line", "start": n + 1, "end": n + 1}),)) for n in range(3)]
+    chunk_writer.write_chunks(dead, stale_chunks, Fake().embed_documents([c.text for c in stale_chunks]), model_key="fake-hash-1024", parser_version="old", chunk_spec={})
+    expire_lease(job)
+
+    worker(liveness).run_until_idle()
+
+    document = Document.objects.get(pk=job.document_id)
+    assert Chunk.objects.filter(index_job_id=document.active_index_job_id).count() == 1
+    assert not Chunk.objects.filter(text__startswith="남은 청크").exists()
+
+
+def test_a_job_that_keeps_killing_workers_is_closed_after_the_maximum_attempts_and_the_queue_goes_on(org, liveness, settings):
+    user = requester(org)
+    poison = stored_job(org, user, MARKDOWN, minute=0)
+    healthy = stored_job(org, user, MARKDOWN + b"\n\xeb\x81\x9d\n", minute=1)
+    for _ in range(settings.INDEX_MAX_ATTEMPTS):
+        assert queue.claim_next("죽는-워커").job_id == poison.id  # 처리하지 못하고 임대만 만료된다
+        expire_lease(poison)
+
+    handled = worker(liveness).run_until_idle()
+
+    poison.refresh_from_db()
+    assert handled == 1
+    assert (poison.status, poison.failure_code, poison.next_action, poison.attempt) == ("FAILED", "WORKER_LOST", "CONTACT_OPERATOR", settings.INDEX_MAX_ATTEMPTS)
+    assert IndexJob.objects.get(pk=healthy.pk).status == "READY"
