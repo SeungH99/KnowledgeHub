@@ -72,3 +72,16 @@ describe("dialog motion (DESIGN.md: enter 300ms, exit 250ms, both ease-out; exit
     expect(css).toContain("@keyframes dialog-sink");
   });
 });
+
+describe("self-hosted fonts (next/font) stay behind the DS family names", () => {
+  it("puts the next/font family first, then the DS stack as fallback, for sans and head", () => {
+    const css = build("font-sans", "font-head");
+
+    expect(css).toContain('--font-sans: var(--font-noto-sans-kr), "Noto Sans KR", sans-serif');
+    expect(css).toContain('--font-head: var(--font-lexend), Lexend, var(--font-noto-sans-kr), "Noto Sans KR", sans-serif');
+  });
+
+  it("keeps the mono stack from the tokens (D2Coding is not self-hosted yet, OPEN-25)", () => {
+    expect(build("font-mono")).toContain('--font-mono: D2Coding, "Noto Sans KR", monospace');
+  });
+});

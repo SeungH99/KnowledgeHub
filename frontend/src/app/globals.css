@@ -3,6 +3,10 @@
 
 /* 테마 변수는 tokens.css(자동 생성)에 있다. 여기에는 DS 모션 값과 전역 기본값만 둔다. */
 @theme {
+  /* 서체는 next/font가 자체 호스팅한다(layout.tsx). 그 패밀리를 앞에 두고 DS 스택을 대체로 남긴다. mono의 D2Coding은 아직 자체 호스팅하지 않는다(OPEN-25). */
+  --font-sans: var(--font-noto-sans-kr), "Noto Sans KR", sans-serif;
+  --font-head: var(--font-lexend), Lexend, var(--font-noto-sans-kr), "Noto Sans KR", sans-serif;
+
   /* DESIGN.md Motion: 진입·퇴장 ease-out, 이동 ease-in-out. UI에 ease-in은 쓰지 않는다. */
   --ease-ui-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-ui-move: cubic-bezier(0.65, 0, 0.35, 1);

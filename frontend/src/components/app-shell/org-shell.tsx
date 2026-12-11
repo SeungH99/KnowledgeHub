@@ -1,0 +1,98 @@
+"use client";
+
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { demoLogin, type Organization, type Session } from "@/lib/api/auth";
+import { landingPath, loginPath } from "@/lib/routes";
+import { useSession } from "@/lib/session";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { AppShell } from "./app-shell";
+
+type OrgContextValue = { org: Organization; session: Session };
+export const OrgContext = createContext<OrgContextValue | null>(null);
+
+/** 조직 안 화면이 현재 조직과 사용자를 읽는다. OrgShell 안에서만 쓴다. */
+export function useOrg(): OrgContextValue {
+  const value = useContext(OrgContext);
+  if (!value) throw new Error("useOrg는 OrgShell 안에서만 쓸 수 있습니다.");
+  return value;
+}
+
+/**
+ * /o/{orgId}/ 아래 모든 화면의 틀과 가드(화면정의서 "공통 상태와 접근 규칙").
+ * 세션이 없으면 로그인으로(복귀 위치를 기억), 소속이 아닌 조직이면 존재를 알리지 않고 조직 선택으로 보낸다.
+ * 문서 관리 화면(탐색기)은 사이드바 대신 레일 + 트리 자리 배치를 쓴다(DR31).
+ */
+export function OrgShell({ orgId, children }: { orgId: string; children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname() ?? "";
+  const search = useSearchParams().toString();
+  const sessionApi = useSession();
+  const leaving = useRef(false);
+
+  const session = sessionApi.status === "authenticated" ? sessionApi.session : null;
+  const org = session?.organizations.find((item) => item.id === orgId) ?? null;
+
+  useEffect(() => {
+    if (leaving.current) return;
+    if (sessionApi.status === "anonymous") {
+      router.replace(loginPath({ next: search ? `${pathname}?${search}` : pathname, expired: sessionApi.expired }));
+    } else if (session && !org) {
+      router.replace("/organizations?revoked=1");
+    }
+  }, [sessionApi.status, session, org, router, pathname, search, sessionApi]);
+
+  if (sessionApi.status === "error") {
+    return (
+      <div className="mx-auto flex max-w-[448px] flex-col items-start gap-space-md p-space-lg">
+        <InlineAlert variant="danger" title="서버에 연결하지 못했습니다.">
+          인터넷 연결을 확인한 뒤 다시 시도해 주세요.
+        </InlineAlert>
+        <Button onClick={() => void sessionApi.retry()}>
+          <Icon name="rotate-cw" />
+          다시 시도
+        </Button>
+      </div>
+    );
+  }
+
+  if (!session || !org) {
+    return (
+      <div role="status" className="p-space-lg text-text-secondary">
+        {sessionApi.status === "loading" ? "불러오는 중" : ""}
+      </div>
+    );
+  }
+
+  const variant = pathname.startsWith(`/o/${orgId}/documents`) ? "explorer" : "chat";
+
+  return (
+    <OrgContext.Provider value={{ org, session }}>
+      <AppShell
+        session={session}
+        org={org}
+        variant={variant}
+        onSignOut={async () => {
+          // 직접 나가는 것이라 가드가 "보던 화면으로 돌아가기" 주소를 붙이지 않게 한다.
+          leaving.current = true;
+          try {
+            await sessionApi.signOut();
+          } catch (error) {
+            leaving.current = false;
+            throw error;
+          }
+          router.replace("/login");
+        }}
+        onSwitchDemo={async (account) => {
+          const signedIn = await demoLogin(account);
+          sessionApi.signIn(signedIn);
+          router.push(landingPath(signedIn) ?? "/organizations");
+        }}
+      >
+        {children}
+      </AppShell>
+    </OrgContext.Provider>
+  );
+}
