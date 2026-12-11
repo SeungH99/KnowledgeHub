@@ -3,6 +3,7 @@
 from datetime import timedelta
 from pathlib import PurePath
 
+from django.conf import settings
 from django.db.models import Max
 from rest_framework import serializers
 
@@ -18,8 +19,9 @@ from library.formats import registry
 from organizations.models import User
 from organizations.serializers import StringField
 
-# 24시간 안에 안 올라온 파일 대기 문서는 "업로드 안 됨"으로 보인다(확장 D31).
-PENDING_TTL = timedelta(hours=24)
+def pending_ttl():
+    """파일 대기 문서가 "업로드 안 됨"으로 보이고 매일 정리가 지우는 시간(확장 D31). 정리와 같은 값(`CLEANUP_UPLOAD_PENDING_HOURS`) 한 곳이다."""
+    return timedelta(hours=settings.CLEANUP_UPLOAD_PENDING_HOURS)
 
 
 def _time(moment):
@@ -88,7 +90,7 @@ def document_bodies(documents):
                 "title": document.title,
                 "format": document.format,
                 "lifecycle": document.lifecycle,
-                "pending_expires_at": _time(document.created_at + PENDING_TTL) if document.lifecycle == Lifecycle.UPLOAD_PENDING else None,
+                "pending_expires_at": _time(document.created_at + pending_ttl()) if document.lifecycle == Lifecycle.UPLOAD_PENDING else None,
                 "folder": {"id": str(document.folder_id), "name": folder_names.get(document.folder_id)},
                 "visibility": {
                     "type": document.visibility,

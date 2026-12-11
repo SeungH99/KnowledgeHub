@@ -227,3 +227,29 @@ def test_detail_is_404_for_missing_deleted_foreign_out_of_scope_and_hidden_pendi
     assert [response.status_code for response in responses] == [404] * 6
     bodies = {response.content.replace(response["X-Request-ID"].encode(), b"") for response in responses}
     assert len(bodies) == 1
+
+
+def test_the_pending_wait_follows_the_one_cleanup_setting(org, boss, settings):
+    settings.CLEANUP_UPLOAD_PENDING_HOURS = 48
+    client, user = boss
+    document = make_document(org, user=user, title="대기.md", format="md", lifecycle="UPLOAD_PENDING")
+
+    data = body(detail(client, org, document.id))
+
+    expected = (Document.objects.get(pk=document.pk).created_at + timedelta(hours=48)).isoformat().replace("+00:00", "Z")
+    assert data["pending_expires_at"] == expected
+
+
+def test_the_upload_stage_expires_after_the_cleanup_setting_not_a_second_copy_of_24_hours(settings):
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from library.upload_batch.serializers import _stage
+
+    settings.CLEANUP_UPLOAD_PENDING_HOURS = 48
+    document = SimpleNamespace(lifecycle="UPLOAD_PENDING", created_at=timezone.now() - timedelta(hours=30))
+
+    assert _stage(document, None, timezone.now()) == "UPLOAD_PENDING"  # 30시간은 24시간 복사본이면 "업로드 안 됨"이다
+    settings.CLEANUP_UPLOAD_PENDING_HOURS = 24
+    assert _stage(document, None, timezone.now()) == "UPLOAD_EXPIRED"
