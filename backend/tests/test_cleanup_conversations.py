@@ -264,3 +264,41 @@ def test_a_visit_that_is_touched_while_the_purge_waits_is_kept():
 
     assert results == [("ok", 0)]
     assert Conversation.unscoped.filter(pk=conversation.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_query_that_starts_while_the_visit_purge_deletes_the_visit_is_refused_as_an_expired_session():
+    """방문 정리가 방문 행을 잠그고 지우는 중에 질의 시작이 끼면 FK 위반(500)이 아니라 만료된 시연 세션과 같은 401이다."""
+    from rest_framework.exceptions import NotAuthenticated
+
+    from answers.models import InProgressQuery
+    from answers.service import start_query
+    from conversations.subject import Subject
+
+    org = make_org("질의 시작 경합")
+    visit, user, _ = idle_visit(org, 25)
+    subject = Subject(org.id, user.id, visit.id)
+    results = []
+
+    def runner():
+        try:
+            start_query(subject, question="가상 질문", conversation=None, scope_folder_id=None, client_ip="203.0.113.9", request_id="req-race")
+            results.append(("ok", None))
+        except BaseException as exc:
+            results.append(("crash", exc))
+        finally:
+            connections.close_all()
+
+    with transaction.atomic():
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1 FROM organizations_demovisit WHERE id = %s FOR UPDATE", [visit.id])
+            cursor.execute("DELETE FROM organizations_demovisit WHERE id = %s", [visit.id])  # 방문 정리가 지우는 중이다(아직 커밋 전)
+        thread = threading.Thread(target=runner)
+        thread.start()
+        time.sleep(WAIT)
+        assert thread.is_alive(), "질의 시작이 방문 행을 기다리지 않았다"
+    thread.join(timeout=30)
+
+    assert len(results) == 1 and results[0][0] == "crash"
+    assert isinstance(results[0][1], NotAuthenticated), repr(results[0][1])
+    assert InProgressQuery.objects.count() == 0
