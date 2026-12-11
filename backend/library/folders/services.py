@@ -251,17 +251,17 @@ DELETE FROM library_folder f USING doomed WHERE f.id = doomed.id
 """
 
 
-def _deletable_folder_ids(org_id, limit):
-    """물리 삭제 후보: 소프트 삭제 폴더 중 문서가 하나도 남지 않고(소프트 삭제 문서 포함) 하위 폴더(소프트 삭제 포함)가 없는 것. 읽기만 한다."""
+def _deletable_folder_ids(org_id, limit, after=None):
+    """물리 삭제 후보: 소프트 삭제 폴더 중 문서가 하나도 남지 않고(소프트 삭제 문서 포함) 하위 폴더(소프트 삭제 포함)가 없는 것. 읽기만 한다.
+
+    id 순 키셋 페이지다. `after`는 직전 배치의 마지막 id이고 그보다 큰 id만 읽는다.
+    """
     kept = occupancy.folder_ids_with_documents(org_id)
     has_child = Folder.objects.filter(parent_id=OuterRef("id"))
-    return list(
-        Folder.objects.filter(org_id=org_id, deleted_at__isnull=False)
-        .exclude(id__in=kept)
-        .exclude(Exists(has_child))
-        .order_by("id")
-        .values_list("id", flat=True)[:limit]
-    )
+    candidates = Folder.objects.filter(org_id=org_id, deleted_at__isnull=False).exclude(id__in=kept).exclude(Exists(has_child))
+    if after is not None:
+        candidates = candidates.filter(id__gt=after)
+    return list(candidates.order_by("id").values_list("id", flat=True)[:limit])
 
 
 def purge_deleted_folders(org_id):
@@ -274,14 +274,18 @@ def purge_deleted_folders(org_id):
     """
     total = 0
     while True:
-        with transaction.atomic():
-            lock_organization_tree(org_id)
-            ids = _deletable_folder_ids(org_id, settings.CLEANUP_BATCH_SIZE)
-            if not ids:
-                return total
-            with connection.cursor() as cursor:
-                cursor.execute(_DELETE_FOLDERS_SQL, {"org_id": org_id, "ids": ids})
-                deleted = cursor.rowcount
-        total += deleted
-        if deleted == 0:
-            return total  # 후보가 모두 그 사이 조건을 잃었다. 더 나아가지 못하므로 멈춘다
+        deleted_in_pass = 0
+        after = None
+        while True:  # 한 번 훑기: 키셋으로 끝까지. 재확인에서 떨어진 후보는 건너뛰고 뒤의 후보를 계속 본다
+            with transaction.atomic():
+                lock_organization_tree(org_id)
+                ids = _deletable_folder_ids(org_id, settings.CLEANUP_BATCH_SIZE, after)
+                if not ids:
+                    break
+                with connection.cursor() as cursor:
+                    cursor.execute(_DELETE_FOLDERS_SQL, {"org_id": org_id, "ids": ids})
+                    deleted_in_pass += cursor.rowcount
+            after = ids[-1]
+        total += deleted_in_pass
+        if deleted_in_pass == 0:
+            return total  # 한 번 훑어 지운 것이 없으면 끝이다. 지운 것이 있으면 새로 후보가 된 상위 폴더를 위해 다시 훑는다

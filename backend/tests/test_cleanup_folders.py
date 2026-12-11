@@ -148,3 +148,34 @@ def test_a_folder_delete_that_is_still_open_makes_the_purge_wait_for_the_tree_lo
 
     assert results == [("ok", 2)]  # 잠금을 기다린 뒤 방금 커밋된 소프트 삭제까지 본다
     assert not exists(folder) and not exists(earlier)
+
+
+def test_a_batch_whose_candidates_all_lost_their_eligibility_does_not_stop_the_purge(org, settings, monkeypatch):
+    import uuid
+
+    settings.CLEANUP_BATCH_SIZE = 1
+    eligible = [make_folder(org), make_folder(org)]
+    soft_delete(*eligible)
+    real = services._deletable_folder_ids
+    pages = []
+
+    def stale_first_page(org_id, limit, after=None):
+        pages.append(after)
+        if after is None:
+            return [uuid.UUID(int=0)]  # 읽은 뒤 자격을 잃은(없어진) 후보만 있는 첫 배치
+        return real(org_id, limit, after)
+
+    monkeypatch.setattr(services, "_deletable_folder_ids", stale_first_page)
+
+    assert folders.purge_soft_deleted_folders() == 2  # 첫 배치가 0행이어도 뒤의 자격 있는 폴더를 남기지 않는다
+    assert not Folder.objects.filter(pk__in=[folder.pk for folder in eligible]).exists()
+
+
+def test_a_parent_that_becomes_deletable_only_after_its_child_goes_is_purged_in_the_same_run_even_when_its_id_sorts_first(org, settings):
+    settings.CLEANUP_BATCH_SIZE = 1
+    chain = [make_folder(org)]
+    for _ in range(3):
+        chain.append(make_folder(org, chain[-1]))
+    soft_delete(*chain)
+
+    assert folders.purge_soft_deleted_folders() == 4
