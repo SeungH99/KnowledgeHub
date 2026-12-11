@@ -1,5 +1,7 @@
 """대화 API: 목록(커서), 열기, 삭제(API 명세서 4.1절). 남의·다른 조직·다른 방문 세션 대화는 모든 경로에서 같은 404다."""
 
+import base64
+import json
 import uuid
 from datetime import timedelta
 
@@ -81,6 +83,37 @@ def test_a_malformed_cursor_or_page_size_is_a_400(org, query):
     client, _ = reader_client(org, "reader")
 
     response = client.get(list_url(org, query))
+
+    assert response.status_code == 400 and body(response)["code"] == "INVALID_INPUT"
+
+
+def cursor_of(payload):
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+VALID_ID = "11111111-1111-4111-8111-111111111111"
+BAD_CURSORS = {
+    "non-string timestamp": [1, VALID_ID],
+    "non-string id": ["2026-12-11T00:00:00Z", 5],
+    "null elements": [None, None],
+    "naive timestamp": ["2026-12-11T00:00:00", VALID_ID],
+    "not a timestamp": ["yesterday", VALID_ID],
+    "not an id": ["2026-12-11T00:00:00Z", "abc"],
+    "object payload": {"updated_at": "2026-12-11T00:00:00Z", "id": VALID_ID},
+    "scalar payload": 5,
+    "string payload": "2026-12-11T00:00:00Z",
+    "too short": ["2026-12-11T00:00:00Z"],
+    "too long": ["2026-12-11T00:00:00Z", VALID_ID, "x"],
+    "not json": b"\xff\xfe",
+}
+
+
+@pytest.mark.parametrize("payload", BAD_CURSORS.values(), ids=BAD_CURSORS.keys())
+def test_a_well_formed_base64_cursor_with_a_bad_payload_is_a_400_not_a_500(org, payload):
+    client, _ = reader_client(org, "reader")
+
+    response = client.get(list_url(org, f"?cursor={cursor_of(payload)}"))
 
     assert response.status_code == 400 and body(response)["code"] == "INVALID_INPUT"
 

@@ -59,7 +59,12 @@ class ConversationCursorPagination(PagePagination):
     def decode(self, text):
         try:
             padded = text + "=" * (-len(text) % 4)
-            updated_at, last_id = json.loads(base64.urlsafe_b64decode(padded.encode()))
-            return datetime.fromisoformat(updated_at.replace("Z", "+00:00")), uuid.UUID(last_id)
+            payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
+            if not isinstance(payload, list) or len(payload) != 2 or not all(isinstance(item, str) for item in payload):
+                raise ValueError("커서는 [시각, ID] 문자열 둘이어야 합니다.")
+            updated_at = datetime.fromisoformat(payload[0].replace("Z", "+00:00"))
+            if updated_at.tzinfo is None:
+                raise ValueError("커서 시각에는 시간대가 있어야 합니다.")
+            return updated_at, uuid.UUID(payload[1])
         except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
             raise InvalidInput([{"field": f"/{self.cursor_query_param}", "message": "올바른 커서가 아닙니다."}]) from None
