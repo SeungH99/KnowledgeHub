@@ -343,3 +343,20 @@ def test_an_original_just_inside_the_editor_limit_still_opens(org, boss):
     document, _, _ = make_text_document(org, user, raw=raw, title="가상 경계.txt", format="txt")
 
     assert start_editing(client, org, document).status_code == 200
+
+
+def test_editing_by_uses_the_database_clock_like_the_lease_does(org, boss, second, monkeypatch):
+    # 임대는 DB 시계(clock_timestamp())로 판정한다. 앱 시계가 앞서가도 DB 기준으로 살아 있는 임대는 editing_by에 보여야 한다.
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    client, user = boss
+    other_client, other = second
+    document, _, _ = make_text_document(org, user)
+    start_editing(other_client, org, document)
+    far = timezone.now() + timedelta(days=1)
+    monkeypatch.setattr("library.documents.serializers.timezone", SimpleNamespace(now=lambda: far), raising=False)
+
+    detail = body(client.get(api_url(org, f"documents/{document.id}/")))
+
+    assert detail["editing_by"] is not None

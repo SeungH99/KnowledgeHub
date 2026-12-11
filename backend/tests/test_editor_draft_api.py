@@ -399,3 +399,24 @@ def test_reading_a_draft_of_someone_elses_unsaved_document_is_a_404(org, boss, s
     document = make_new_document(org, other)
 
     assert client.get(doc_path(org, document, "draft/")).status_code == 404
+
+
+# --- 같은 사용자의 두 탭 ---
+
+
+def test_an_old_tab_of_the_same_user_cannot_overwrite_the_new_tabs_draft(org, boss):
+    client, user = boss
+    document, _, _ = make_text_document(org, user)
+    tab_a = body(start_editing(client, org, document))
+    tab_b = body(start_editing(client, org, document))  # 같은 임시 저장 행을 쓰고 임대 토큰만 새로 받는다
+    assert tab_b["draft"]["id"] == tab_a["draft"]["id"]
+    assert autosave(client, org, document, tab_b, "탭 B의 내용").status_code == 200
+
+    response = autosave(client, org, document, tab_a, "탭 A의 옛 내용")
+
+    assert response.status_code == 409 and body(response)["code"] == "EDIT_LEASE_LOST"
+    assert stored_draft(document, user).content == "탭 B의 내용"
+    # 두 탭이 번갈아 덮어쓰지 않는다: 탭 A가 다시 시도해도 마찬가지다.
+    assert autosave(client, org, document, tab_a, "탭 A 두 번째").status_code == 409
+    assert stored_draft(document, user).content == "탭 B의 내용"
+    assert autosave(client, org, document, tab_b, "탭 B 계속").status_code == 200

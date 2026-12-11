@@ -91,6 +91,16 @@ def current(document_id, *, lock=False):
     return queryset.first()
 
 
+def live_holders(document_ids):
+    """{문서 ID: 살아 있는(DB 시계로 만료 전) 임대를 쥔 사용자}. 문서 상세의 editing_by가 쓴다."""
+    leases = (
+        EditLease.objects.select_related("user")
+        .annotate(alive=ExpressionWrapper(Q(expires_at__gt=_ClockTimestamp()), output_field=BooleanField()))
+        .filter(document_id__in=list(document_ids), alive=True)
+    )
+    return {lease.document_id: lease.user for lease in leases}
+
+
 def claim(document, user_id, token):
     """검증을 마친 [저장]이 임대를 내 것으로 확정한다: 행이 없으면 만들고, 있으면(만료된 남의 임대나 내 임대) 내 토큰과 10분으로 바꾼다.
 

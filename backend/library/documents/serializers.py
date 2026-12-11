@@ -4,7 +4,6 @@ from datetime import timedelta
 from pathlib import PurePath
 
 from django.db.models import Max
-from django.utils import timezone
 from rest_framework import serializers
 
 from config.timeformat import iso
@@ -12,7 +11,7 @@ from library.documents.failures import failure_body
 from library.documents.models import DocumentDepartment, DocumentVersion, IndexJob, Lifecycle
 from library.documents.titles import clean_title
 from library.editing import capabilities, leases
-from library.editing.models import EditLease, EditorDraft
+from library.editing.models import EditorDraft
 from library.folders.models import Folder
 from library.folders.serializers import StrictSerializer, StrictUUIDField
 from library.formats import registry
@@ -70,10 +69,7 @@ def document_bodies(documents):
             "version"
         )
     }
-    holders = {
-        lease.document_id: lease.user
-        for lease in EditLease.objects.filter(document_id__in=[d.id for d in documents], expires_at__gt=timezone.now()).select_related("user")
-    }
+    holders = leases.live_holders(d.id for d in documents)
     unsaved = [document for document in documents if document.lifecycle == Lifecycle.DRAFT]
     creators = {user.id: user for user in User.objects.filter(id__in={document.created_by_user_id for document in unsaved})}
     last_saved = dict(

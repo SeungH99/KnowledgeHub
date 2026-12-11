@@ -59,11 +59,17 @@ def autosave(authority, document_id, *, draft_id, base_version_id, lease_token, 
     순서: 접근 판정(404)과 상태(409) -> 내용 검증(422, 413) -> 임대 연장 UPDATE(5번) -> 내 임시 저장 FOR UPDATE(6번) ->
     `draft_id`와 `base_version_id` 대조(다르면 늦게 온 옛 탭이라 VERSION_CONFLICT) -> 쓰기. Document는 잠그지 않는다.
     임대 연장이 0행이면(다른 사람이 편집 중이거나 임대를 잃음) 만료 시각은 None이고, 임시 저장본은 쓴 그대로 남긴다(호출하는 쪽이 EDIT_LEASE_LOST로 답한다).
+    단 지금 살아 있는 임대를 요청자 자신(다른 탭의 다른 토큰)이 쥐고 있으면 그 탭의 임시 저장을 덮어쓰지 않도록 아무것도 쓰지 않고 EDIT_LEASE_LOST를 올린다.
     """
     document = access.get_editable_document(authority, document_id)
     access.require_editable_state(document)
     source.validate_content(document, schema_version, content)
     expires_at = leases.extend(document.id, authority.user_id, lease_token)
+    if expires_at is None:
+        holder = leases.current(document.id, lock=True)
+        if holder is not None and holder.alive and holder.user_id == authority.user_id:
+            # 같은 사용자의 다른 탭이 지금 임대를 쥐고 있다. 이 탭의 내용을 쓰면 두 탭이 같은 임시 저장 행을 번갈아 덮어쓴다.
+            raise ProblemError("EDIT_LEASE_LOST")
     draft = my_draft(document.id, authority.user_id, lock=True)
     if draft is None or draft.id != draft_id or draft.base_version_id != base_version_id:
         raise ProblemError("VERSION_CONFLICT")
