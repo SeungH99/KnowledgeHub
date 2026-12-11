@@ -90,3 +90,16 @@ def append_turn(subject, conversation, result):
             TurnScope.objects.create(org_id=subject.org_id, turn=turn, folder_id=result.scope_folder_id)
         Conversation.objects.for_subject(subject).filter(pk=locked.id).update(updated_at=Now())
         return turn
+
+
+def delete_conversation(subject, conversation_id):
+    """대화와 턴을 실제로 지운다(D4). 대화 행을 FOR UPDATE로 잠근 뒤 지워 응답 커밋과 줄 선다(D10). 지웠으면 True, 없으면 False.
+
+    턴과 질문별 범위는 DB의 연쇄 삭제가 지운다. 생성 중이던 턴은 그 응답 커밋이 대화를 못 찾아 저장되지 않는다.
+    """
+    with transaction.atomic():
+        locked = Conversation.objects.for_subject(subject).select_for_update().filter(pk=conversation_id).first()
+        if locked is None:
+            return False
+        locked.delete()
+        return True

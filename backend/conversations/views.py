@@ -4,13 +4,13 @@
 ID는 모두 같은 404다. `DEMO`인데 세션에 유효한 방문 세션이 없으면 401이다(Outside #3). 삭제는 멱등 키를 쓰지 않는다(API 명세서 1절).
 """
 
-from django.db import transaction
 from rest_framework.exceptions import NotAuthenticated, NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from config.query_params import parse_uuid
 from config.timeformat import iso
+from conversations import services
 from conversations.cursor import ConversationCursorPagination
 from conversations.models import Conversation
 from conversations.reopen import open_conversation
@@ -62,11 +62,6 @@ class ConversationDetail(ConversationApiView):
 
     def delete(self, request, org_id, conversation_id):
         conversation_id = self.path_conversation_id(conversation_id)
-        subject = self.subject(request)
-        with transaction.atomic():
-            # 응답 커밋과 같은 행을 잠그고 지운다(D10). 턴과 질문별 범위는 DB의 연쇄 삭제가 지운다.
-            locked = Conversation.objects.for_subject(subject).select_for_update().filter(pk=conversation_id).first()
-            if locked is None:
-                raise NotFound()
-            locked.delete()
+        if not services.delete_conversation(self.subject(request), conversation_id):
+            raise NotFound()
         return Response(status=204)
