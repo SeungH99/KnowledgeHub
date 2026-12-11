@@ -45,7 +45,7 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
         <Icon name="square-pen" />
         새 대화
       </Link>
-      <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} />
+      <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {navItemsFor(org.role).map((item) => {
           const current = isCurrent(item, pathname, org.id);

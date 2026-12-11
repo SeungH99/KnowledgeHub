@@ -34,6 +34,15 @@ describe("ConversationList", () => {
     expect(screen.getByRole("link", { name: "발주 전에 어떤 승인이 필요한가요?" }).getAttribute("aria-current")).toBeNull();
   });
 
+  it("tells the caller when a conversation is chosen (so a drawer can close)", async () => {
+    const onNavigate = vi.fn();
+    render(<ConversationList orgId={ORG} state={{ status: "ready", items, retry: () => undefined }} currentConversationId={null} onNavigate={onNavigate} />);
+
+    await userEvent.click(screen.getByRole("link", { name: "긴급 구매는 사후 승인이 되나요?" }));
+
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
   it("each row is 44px tall (no dense 32px in the sidebar)", () => {
     render(<ConversationList orgId={ORG} state={{ status: "ready", items, retry: () => undefined }} currentConversationId={null} />);
 

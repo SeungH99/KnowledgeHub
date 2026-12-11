@@ -13,10 +13,16 @@ export const NAV_ITEM =
 export const NAV_ITEM_CURRENT =
   "bg-surface-muted font-semibold text-text shadow-[inset_0_0_0_1px_var(--color-border-control)] hover:bg-surface-muted";
 
-type Props = { orgId: string; state: ConversationsState; currentConversationId: string | null };
+type Props = {
+  orgId: string;
+  state: ConversationsState;
+  currentConversationId: string | null;
+  /** 서랍 안일 때: 대화를 고르면 서랍을 닫는다. */
+  onNavigate?: () => void;
+};
 
 /** 지난 대화 자리. 서버 저장 대화 목록 첫 쪽을 보인다. [삭제]와 다시 열기는 질의 화면 이슈에서 더한다. */
-export function ConversationList({ orgId, state, currentConversationId }: Props) {
+export function ConversationList({ orgId, state, currentConversationId, onNavigate }: Props) {
   const labelId = useId();
   return (
     <section aria-labelledby={labelId} className="flex min-h-0 flex-1 flex-col gap-1">
@@ -50,6 +56,7 @@ export function ConversationList({ orgId, state, currentConversationId }: Props)
               <li key={item.id}>
                 <Link
                   href={`${askPath(orgId)}/${item.id}`}
+                  onClick={onNavigate}
                   aria-current={current ? "true" : undefined}
                   className={cn(NAV_ITEM, current && NAV_ITEM_CURRENT)}
                 >

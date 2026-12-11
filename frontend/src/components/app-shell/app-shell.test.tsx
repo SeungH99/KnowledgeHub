@@ -179,6 +179,17 @@ describe("drawer (768px 미만 메뉴 서랍, 레일에서 펼친 사이드바)"
     expect(screen.getByRole("button", { name: "메뉴 열기" }).getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("closes after a past conversation is chosen, so the page is not left inert", async () => {
+    shell();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "메뉴 열기" }));
+
+    await user.click(await within(drawer()).findByRole("link", { name: "발주 전에 어떤 승인이 필요한가요?" }));
+
+    expect(screen.getByRole("button", { name: "메뉴 열기" }).getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-shell=main]")?.hasAttribute("inert")).toBe(false);
+  });
+
   it("opens from the rail's expand button and gives focus back to it when closed", async () => {
     shell();
     const user = userEvent.setup();
