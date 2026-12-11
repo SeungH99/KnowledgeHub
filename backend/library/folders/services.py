@@ -6,6 +6,7 @@
 
 import uuid
 
+from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
@@ -234,26 +235,53 @@ def delete_folder(authority, folder_id):
     return folder
 
 
-@transaction.atomic
-def purge_deleted_folders(org_id):
-    """매일 정리의 폴더 쪽 규칙(시스템 아키텍처 5.6, 8.1). 문서의 물리 정리가 끝난 뒤에 부른다.
+_DELETE_FOLDERS_SQL = """
+WITH doomed AS (
+    SELECT f.id
+      FROM library_folder f
+     WHERE f.org_id = %(org_id)s AND f.id = ANY(%(ids)s::uuid[]) AND f.deleted_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM library_folder c WHERE c.parent_id = f.id)
+       AND NOT EXISTS (SELECT 1 FROM library_document d WHERE d.folder_id = f.id)
+     ORDER BY f.id
+       FOR UPDATE OF f
+), gone_scope AS (
+    DELETE FROM library_folderdepartment fd USING doomed WHERE fd.folder_id = doomed.id
+)
+DELETE FROM library_folder f USING doomed WHERE f.id = doomed.id
+"""
 
-    소프트 삭제 폴더 중 문서가 하나도 남지 않고 하위 행(소프트 삭제 포함)이 없는 것부터, 하위에서 위로 물리 삭제한다.
-    옮기기·지우기와 같은 조직 advisory lock을 잡는다. 지운 개수를 돌려준다.
-    """
-    lock_organization_tree(org_id)
+
+def _deletable_folder_ids(org_id, limit):
+    """물리 삭제 후보: 소프트 삭제 폴더 중 문서가 하나도 남지 않고(소프트 삭제 문서 포함) 하위 폴더(소프트 삭제 포함)가 없는 것. 읽기만 한다."""
     kept = occupancy.folder_ids_with_documents(org_id)
+    has_child = Folder.objects.filter(parent_id=OuterRef("id"))
+    return list(
+        Folder.objects.filter(org_id=org_id, deleted_at__isnull=False)
+        .exclude(id__in=kept)
+        .exclude(Exists(has_child))
+        .order_by("id")
+        .values_list("id", flat=True)[:limit]
+    )
+
+
+def purge_deleted_folders(org_id):
+    """매일 정리의 폴더 쪽 규칙(시스템 아키텍처 5.6, 8.1). 문서의 물리 정리가 끝난 뒤에 부른다. 지운 개수를 돌려준다.
+
+    소프트 삭제 폴더 중 문서가 하나도 남지 않고 하위 행(소프트 삭제 포함)이 없는 것부터 하위에서 위로 물리 삭제한다. 한 번에 `CLEANUP_BATCH_SIZE`개까지 후보로 읽고,
+    배치마다 별도 트랜잭션에서 옮기기·지우기와 같은 조직 advisory lock(6.1절 1번)을 잡은 뒤 폴더 행을 FOR UPDATE로 잡는다. 후보를 읽는 일과 지우는 일은 따로이므로
+    DELETE 문 안에서 "아직 소프트 삭제 상태이고 하위 폴더와 문서가 없다"를 다시 확인한다(그 사이 생긴 하위는 지우지 않는다). 하위 폴더가 같은 배치에 있으면
+    상위는 이번 문장에서 빠지고 다음 배치에서 지워진다.
+    """
     total = 0
     while True:
-        has_child = Folder.objects.filter(parent_id=OuterRef("id"))
-        ids = list(
-            Folder.objects.filter(org_id=org_id, deleted_at__isnull=False)
-            .exclude(id__in=kept)
-            .exclude(Exists(has_child))
-            .values_list("id", flat=True)
-        )
-        if not ids:
-            return total
-        FolderDepartment.objects.filter(org_id=org_id, folder_id__in=ids).delete()
-        Folder.objects.filter(org_id=org_id, id__in=ids).delete()
-        total += len(ids)
+        with transaction.atomic():
+            lock_organization_tree(org_id)
+            ids = _deletable_folder_ids(org_id, settings.CLEANUP_BATCH_SIZE)
+            if not ids:
+                return total
+            with connection.cursor() as cursor:
+                cursor.execute(_DELETE_FOLDERS_SQL, {"org_id": org_id, "ids": ids})
+                deleted = cursor.rowcount
+        total += deleted
+        if deleted == 0:
+            return total  # 후보가 모두 그 사이 조건을 잃었다. 더 나아가지 못하므로 멈춘다
