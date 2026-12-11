@@ -18,7 +18,8 @@ class Command(BaseCommand):
             self.stdout.write("Another cleanup run is in progress; nothing done.")
             return
         for name, count in result.steps:
-            self.stdout.write(f"{name}: {count}")
+            skipped_items = result.item_failures.get(name)
+            self.stdout.write(f"{name}: {count}" + (f" (failed items: {skipped_items})" if skipped_items else ""))
         if result.failed:
             raise CommandError("Cleanup steps failed: " + ", ".join(result.failed))
         self.stdout.write(self.style.SUCCESS("Cleanup finished."))

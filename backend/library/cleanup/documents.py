@@ -15,18 +15,19 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, connection, transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
+from config.cleanup import Tally, after_clause, keyset
 from library.documents.models import DocumentDepartment
 
 logger = logging.getLogger("kh.cleanup")
 
 _SOFT_DELETED_SQL = """
-SELECT d.id
+SELECT d.id, d.deleted_at
   FROM library_document d
  WHERE d.deleted_at IS NOT NULL AND d.deleted_at < %(cutoff)s
-   AND d.id <> ALL(%(skip)s::uuid[])
+   {after}
  ORDER BY d.deleted_at, d.id
  LIMIT %(limit)s
 """
@@ -60,10 +61,11 @@ _DELETE_ORDER = [
 ]
 
 
-def _soft_deleted_ids(cutoff, skip, limit):
+def _soft_deleted_rows(cutoff, after, limit):
+    clause, extra = after_clause(after, "d.deleted_at", "d.id")
     with connection.cursor() as cursor:
-        cursor.execute(_SOFT_DELETED_SQL, {"cutoff": cutoff, "skip": skip, "limit": limit})
-        return [row[0] for row in cursor.fetchall()]
+        cursor.execute(_SOFT_DELETED_SQL.format(after=clause), {"cutoff": cutoff, "limit": limit, **extra})
+        return cursor.fetchall()
 
 
 def _purge_one(document_id, cutoff, now):
@@ -88,15 +90,8 @@ def purge_soft_deleted_documents(*, now=None):
     """유예가 지난 소프트 삭제 문서를 물리 삭제하고 지운 문서 수를 돌려준다. 한 문서의 오류가 나머지를 막지 않는다."""
     now = now or timezone.now()
     cutoff = now - timedelta(hours=settings.CLEANUP_SOFT_DELETED_DOCUMENT_GRACE_HOURS)
-    purged = 0
-    seen = []
-    while True:
-        document_ids = _soft_deleted_ids(cutoff, seen, settings.CLEANUP_BATCH_SIZE)
-        if not document_ids:
-            return purged
-        seen.extend(document_ids)
-        for document_id in document_ids:
-            try:
-                purged += _purge_one(document_id, cutoff, now)
-            except IntegrityError:
-                logger.exception("document purge skipped: document=%s", document_id)
+    tally = Tally(logger)
+    for document_id, _ in keyset(lambda after, limit: _soft_deleted_rows(cutoff, after, limit)):
+        with tally.item(f"soft-deleted document {document_id}"):
+            tally.deleted += _purge_one(document_id, cutoff, now)
+    return tally.count()

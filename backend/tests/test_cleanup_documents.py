@@ -134,8 +134,8 @@ def test_a_document_with_a_running_indexing_job_that_holds_a_lease_is_skipped_un
 def test_a_document_that_is_live_when_the_delete_statement_runs_is_not_deleted(org, user, monkeypatch):
     document, _ = deleted_document(org, user, 30)
     Document.objects.filter(pk=document.pk).update(deleted_at=None)
-    selections = iter([[document.id], []])
-    monkeypatch.setattr(documents, "_soft_deleted_ids", lambda *args, **kwargs: next(selections))
+    selections = iter([[(document.id, timezone.now())], []])
+    monkeypatch.setattr(documents, "_soft_deleted_rows", lambda *args, **kwargs: next(selections))
 
     assert documents.purge_soft_deleted_documents() == 0
     assert rows_of(document)["chunks"] == 2
@@ -163,7 +163,9 @@ def test_one_document_that_cannot_be_purged_does_not_stop_the_others(org, user, 
 
     monkeypatch.setattr(documents, "_purge_one", flaky)
 
-    assert documents.purge_soft_deleted_documents() == 1
+    result = documents.purge_soft_deleted_documents()
+
+    assert (result, result.failed) == (1, 1)  # 건너뛴 문서는 조용히 사라지지 않고 결과에 센다
     assert rows_of(first)["document"] == 1
     assert rows_of(second)["document"] == 0
 
@@ -225,3 +227,23 @@ def test_two_purges_at_the_same_time_delete_each_document_once_without_errors():
     assert sum(count for _, count in results) == 6
     assert Document.objects.count() == 0
     assert Chunk.objects.count() == 0
+
+
+def test_a_lock_timeout_or_deadlock_on_one_document_is_also_contained(org, user, monkeypatch):
+    from django.db import OperationalError
+
+    first, _ = deleted_document(org, user, 40)
+    second, _ = deleted_document(org, user, 30)
+    real = documents._purge_one
+
+    def flaky(document_id, cutoff, now):
+        if document_id == first.id:
+            raise OperationalError("가상의 교착")
+        return real(document_id, cutoff, now)
+
+    monkeypatch.setattr(documents, "_purge_one", flaky)
+
+    result = documents.purge_soft_deleted_documents()
+
+    assert (result, result.failed) == (1, 1)
+    assert rows_of(second)["document"] == 0

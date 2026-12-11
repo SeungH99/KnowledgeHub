@@ -88,8 +88,8 @@ def test_the_query_record_of_a_purged_visit_stays(org):
 
 def test_a_visit_that_became_active_after_it_was_selected_stays(org, monkeypatch):
     visit, _, conversation = idle_visit(org, 25)
-    selections = iter([[visit.id], []])
-    monkeypatch.setattr(cleanup, "_idle_visit_ids", lambda *args, **kwargs: next(selections))
+    selections = iter([[(visit.id, timezone.now())], []])
+    monkeypatch.setattr(cleanup, "_idle_visit_rows", lambda *args, **kwargs: next(selections))
     DemoVisit.objects.filter(pk=visit.pk).update(last_active_at=timezone.now())  # 선택 뒤 방문자가 돌아왔다
 
     assert cleanup.purge_idle_demo_visits() == 0
@@ -98,8 +98,8 @@ def test_a_visit_that_became_active_after_it_was_selected_stays(org, monkeypatch
 
 def test_a_visit_that_started_a_generation_after_it_was_selected_stays(org, monkeypatch):
     visit, user, conversation = idle_visit(org, 25)
-    selections = iter([[visit.id], []])
-    monkeypatch.setattr(cleanup, "_idle_visit_ids", lambda *args, **kwargs: next(selections))
+    selections = iter([[(visit.id, timezone.now())], []])
+    monkeypatch.setattr(cleanup, "_idle_visit_rows", lambda *args, **kwargs: next(selections))
     make_in_progress(org, user, visit, client_ip="203.0.113.6")  # 선택 뒤 진행 중 표시가 생겼다
 
     assert cleanup.purge_idle_demo_visits() == 0
@@ -302,3 +302,46 @@ def test_a_query_that_starts_while_the_visit_purge_deletes_the_visit_is_refused_
     assert len(results) == 1 and results[0][0] == "crash"
     assert isinstance(results[0][1], NotAuthenticated), repr(results[0][1])
     assert InProgressQuery.objects.count() == 0
+
+
+# --- 항목별 실패 격리(리뷰 2): 한 방문·멤버의 DB 오류가 단계 전체를 막지 않고, 건너뛴 수가 결과에 드러난다 ---
+
+
+def test_a_visit_that_fails_is_counted_and_the_other_visits_are_still_purged(org, monkeypatch):
+    from django.db import IntegrityError
+
+    first, _, _ = idle_visit(org, 40)
+    second, _, _ = idle_visit(org, 30)
+    real = cleanup._purge_visit
+
+    def flaky(visit_id, cutoff):
+        if visit_id == first.id:
+            raise IntegrityError("가상의 예기치 않은 참조")
+        return real(visit_id, cutoff)
+
+    monkeypatch.setattr(cleanup, "_purge_visit", flaky)
+
+    result = cleanup.purge_idle_demo_visits()
+
+    assert (result, result.failed) == (1, 1)
+    assert DemoVisit.objects.filter(pk=first.pk).exists() and not DemoVisit.objects.filter(pk=second.pk).exists()
+
+
+def test_a_member_that_fails_is_counted_and_the_other_members_are_still_purged(org, monkeypatch):
+    from django.db import OperationalError
+
+    first_user, first = revoked_member(org, 50)
+    _, second = revoked_member(org, 40)
+    real = cleanup._purge_member
+
+    def flaky(org_id, user_id, cutoff):
+        if user_id == first_user.id:
+            raise OperationalError("가상의 교착")
+        return real(org_id, user_id, cutoff)
+
+    monkeypatch.setattr(cleanup, "_purge_member", flaky)
+
+    result = cleanup.purge_revoked_conversations()
+
+    assert (result, result.failed) == (1, 1)
+    assert Conversation.unscoped.filter(pk=first.pk).exists() and not Conversation.unscoped.filter(pk=second.pk).exists()

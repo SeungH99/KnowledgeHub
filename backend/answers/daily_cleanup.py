@@ -44,13 +44,18 @@ STEPS = [
 @dataclass
 class Result:
     steps: list = field(default_factory=list)  # [(단계 이름, 지운 개수)]
-    failed: list = field(default_factory=list)  # 실패한 단계 이름
+    failed: list = field(default_factory=list)  # 실패한 단계 이름(단계가 예외를 냈거나 항목 실패를 하나라도 세었다)
+    item_failures: dict = field(default_factory=dict)  # {단계 이름: 항목 하나의 DB 오류로 건너뛴 수}. 지운 개수는 `steps`에 그대로 남는다
     skipped: bool = False  # 다른 실행이 일하는 중이라 아무것도 안 했다
 
 
 def _try_lock(cursor):
     cursor.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", [LOCK_KEY])
     return cursor.fetchone()[0]
+
+
+def _unlock(cursor):
+    cursor.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", [LOCK_KEY])
 
 
 def run(*, now=None):
@@ -64,10 +69,21 @@ def run(*, now=None):
         try:
             for name, step in STEPS:
                 try:
-                    result.steps.append((name, step(now=now)))
+                    count = step(now=now)
                 except Exception:
                     logger.exception("cleanup step failed: %s", name)
                     result.failed.append(name)
+                    continue
+                result.steps.append((name, int(count)))
+                skipped_items = getattr(count, "failed", 0)
+                if skipped_items:
+                    logger.error("cleanup step skipped %s item(s): %s", skipped_items, name)
+                    result.failed.append(name)
+                    result.item_failures[name] = skipped_items
         finally:
-            cursor.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", [LOCK_KEY])
+            try:
+                _unlock(cursor)
+            except Exception:
+                # 연결이 끊겼다면 세션 잠금은 이미 풀렸다. 풀지 못한 오류가 단계 결과를 지우지 않게 로그만 남긴다.
+                logger.exception("cleanup lock release failed")
     return result

@@ -10,21 +10,26 @@
   재가입한 사용자의 대화는 남는다. 대화는 `Conversation` 행을 잠그고 지운다(D10).
 
 잠금 순서는 문서의 6.1절 대로 `Conversation`이 폴더·문서 줄과 따로다. 이 모듈은 `DemoVisit` 또는 `Membership` 한 행을 잡은 뒤 `Conversation`을 잡는다.
-삭제는 `CLEANUP_BATCH_SIZE`개 단위로 끊어 트랜잭션 하나가 오래 잠금을 쥐지 않는다.
+삭제는 `CLEANUP_BATCH_SIZE`개 단위로 끊어 트랜잭션 하나가 오래 잠금을 쥐지 않는다. 방문·멤버 하나의 DB 오류는 그 항목만 건너뛰고 세어 둔다(`config.cleanup.Tally`).
 """
 
+import logging
 from datetime import timedelta
 
 from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
+from config.cleanup import Tally, after_clause, keyset
+
+logger = logging.getLogger("kh.cleanup")
+
 _IDLE_VISITS_SQL = """
-SELECT v.id
+SELECT v.id, v.last_active_at
   FROM organizations_demovisit v
  WHERE v.last_active_at < %(cutoff)s
-   AND v.id <> ALL(%(skip)s::uuid[])
    AND NOT EXISTS (SELECT 1 FROM answers_inprogressquery q WHERE q.demo_visit_id = v.id)
+   {after}
  ORDER BY v.last_active_at, v.id
  LIMIT %(limit)s
 """
@@ -63,10 +68,11 @@ DELETE FROM conversations_conversation c
 """
 
 
-def _idle_visit_ids(cutoff, skip, limit):
+def _idle_visit_rows(cutoff, after, limit):
+    clause, extra = after_clause(after, "v.last_active_at", "v.id")
     with connection.cursor() as cursor:
-        cursor.execute(_IDLE_VISITS_SQL, {"cutoff": cutoff, "skip": skip, "limit": limit})
-        return [row[0] for row in cursor.fetchall()]
+        cursor.execute(_IDLE_VISITS_SQL.format(after=clause), {"cutoff": cutoff, "limit": limit, **extra})
+        return cursor.fetchall()
 
 
 def _revoked_member_keys(cutoff):
@@ -75,39 +81,47 @@ def _revoked_member_keys(cutoff):
         return [(row[0], row[1]) for row in cursor.fetchall()]
 
 
+def _purge_visit(visit_id, cutoff):
+    """방문 하나를 한 트랜잭션에서 지운다. 지운 방문 수(0 또는 1)를 돌려준다."""
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(_LOCK_VISIT_SQL, [visit_id])
+        if cursor.fetchone() is None:
+            return 0  # 그 사이 다른 정리가 지웠다
+        cursor.execute(_DELETE_VISIT_SQL, {"id": visit_id, "cutoff": cutoff})
+        return cursor.rowcount
+
+
+def _purge_member(org_id, user_id, cutoff):
+    """철회 멤버 하나의 대화를 배치로 지운다. 지운 대화 수를 돌려준다."""
+    params = {"org_id": org_id, "user_id": user_id, "cutoff": cutoff, "limit": settings.CLEANUP_BATCH_SIZE}
+    deleted = 0
+    while True:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(_LOCK_REVOKED_MEMBER_SQL, params)
+            if cursor.fetchone() is None:
+                return deleted  # 선택 뒤 재가입했다. 이 사용자의 대화는 남긴다
+            cursor.execute(_DELETE_CONVERSATIONS_SQL, params)
+            batch = cursor.rowcount
+        deleted += batch
+        if batch < settings.CLEANUP_BATCH_SIZE:
+            return deleted
+
+
 def purge_idle_demo_visits(*, now=None):
     """오래 쉰 시연 방문을 대화·턴째 지우고 지운 방문 수를 돌려준다."""
     cutoff = (now or timezone.now()) - timedelta(hours=settings.CLEANUP_DEMO_VISIT_IDLE_HOURS)
-    deleted = 0
-    seen = []
-    while True:
-        visit_ids = _idle_visit_ids(cutoff, seen, settings.CLEANUP_BATCH_SIZE)
-        if not visit_ids:
-            return deleted
-        seen.extend(visit_ids)
-        for visit_id in visit_ids:
-            with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute(_LOCK_VISIT_SQL, [visit_id])
-                if cursor.fetchone() is None:
-                    continue  # 그 사이 다른 정리가 지웠다
-                cursor.execute(_DELETE_VISIT_SQL, {"id": visit_id, "cutoff": cutoff})
-                deleted += cursor.rowcount
+    tally = Tally(logger)
+    for visit_id, _ in keyset(lambda after, limit: _idle_visit_rows(cutoff, after, limit)):
+        with tally.item(f"demo visit {visit_id}"):
+            tally.deleted += _purge_visit(visit_id, cutoff)
+    return tally.count()
 
 
 def purge_revoked_conversations(*, now=None):
     """철회 30일이 지난 (조직, 사용자)의 대화를 턴째 지우고 지운 대화 수를 돌려준다."""
     cutoff = (now or timezone.now()) - timedelta(days=settings.CLEANUP_REVOKED_CONVERSATION_DAYS)
-    deleted = 0
+    tally = Tally(logger)
     for org_id, user_id in _revoked_member_keys(cutoff):
-        params = {"org_id": org_id, "user_id": user_id, "cutoff": cutoff, "limit": settings.CLEANUP_BATCH_SIZE}
-        while True:
-            with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute(_LOCK_REVOKED_MEMBER_SQL, params)
-                if cursor.fetchone() is None:
-                    break  # 선택 뒤 재가입했다. 이 사용자의 대화는 남긴다
-                cursor.execute(_DELETE_CONVERSATIONS_SQL, params)
-                batch = cursor.rowcount
-            deleted += batch
-            if batch < settings.CLEANUP_BATCH_SIZE:
-                break
-    return deleted
+        with tally.item(f"revoked member org={org_id} user={user_id}"):
+            tally.deleted += _purge_member(org_id, user_id, cutoff)
+    return tally.count()

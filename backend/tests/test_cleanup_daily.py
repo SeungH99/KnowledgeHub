@@ -316,3 +316,32 @@ def test_two_runs_at_the_same_time_do_not_fail_and_remove_each_row_once():
     assert Document.objects.count() == 0
     assert sum(counts(result).get("unsaved_documents", 0) for result in results) == 4
     assert DocumentVersion.objects.count() == 0
+
+
+def test_an_unlock_that_fails_does_not_lose_the_step_results(monkeypatch):
+    def broken_unlock(cursor):
+        raise RuntimeError("가상의 연결 끊김")
+
+    monkeypatch.setattr(daily_cleanup, "_unlock", broken_unlock)
+
+    result = daily_cleanup.run()
+
+    assert [name for name, _ in result.steps] == STEP_NAMES
+    assert result.failed == []
+
+
+def test_items_that_failed_inside_a_step_make_the_step_and_the_command_fail_while_the_count_is_kept(monkeypatch):
+    from config.cleanup import Count
+
+    steps = [(name, (lambda **kwargs: Count(3, failed=2)) if name == "deleted_documents" else step) for name, step in daily_cleanup.STEPS]
+    monkeypatch.setattr(daily_cleanup, "STEPS", steps)
+
+    result = daily_cleanup.run()
+
+    assert counts(result)["deleted_documents"] == 3
+    assert result.failed == ["deleted_documents"]
+    assert result.item_failures == {"deleted_documents": 2}
+    out = StringIO()
+    with pytest.raises(CommandError, match="deleted_documents"):
+        call_command("cleanup_daily", stdout=out)
+    assert "deleted_documents: 3 (failed items: 2)" in out.getvalue()
