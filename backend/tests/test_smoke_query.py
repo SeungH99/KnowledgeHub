@@ -29,7 +29,7 @@ def stack(live_server, monkeypatch):
 
 def smoke(live_server, *extra):
     out = StringIO()
-    call_command("smoke_query", f"--base-url={live_server.url}", "--username=smoke-admin", "--skip-upload", f"--question={QUESTION}", *extra, stdout=out)
+    call_command("smoke_query", f"--base-url={live_server.url}", "--username=smoke-admin", "--skip-upload", f"--question={QUESTION}", *extra, stdout=out, skip_checks=False)
     return out.getvalue()
 
 
@@ -68,3 +68,10 @@ def test_it_refuses_to_run_without_a_password_in_the_environment(stack, monkeypa
 
     with pytest.raises(CommandError, match="DEMO_PASSWORD"):
         smoke(live_server)
+
+
+def test_it_reports_an_unreachable_server_as_a_command_error_not_a_traceback(monkeypatch):
+    monkeypatch.setenv("DEMO_PASSWORD", PASSWORD)
+
+    with pytest.raises(CommandError, match="cannot reach"):
+        call_command("smoke_query", "--base-url=http://127.0.0.1:9", "--skip-upload", stdout=StringIO(), skip_checks=False)

@@ -40,6 +40,8 @@ class Session:
             return self.opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             return error
+        except (urllib.error.URLError, OSError) as error:
+            raise CommandError(f"cannot reach {self.base_url}: {type(error).__name__}") from None
 
     def json(self, response):
         return json.loads(response.read().decode())
@@ -67,7 +69,7 @@ class Command(BaseCommand):
             self.upload(session, base, options["index_timeout"])
         question = options["question"] or self.first_seed_question(session, base) or DEFAULT_QUESTION
         events = self.ask(session, base, question)
-        self.check(events, options["expect_status"])
+        self.verify_result(events, options["expect_status"])
 
     def login(self, session, username, password):
         session.csrf = session.json(session.request("GET", "/api/v1/auth/csrf/"))["csrf_token"]
@@ -146,7 +148,7 @@ class Command(BaseCommand):
                     break
         return events
 
-    def check(self, events, expect_status):
+    def verify_result(self, events, expect_status):
         names = [name for name, _ in events]
         if names[:1] != ["turn"] or names[-1:] != ["result"]:
             raise CommandError(f"expected the stream to start with turn and end with result, got {names}")
