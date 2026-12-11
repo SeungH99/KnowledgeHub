@@ -173,3 +173,36 @@ describe("OrgSwitcher for a demo account (체험 계정 전환, DR14·DR29)", ()
     for (const item of screen.getAllByRole("menuitemradio")) expect(item.className).toContain("min-h-touch-target");
   });
 });
+
+describe("OrgSwitcher when switching fails", () => {
+  const demoOrg: Organization = { id: A, name: "새봄유통", role: "DEMO" };
+  const demoSession = session([demoOrg], "체험 구매팀");
+
+  it("says so with an alert and a recovery line instead of failing silently", async () => {
+    const { NetworkError } = await import("@/lib/api/client");
+    const onSwitchDemo = vi.fn(async () => {
+      throw new NetworkError();
+    });
+    render(<OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={onSwitchDemo} />);
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "한빛유통" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("체험 계정을 바꾸지 못했습니다.");
+    expect(alert.textContent).toContain("인터넷 연결을 확인한 뒤 다시 시도해 주세요.");
+  });
+
+  it("clears the notice when the user tries again", async () => {
+    const onSwitchDemo = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValueOnce(undefined);
+    render(<OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={onSwitchDemo} />);
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "한빛유통" }));
+    await screen.findByRole("alert");
+
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "한빛유통" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+});

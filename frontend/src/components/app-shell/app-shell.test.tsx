@@ -107,6 +107,21 @@ describe("sidebar content (DR1)", () => {
     expect(within(sidebar).getByRole("button", { name: "로그아웃" })).toBeTruthy();
   });
 
+  it("tells the user when signing out failed, and keeps them signed in on the page", async () => {
+    const onSignOut = vi.fn(async () => {
+      throw new Error("network");
+    });
+    const { container } = shell({ onSignOut });
+    const sidebar = container.querySelector("[data-shell=sidebar]") as HTMLElement;
+
+    await userEvent.click(within(sidebar).getByRole("button", { name: "로그아웃" }));
+
+    const alert = await within(sidebar).findByRole("alert");
+    expect(alert.textContent).toContain("로그아웃하지 못했습니다.");
+    expect(alert.textContent).toContain("잠시 뒤 다시 시도해 주세요.");
+    expect(within(sidebar).getByRole("button", { name: "로그아웃" }).getAttribute("aria-busy")).toBeNull();
+  });
+
   it("marks the menu entry of the current screen", () => {
     pathname = `/o/${A}/documents`;
     const { container } = shell();

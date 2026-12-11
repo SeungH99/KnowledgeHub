@@ -24,19 +24,21 @@ const json = (body: unknown, status = 200, type = "application/json") =>
 
 let answers: Array<() => Response | Promise<Response>>;
 let sessionCalls: number;
+let logoutAnswer: () => Response;
 
 beforeEach(() => {
   push.mockReset();
   replace.mockReset();
   search = "";
   sessionCalls = 0;
+  logoutAnswer = () => new Response(null, { status: 204 });
   resetCsrfToken();
   answers = [() => json(sessionOf(saebom, hanbit))];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       if (url.endsWith("/auth/csrf/")) return json({ csrf_token: "t" });
-      if (url.endsWith("/auth/logout/")) return new Response(null, { status: 204 });
+      if (url.endsWith("/auth/logout/")) return logoutAnswer();
       if (url.endsWith("/auth/session/")) {
         const answer = answers[Math.min(sessionCalls, answers.length - 1)];
         sessionCalls += 1;
@@ -159,6 +161,32 @@ describe("KH-S02 조직 선택", () => {
     await user.click(screen.getByRole("button", { name: "로그아웃" }));
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+  });
+
+  it("a failed 로그아웃 says so and stays on the screen", async () => {
+    logoutAnswer = () => json({ code: "INTERNAL_ERROR", status: 500 }, 500, "application/problem+json");
+    const user = userEvent.setup();
+    renderScreen();
+    await screen.findByRole("button", { name: /새봄유통/ });
+
+    await user.click(screen.getByRole("button", { name: "로그아웃" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("로그아웃하지 못했습니다.");
+    expect(alert.textContent).toContain("잠시 뒤 다시 시도해 주세요.");
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("a failed 로그아웃 from the no-organization state says so too", async () => {
+    answers = [() => json(sessionOf())];
+    logoutAnswer = () => json({ code: "INTERNAL_ERROR", status: 500 }, 500, "application/problem+json");
+    const user = userEvent.setup();
+    renderScreen();
+    await screen.findByRole("heading", { level: 2, name: "사용할 수 있는 조직이 없습니다." });
+    await user.click(screen.getByRole("button", { name: "로그아웃" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("로그아웃하지 못했습니다.");
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("explains a redirect from an organization the user no longer belongs to", async () => {

@@ -12,6 +12,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { cn } from "@/lib/utils";
 import { AuthFrame } from "./auth-frame";
 import { NoOrganization } from "./no-organization";
+import { useSignOut } from "./use-sign-out";
 
 type Failure = { title: string; body: string };
 
@@ -44,6 +45,7 @@ export function LoginScreen({ demoEnabled }: { demoEnabled: boolean }) {
   const idField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
   const navigating = useRef(false);
+  const signOut = useSignOut();
 
   const next = params.get("next");
   const expired = params.get("expired") === "1" || (sessionApi.status === "anonymous" && sessionApi.expired);
@@ -102,7 +104,12 @@ export function LoginScreen({ demoEnabled }: { demoEnabled: boolean }) {
     return (
       <AuthFrame>
         <h1 className="m-0 font-head text-heading text-text">로그인</h1>
-        <NoOrganization onSignOut={async () => { await sessionApi.signOut(); router.replace("/login"); }} />
+        {signOut.failure ? (
+          <InlineAlert variant="danger" title="로그아웃하지 못했습니다.">
+            {signOut.failure}
+          </InlineAlert>
+        ) : null}
+        <NoOrganization onSignOut={signOut.signOut} />
       </AuthFrame>
     );
   }

@@ -5,7 +5,9 @@ import { useState } from "react";
 import type { Organization, Session } from "@/lib/api/auth";
 import { askPath } from "@/lib/routes";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { retryHint } from "@/lib/api/failure";
 import { Icon } from "@/components/ui/icon";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { cn } from "@/lib/utils";
 import { ConversationList, NAV_ITEM, NAV_ITEM_CURRENT } from "./conversation-list";
 import { isCurrent, navItemsFor } from "./nav-items";
@@ -30,6 +32,7 @@ export type SidebarProps = {
 // DS Sidebar 카드(DR1): 위에서부터 워드마크, [새 대화], 지난 대화, 메뉴, 아래 조직 전환과 로그아웃. 항목은 모든 폭에서 44px다.
 export function SidebarContent({ session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo, onNavigate, onClose, className }: SidebarProps) {
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailure, setSignOutFailure] = useState<string | null>(null);
 
   return (
     <nav aria-label="주 메뉴" className={cn("flex h-full w-sidebar-width shrink-0 flex-col gap-5 border-r border-border bg-surface px-3 py-4", className)}>
@@ -65,14 +68,22 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
         })}
       </ul>
       <div className="flex flex-col gap-1 border-t border-border pt-3">
+        {signOutFailure ? (
+          <InlineAlert variant="danger" title="로그아웃하지 못했습니다.">
+            {signOutFailure}
+          </InlineAlert>
+        ) : null}
         <OrgSwitcher session={session} org={org} onSwitchDemo={onSwitchDemo} />
         <Button
           variant="ghost"
           busy={signingOut}
           onClick={async () => {
             setSigningOut(true);
+            setSignOutFailure(null);
             try {
               await onSignOut();
+            } catch (error) {
+              setSignOutFailure(retryHint(error));
             } finally {
               setSigningOut(false);
             }

@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DEMO_ACCOUNTS, demoAccountOf, type Organization, type Session } from "@/lib/api/auth";
+import { retryHint } from "@/lib/api/failure";
 import { Icon } from "@/components/ui/icon";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -51,6 +53,7 @@ export function OrgSwitcher({ session, org, onSwitchDemo }: Props) {
 function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const current = demoAccountOf(session);
@@ -98,8 +101,11 @@ function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
     if (account === current?.account) return close(true);
     choosing.current = true;
     setPending(true);
+    setFailure(null);
     try {
       await onSwitchDemo(account);
+    } catch (error) {
+      setFailure(retryHint(error));
     } finally {
       choosing.current = false;
       setPending(false);
@@ -109,6 +115,11 @@ function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
 
   return (
     <div className="relative">
+      {failure ? (
+        <InlineAlert variant="danger" title="체험 계정을 바꾸지 못했습니다." className="mb-space-xs">
+          {failure}
+        </InlineAlert>
+      ) : null}
       <button
         ref={trigger}
         type="button"

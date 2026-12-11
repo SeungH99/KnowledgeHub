@@ -27,6 +27,7 @@ let posts: { url: string; body: unknown }[];
 let sessionAnswer: () => Response;
 let loginAnswer: () => Response | Promise<Response>;
 let demoAnswer: () => Response | Promise<Response>;
+let logoutAnswer: () => Response;
 
 beforeEach(() => {
   push.mockReset();
@@ -37,6 +38,7 @@ beforeEach(() => {
   sessionAnswer = () => problem(401, "AUTH_REQUIRED");
   loginAnswer = () => json(one);
   demoAnswer = () => json({ ...one, organizations: [{ id: A, name: "새봄유통", role: "DEMO" }] });
+  logoutAnswer = () => new Response(null, { status: 204 });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -45,6 +47,7 @@ beforeEach(() => {
       posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
       if (url.endsWith("/auth/login/")) return loginAnswer();
       if (url.endsWith("/auth/demo-login/")) return demoAnswer();
+      if (url.endsWith("/auth/logout/")) return logoutAnswer();
       return json({});
     }),
   );
@@ -170,6 +173,19 @@ describe("KH-S01 signing in", () => {
     expect(document.activeElement).toBe(title);
     expect(screen.getByText("이 계정은 아직 어느 조직에도 속해 있지 않습니다. 조직 관리자에게 소속 추가를 요청해 주세요.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "로그아웃" })).toBeTruthy();
+  });
+
+  it("a failed 로그아웃 from the no-organization state says so instead of failing silently", async () => {
+    loginAnswer = () => json(none);
+    logoutAnswer = () => json({ code: "INTERNAL_ERROR", status: 500 }, 500, "application/problem+json");
+    const user = userEvent.setup();
+    await renderLogin();
+    await submit(user);
+    await user.click(await screen.findByRole("button", { name: "로그아웃" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("로그아웃하지 못했습니다.");
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("while the request runs: busy button with 로그인 중, one live announcement, and a second click sends nothing", async () => {

@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { AuthFrame } from "./auth-frame";
 import { NoOrganization } from "./no-organization";
+import { useSignOut } from "./use-sign-out";
 
 // KH-S02 조직 선택(화면정의서): 서버가 돌려준 소속 조직만, 이름과 내 역할. 고르면 목록을 서버에서 다시 받아 소속이 남아 있을 때만 들어간다.
 export function OrganizationsScreen() {
@@ -45,17 +46,14 @@ export function OrganizationsScreen() {
     }
   }
 
-  const signOut = async () => {
-    await sessionApi.signOut();
-    router.replace("/login");
-  };
+  const signOut = useSignOut();
 
   return (
     <AuthFrame
       headerAction={
         // 조직이 없으면 안내 아래의 [로그아웃] 하나만 둔다(같은 이름의 버튼이 둘이 되지 않게).
         noOrganization ? undefined : (
-          <Button variant="ghost" onClick={() => void signOut()}>
+          <Button variant="ghost" onClick={() => void signOut.signOut()}>
             <Icon name="log-out" />
             로그아웃
           </Button>
@@ -65,6 +63,11 @@ export function OrganizationsScreen() {
       <h1 ref={title} tabIndex={-1} className="m-0 self-start font-head text-heading text-text outline-none">
         조직 선택
       </h1>
+      {signOut.failure ? (
+        <InlineAlert variant="danger" title="로그아웃하지 못했습니다.">
+          {signOut.failure}
+        </InlineAlert>
+      ) : null}
       {revoked ? (
         <InlineAlert variant="info" title="선택한 조직을 더 이상 사용할 수 없습니다.">
           목록을 새로 불러왔습니다. 다른 조직을 선택해 주세요.
@@ -91,7 +94,7 @@ export function OrganizationsScreen() {
           </Button>
         </div>
       ) : null}
-      {noOrganization ? <NoOrganization onSignOut={signOut} /> : null}
+      {noOrganization ? <NoOrganization onSignOut={signOut.signOut} /> : null}
       {organizations && organizations.length > 0 ? (
         <ul className="m-0 flex list-none flex-col gap-space-sm p-0">
           {organizations.map((organization) => {
