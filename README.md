@@ -166,6 +166,18 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 - **p95 예산 800 ms**(OPEN-03): 합성 코퍼스에서 청크 2만 개(p95 347 ms)는 안, 5만 개(1,066 ms)는 밖이고 사이 어디서 넘는지는 이 측정만으로 정하지 못합니다(조용한 호스트의 리뷰 전 측정은 약 4만 5천 근처). 시간의 대부분은 벡터 정확 검색(청크마다 1024차원 거리 계산과 `chunkembedding` 조회)이고 합성 낱말 40개라 키워드 낱말마다 청크의 약 22%가 걸리는 최악에 가깝습니다. 실제 코퍼스는 낱말이 더 흩어져 키워드 갈래가 더 쌉니다.
 - **OPEN-04 판정**: MVP 가상 코퍼스(수백~수천 청크)는 정확 검색으로 예산 안입니다. 청크가 2만~4만 개를 넘기기 전에 다시 재고 HNSW와 반복 스캔(pgvector 1.0 기본 켜짐)으로 갈지 정합니다(지금은 인덱스를 두지 않았습니다).
 
+### 대화 API
+
+`conversations` 앱이 대화(`Conversation`), 턴(`Turn`), 질문별 범위(`TurnScope`, 폴더 FK 없는 uuid)를 저장합니다. 이 이슈는 저장·목록·다시 열기·삭제만 하고 답을 만들지 않습니다(질의 처리와 Claude 호출은 이슈 9). 턴 쓰기 함수 `conversations.services.append_turn(subject, conversation, result)`는 질문, 범위 폴더 ID, 답 블록, 인용 청크, 인용 표시 사본(형식별 `locator`와 `location_label`, 근거 문단)을 받아 쓰고 시험이 직접 부릅니다.
+
+| 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
+| --- | --- |
+| `GET conversations/` | 모든 역할. 커서 페이지(`cursor`, `page_size`), 응답 `results[]`(`id`, `title`, `updated_at`)와 `next`. 제목만 내고 인용 사본에서 나온 필드는 없다 |
+| `GET conversations/{id}/` | 대화와 `turns[]`. 열 때마다 답마다 재판정(현재 열람 ACL + 활성 색인)하고 통과하지 못한 답은 `hidden: true`로 본문·인용·사본 없이 낸다. 질문별 범위는 지금 보이는 폴더의 현재 이름만 낸다(지운·숨은·다른 조직 폴더는 이름도 ID도 없다) |
+| `DELETE conversations/{id}/` | 대화와 턴을 실제로 지운다(204). CSRF만 필요하고 멱등 키는 쓰지 않는다 |
+
+조회는 주체 `(org, user, visit)` 범위 매니저(`Conversation.objects.for_subject`) 한 곳을 지나고 범위 없는 조회는 예외입니다. 남의 대화, 다른 조직의 대화, 다른 방문 세션의 대화, 없는 대화, 형식이 틀린 ID는 열기와 삭제 모두 같은 404이고, `DEMO`인데 세션에 유효한 방문 세션이 없으면 401입니다. 시연 로그인은 방문 세션을 첫 DEMO 조직에만 만들므로(`DemoVisit`은 조직 하나, 체험 계정 세 개는 각각 조직 하나에 속한다) DEMO 멤버십이 여러 조직인 계정은 첫 조직 밖에서 401입니다. 시드 계정은 모두 한 조직이라 해당하지 않는 알려진 한계입니다. 다시 열기는 턴 수와 상관없이 `allowed_chunks` 1회와 `visible_folders` 1회만 부릅니다(`tests/test_conversation_reopen.py`, `tests/test_conversation_reopen_api.py`가 호출 횟수와 질의 수를 단언). 시험: `tests/test_conversation_models.py`(복합 FK·연쇄 삭제), `test_conversation_subject.py`, `test_conversation_citations.py`(위치 종류 5개), `test_conversation_append_turn.py`, `test_conversation_reopen.py`, `test_conversation_api.py`(404 경로·401), `test_conversation_concurrency.py`(응답 커밋과 삭제 경합, 실제 DB 연결 여러 개).
+
 ### 형식 API와 형식 모듈
 
 `GET /api/v1/organizations/{org_id}/formats/`는 이 배포에 켜진 형식 표를 줍니다. 조직 구성원이면 역할과 상관없이 읽고(`ADMIN`·`MEMBER`·`DEMO`), 응답은 목록 규약(`count`, `next`, `previous`, `results`)입니다. 한 항목은 `format`, `label`, `extensions`, `magic_summary`, `locator_kind`, `viewer`, `edit_grade`, `max_bytes`(업로드 상한), `icon_key`(Lucide 이름)입니다. 켜는 형식은 `KH_ENABLED_FORMATS`(쉼표 구분, 대소문자 무시, 기본 `pdf,md,txt`)로 정합니다. 모르는 이름이 있으면 시작할 때 설정 읽기가 실패하고(요청마다 검증하지 않습니다) 시스템 검사 `library.E001`이 설정 값을 다시 봅니다. `edit_grade` 값 이름(`UPLOAD_ONLY`, `SOURCE_TEXT`, `RICH_TEXT`, `TABLE_VALUES`, `SLIDE_FORM`)은 잠정입니다.

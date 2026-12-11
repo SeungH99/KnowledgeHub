@@ -11,6 +11,7 @@ urlpatterns = [
     path("api/v1/organizations/<str:org_id>/access-check/", include("search.urls")),
     path("api/v1/organizations/<str:org_id>/jobs/", include("library.documents.job_urls")),
     path("api/v1/organizations/<str:org_id>/upload-batches/", include("library.upload_batch.urls")),
+    path("api/v1/organizations/<str:org_id>/conversations/", include("conversations.urls")),
     path("api/v1/health/live/", health.live),
     path("api/v1/health/ready/", health.ready),
 ]
