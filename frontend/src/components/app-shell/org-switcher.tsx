@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DEMO_ACCOUNTS, demoAccountOf, type Organization, type Session } from "@/lib/api/auth";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -54,6 +54,18 @@ function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const current = demoAccountOf(session);
+  const choosing = useRef(false);
+
+  // 메뉴 밖을 누르면 닫는다. blur로 닫으면 macOS Safari·Firefox의 mousedown에서 relatedTarget이 null이라 click 전에 메뉴가 사라진다.
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!menu.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   function close(restoreFocus: boolean) {
     setOpen(false);
@@ -78,15 +90,18 @@ function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
     else if (event.key === "Escape") {
       event.preventDefault();
       close(true);
-    }
+    } else if (event.key === "Tab") setOpen(false);
   }
 
   async function choose(account: string) {
+    if (choosing.current) return;
     if (account === current?.account) return close(true);
+    choosing.current = true;
     setPending(true);
     try {
       await onSwitchDemo(account);
     } finally {
+      choosing.current = false;
       setPending(false);
       setOpen(false);
     }
@@ -116,9 +131,6 @@ function DemoSwitcher({ session, org, onSwitchDemo }: Props) {
           role="menu"
           aria-label="체험 계정"
           onKeyDown={onMenuKeyDown}
-          onBlur={(event) => {
-            if (!menu.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
-          }}
           className="absolute right-0 bottom-full left-0 z-20 mb-space-xs flex flex-col gap-0.5 rounded-md border border-border-control bg-surface p-space-xs shadow-raised"
         >
           {DEMO_ACCOUNTS.map((account) => {

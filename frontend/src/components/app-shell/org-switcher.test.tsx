@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Organization, Session } from "@/lib/api/auth";
@@ -115,6 +115,55 @@ describe("OrgSwitcher for a demo account (체험 계정 전환, DR14·DR29)", ()
     await user.tab();
 
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("stays open when focus leaves with no related target (mousedown in Safari and Firefox on macOS), so the click still lands", async () => {
+    const onSwitchDemo = vi.fn(async () => undefined);
+    render(<OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={onSwitchDemo} />);
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+    const target = screen.getByRole("menuitemradio", { name: "한빛유통" });
+
+    fireEvent.blur(screen.getAllByRole("menuitemradio")[0], { relatedTarget: null });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    await userEvent.click(target);
+
+    expect(onSwitchDemo).toHaveBeenCalledWith("demo-hanbit");
+  });
+
+  it("closes when the pointer goes down outside the menu", async () => {
+    render(
+      <>
+        <p>바깥</p>
+        <OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={async () => undefined} />
+      </>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+
+    fireEvent.pointerDown(screen.getByText("바깥"));
+
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("does not close on a pointer press inside the menu", async () => {
+    render(<OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={async () => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+
+    fireEvent.pointerDown(screen.getByRole("menuitemradio", { name: "한빛유통" }));
+
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("sends one request when an item is double clicked", async () => {
+    let release: () => void = () => undefined;
+    const onSwitchDemo = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    render(<OrgSwitcher session={demoSession} org={demoOrg} onSwitchDemo={onSwitchDemo} />);
+    await userEvent.click(screen.getByRole("button", { name: /체험 계정 전환/ }));
+
+    await userEvent.dblClick(screen.getByRole("menuitemradio", { name: "한빛유통" }));
+
+    expect(onSwitchDemo).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("every menu row is 44px tall", async () => {
