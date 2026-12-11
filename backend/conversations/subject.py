@@ -33,3 +33,9 @@ class ConversationManager(models.Manager):
         return models.QuerySet(self.model, using=self._db).filter(
             org_id=subject.org_id, user_id=subject.user_id, demo_visit_id=subject.visit_id
         )
+
+    def create_for_subject(self, subject, **fields):
+        """주체의 새 대화(첫 질문). 조직·사용자·방문은 주체에서 온다."""
+        return models.QuerySet(self.model, using=self._db).create(
+            org_id=subject.org_id, user_id=subject.user_id, demo_visit_id=subject.visit_id, **fields
+        )
