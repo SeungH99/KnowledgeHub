@@ -99,3 +99,12 @@ def test_the_gate_holds_the_call_until_it_is_opened():
     gate.set()
     assert done.wait(2)
     thread.join()
+
+
+def test_a_delay_holds_the_call_for_that_long_so_stage_changes_are_visible_in_fixture_mode():
+    import time
+
+    started = time.monotonic()
+    FakeProvider(delay=0.3).generate(make_request())
+
+    assert time.monotonic() - started >= 0.3

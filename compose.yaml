@@ -35,6 +35,8 @@ x-django-environment: &django-environment
   KH_GENERATION_BACKEND: ${KH_GENERATION_BACKEND:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   KH_GENERATION_ENABLED: ${KH_GENERATION_ENABLED:-1}
+  # 가짜 생성 공급자가 호출마다 기다리는 초(기본 0). 시연·스모크에서 stage 이벤트가 하나씩 도착하는 것을 보려고 올린다.
+  KH_FAKE_GENERATION_DELAY_SECONDS: ${KH_FAKE_GENERATION_DELAY_SECONDS:-0}
   # 색인 워커의 생존 표시 파일. 워커(설정 INDEX_WORKER_LIVENESS_FILE)와 worker 서비스 상태 확인이 같은 환경 변수를 읽는다.
   KH_WORKER_LIVENESS_FILE: ${KH_WORKER_LIVENESS_FILE:-/tmp/kh-index-worker.alive}
 

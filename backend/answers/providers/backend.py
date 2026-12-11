@@ -30,7 +30,7 @@ def get_provider():
     global _anthropic_provider
     name = settings.GENERATION_BACKEND
     if name == "fake":
-        return FakeProvider()
+        return FakeProvider(delay=settings.GENERATION_FAKE_DELAY_SECONDS)
     if name == "anthropic":
         if not settings.ANTHROPIC_API_KEY:
             raise ProviderNotConfigured()

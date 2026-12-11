@@ -14,6 +14,13 @@ def test_the_fake_backend_needs_no_key(settings):
     assert isinstance(backend.get_provider(), FakeProvider)
 
 
+def test_the_fake_backend_reads_its_delay_from_settings(settings):
+    settings.GENERATION_BACKEND = "fake"
+    settings.GENERATION_FAKE_DELAY_SECONDS = 1.5
+
+    assert backend.get_provider().delay == 1.5
+
+
 def test_the_anthropic_backend_reads_model_and_limits_from_settings(settings):
     settings.GENERATION_BACKEND = "anthropic"
     settings.ANTHROPIC_API_KEY = "sk-ant-test-not-real"

@@ -10,7 +10,7 @@
 
 import logging
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -75,14 +75,6 @@ class _State:
 
     reservation: object = None
     charge: int = 0
-
-
-@dataclass
-class _Context:
-    scope: AccessScope
-    prior_questions: list = field(default_factory=list)
-    assembled: list = field(default_factory=list)
-    evidence: list = field(default_factory=list)
 
 
 def release_connections():

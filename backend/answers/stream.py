@@ -39,6 +39,20 @@ def release_slot():
         _slots_used = max(0, _slots_used - 1)
 
 
+class _Slot:
+    """처리 스레드 자리 하나를 한 번만 돌려주는 표지."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._held = True
+
+    def release(self):
+        with self._lock:
+            held, self._held = self._held, False
+        if held:
+            release_slot()
+
+
 def format_event(name, data):
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
@@ -46,21 +60,27 @@ def format_event(name, data):
 def launch(job, provider=None):
     """처리 스레드를 띄우고 SSE 바이트를 내는 생성기를 돌려준다. 자리(`acquire_slot`)는 호출하는 쪽이 이미 얻었다."""
     events = queue.Queue()
+    slot = _Slot()
+
+    def emit(name, data):
+        if name in ("result", "error"):
+            slot.release()  # 클라이언트가 결과를 받자마자 다음 질문을 보내도 자리가 비어 있게 종료 이벤트보다 먼저 돌려준다
+        events.put((name, data))
 
     def run():
         try:
-            process_query(job, lambda name, data: events.put((name, data)), provider)
+            process_query(job, emit, provider)
         except BaseException:  # noqa: BLE001 - 어떤 경우에도 생성기가 끝나게 한다
             logger.error("질의 처리 스레드가 비정상으로 끝났습니다 request_id=%s", job.request_id)
         finally:
             release_connections()
-            release_slot()
+            slot.release()
             events.put(None)  # 종료 이벤트 없이 끝난 경우를 생성기가 알아챈다
 
     try:
         threading.Thread(target=run, name="kh-query", daemon=True).start()
     except BaseException:
-        release_slot()
+        slot.release()
         raise
     return _stream(job, events)
 

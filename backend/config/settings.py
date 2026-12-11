@@ -41,6 +41,8 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 GENERATION_BACKEND = resolve_generation_backend_name(os.getenv("KH_GENERATION_BACKEND", ""), ANTHROPIC_API_KEY)
 # 공개 시연의 생성 호출 스위치(아키텍처 8.1 기능 플래그). 0이면 모든 질의가 근거 전용이고 Claude 송신은 0회다.
 GENERATION_ENABLED = os.getenv("KH_GENERATION_ENABLED", "1") == "1"
+# 가짜 생성 공급자가 호출마다 기다리는 초(기본 0). 시연·스모크에서 단계 이벤트가 하나씩 도착하는 것을 눈으로 보려고 올린다. 시험은 0이다.
+GENERATION_FAKE_DELAY_SECONDS = float(os.getenv("KH_FAKE_GENERATION_DELAY_SECONDS", "0") or "0")
 
 # 색인 워커의 생존 표시 파일(워커가 반복마다 수정 시각을 갱신하고 compose 상태 확인이 읽는다).
 INDEX_WORKER_LIVENESS_FILE = os.getenv("KH_WORKER_LIVENESS_FILE", "/tmp/kh-index-worker.alive")
@@ -71,6 +73,8 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 AUTH_USER_MODEL = "organizations.User"
+# 정적 파일을 서빙하지 않는 API 프로젝트라 쓰지 않는다. Django 시험용 실서버(live_server, 스모크 명령 시험)의 정적 파일 처리기가 값을 요구해서 둔다.
+STATIC_URL = "/static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "UTC"

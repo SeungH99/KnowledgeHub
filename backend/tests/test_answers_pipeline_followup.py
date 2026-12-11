@@ -191,7 +191,8 @@ def normalized_result(data):
 
 
 def test_a_revoked_chunk_of_a_stored_turn_leaves_the_request_and_the_response_as_if_it_never_existed(settings):
-    shared = ["구매 절차를 따른다.", "승인 기한은 삼 일이다.", "휴가는 팀장에게 신청한다."]
+    # 질문과 겹치는 낱말 수가 문단마다 달라 검색 순위가 동률 없이 정해진다(동률이면 청크 ID 순이라 조직마다 순서가 달라진다).
+    shared = ["승인은 구매팀장이 한다.", "언제까지 받나요? 승인은 삼 일 안에 받는다.", "휴가는 팀장에게 신청한다."]
     # 장면 A: 이전 턴이 인용한 청크 X가 있었다가 철회됐다.
     org_a = make_org("조직A")
     subject_a = make_subject(org_a)

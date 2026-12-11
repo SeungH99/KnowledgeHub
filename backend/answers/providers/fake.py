@@ -5,6 +5,7 @@
 """
 
 import threading
+import time
 
 from answers.providers.base import Citation, Outcome, ProviderResponse, TextPart, Usage
 
@@ -41,11 +42,12 @@ def _best_paragraph(request):
 
 
 class FakeProvider:
-    def __init__(self, behavior="answer", gate=None):
+    def __init__(self, behavior="answer", gate=None, delay=0.0):
         if behavior not in BEHAVIORS:
             raise ValueError(f"알 수 없는 가짜 공급자 동작입니다: {behavior!r}")
         self.behavior = behavior
         self.gate = gate
+        self.delay = delay  # 키 없는 fixture 모드에서 단계 전환이 눈에 보이도록 호출을 늦춘다(KH_FAKE_GENERATION_DELAY_SECONDS)
         self.entered = threading.Event()  # 호출이 들어오면 켠다(시험이 gate를 열기 전에 호출 중임을 안다)
         self.calls = 0
         self.requests = []
@@ -56,6 +58,8 @@ class FakeProvider:
             self.calls += 1
             self.requests.append(request)
         self.entered.set()
+        if self.delay:
+            time.sleep(self.delay)
         if self.gate is not None:
             self.gate.wait(10)
         if self.behavior in FAILURES:
