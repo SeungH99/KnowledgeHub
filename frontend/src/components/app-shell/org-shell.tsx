@@ -92,8 +92,9 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
         }}
         onSwitchDemo={async (account) => {
           const signedIn = await demoLogin(account);
-          // 새 계정의 소속에는 지금 조직이 없다. 이동하는 동안 가드가 이를 철회로 읽고 조직 선택으로 보내지 않게 한다.
-          leaving.current = true;
+          // 새 계정의 소속에 지금 조직이 없으면 이동하는 동안 가드가 이를 철회로 읽고 조직 선택으로 보내지 않게 한다.
+          // 같은 조직 안의 전환은 조직 주소가 안 바뀌어 가드를 다시 켤 계기가 없으므로 끄지 않는다(이후 세션 만료 가드가 살아 있어야 한다).
+          if (!signedIn.organizations.some((item) => item.id === orgId)) leaving.current = true;
           sessionApi.signIn(signedIn);
           router.push(landingPath(signedIn) ?? "/organizations");
         }}

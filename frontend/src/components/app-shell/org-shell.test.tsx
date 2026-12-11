@@ -30,6 +30,7 @@ const json = (body: unknown, status = 200, type = "application/json") =>
 let sessionAnswer: () => Response;
 let conversationsAnswer: () => Response;
 let calls: string[];
+let demoLoginAnswer: () => Response;
 
 beforeEach(() => {
   push.mockReset();
@@ -37,6 +38,7 @@ beforeEach(() => {
   pathname = `/o/${A}/ask`;
   search = "";
   calls = [];
+  demoLoginAnswer = () => json(sessionOf("체험 한빛유통", hanbitDemo));
   resetCsrfToken();
   sessionAnswer = () => json(sessionOf("김서연", admin));
   conversationsAnswer = () => json({ results: [], next: null });
@@ -48,7 +50,7 @@ beforeEach(() => {
       if (url.endsWith("/auth/csrf/")) return json({ csrf_token: "t" });
       if (url.endsWith("/auth/session/")) return sessionAnswer();
       if (url.endsWith("/auth/logout/")) return new Response(null, { status: 204 });
-      if (url.endsWith("/auth/demo-login/")) return json(sessionOf("체험 한빛유통", hanbitDemo));
+      if (url.endsWith("/auth/demo-login/")) return demoLoginAnswer();
       if (url.includes("/conversations/")) return conversationsAnswer();
       return json({});
     }),
@@ -166,5 +168,24 @@ describe("OrgShell wiring", () => {
     // 새 계정에는 옛 조직이 없지만 그건 "철회"가 아니다. 가드가 조직 선택으로 끌고 가면 안 된다.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("after a switch inside the same organization the guard still works: a later session expiry goes to the login screen", async () => {
+    sessionAnswer = () => json(sessionOf("체험 구매팀", demo));
+    demoLoginAnswer = () => json(sessionOf("체험 영업팀", demo));
+    mount();
+    await screen.findByRole("heading", { name: /새봄유통/ });
+    const user = userEvent.setup();
+    const sidebar = document.querySelector("[data-shell=sidebar]") as HTMLElement;
+    await user.click(sidebar.querySelector("button[aria-haspopup=menu]") as HTMLElement);
+    await user.click(screen.getByRole("menuitemradio", { name: "새봄유통 영업팀" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/o/${A}/ask`));
+    expect(replace).not.toHaveBeenCalled();
+
+    conversationsAnswer = () => json({ code: "AUTH_REQUIRED", status: 401 }, 401, "application/problem+json");
+    const { apiRequest } = await import("@/lib/api/client");
+    await apiRequest(`/organizations/${A}/conversations/`).catch(() => undefined);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/login?expired=1&next=${encodeURIComponent(`/o/${A}/ask`)}`));
   });
 });
