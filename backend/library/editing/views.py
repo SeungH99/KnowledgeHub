@@ -9,11 +9,12 @@ from rest_framework.response import Response
 from config.problems import problem_body
 from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
-from library.documents.views import DocumentApiView
+from library.documents.views import DocumentApiView, accepted_body, run_with_stored_original
 from library.editing import services
 from library.editing.models import DraftKind
-from library.editing.serializers import PutDraftSerializer, draft_body
+from library.editing.serializers import PutDraftSerializer, SaveSerializer, draft_body
 from library.folders import services as folder_services
+from library.folders.serializers import scope_json, scope_of
 
 
 class EditLease(DocumentApiView):
@@ -87,3 +88,45 @@ class ConflictCopyRead(DocumentApiView):
         authority = self.authority()
         folder_services.require_manage(authority)
         return Response(draft_body(services.read_draft(authority, self.path_id(document_id), DraftKind.CONFLICT_COPY)))
+
+
+class Save(DocumentApiView):
+    """POST documents/{id}/save/: [저장]. 202 새 버전과 색인 작업. 원본 파일은 접수가 통과한 뒤에만 쓰고, 거절되면 이 요청이 새로 쓴 파일을 지운다."""
+
+    def post(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        serializer = SaveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = scope_of(data["scope"]) if "scope" in data else None
+        holder = {"stored": None}
+
+        def written(stored):
+            holder["stored"] = stored
+
+        def work():
+            accepted, new_draft_id = services.save(
+                authority, document_id, draft_id=data["draft_id"], lease_token=data["lease_token"], scope=scope, written=written
+            )
+            return 202, {
+                **accepted_body(accepted),
+                "draft": {"id": str(new_draft_id), "base_version_id": str(accepted.version.id)},
+            }
+
+        return run_with_stored_original(
+            request,
+            membership=self.membership,
+            holder=holder,
+            key=key,
+            operation="documents.save",
+            target_key=str(document_id),
+            canonical={
+                "draft_id": str(data["draft_id"]),
+                "lease_token": str(data["lease_token"]),
+                "scope": scope_json(scope) if scope else None,
+            },
+            work=work,
+        )

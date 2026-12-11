@@ -31,6 +31,14 @@ class PutDraftSerializer(StrictSerializer):
     content = serializers.JSONField(allow_null=True)
 
 
+class SaveSerializer(StrictSerializer):
+    """POST save/: draft_id, lease_token, 첫 저장의 scope(모양은 default_scope와 같다). 내용은 받지 않는다. 서버의 내 임시 저장이 저장된다."""
+
+    draft_id = StrictUUIDField()
+    lease_token = StrictUUIDField()
+    scope = ScopeSerializer(required=False)
+
+
 def draft_body(draft):
     """임시 저장 한 건의 모양(`draft`와 `conflict-copy`가 같다). 없으면 None."""
     if draft is None:

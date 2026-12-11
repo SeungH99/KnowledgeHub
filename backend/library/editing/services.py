@@ -5,16 +5,21 @@
 서비스(편집 시작, 충돌 사본 전환, 삭제, 버리기)만 하므로 자동 저장은 이미 있는 행만 고친다.
 """
 
+import uuid
+
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
-from config.api_exceptions import ProblemError
-
-from library.documents.models import DocumentVersion
+from config.api_exceptions import InvalidInput, ProblemError
+from library.documents import services as document_services
+from library.documents import storage
+from library.documents.models import Document, DocumentDepartment, DocumentVersion, Lifecycle
 from library.editing import access, leases, source
 from library.editing.models import DraftKind, EditorDraft
 from library.editing.serializers import edit_session_body
+from library.folders.scope import check_selectable
 
 
 def latest_version(document):
@@ -66,6 +71,61 @@ def autosave(authority, document_id, *, draft_id, base_version_id, lease_token, 
     draft.updated_at = timezone.now()
     draft.save(update_fields=["content", "schema_version", "updated_at"])
     return draft, expires_at
+
+
+def _apply_first_save_scope(document, scope):
+    """첫 저장의 열람 범위를 Document와 DocumentDepartment에 쓴다(저장 전 문서의 임시 범위를 바꾼다). 새 버전·작업과 같은 트랜잭션이다."""
+    DocumentDepartment.objects.filter(org_id=document.org_id, document_id=document.id).delete()
+    DocumentDepartment.objects.bulk_create(
+        [
+            DocumentDepartment(org_id=document.org_id, document_id=document.id, department_id=department_id)
+            for department_id in sorted(scope.department_ids, key=str)
+        ]
+    )
+    Document.objects.filter(pk=document.pk).update(visibility=scope.visibility)
+
+
+def save(authority, document_id, *, draft_id, lease_token, scope, written):
+    """[저장]. 서버의 내 임시 저장 내용을 새 버전(source = EDITOR)과 색인 작업으로 만든다. 돌려주는 값은 (Accepted, 새 draft_id)다.
+
+    잠금 순서(6.1): Document FOR UPDATE(4) -> EditLease(5) -> EditorDraft(6). Document를 잠근 뒤 열람 ACL을 다시 판정하고(404),
+    첫 저장이면 scope를 검증하고(없으면 400, 관리 범위 밖이면 403), 임대(내 토큰)와 "초안 기준 버전 = 최신 버전(활성 버전이 아님)"을 비교한다
+    (임대가 남에게 있으면 EDIT_LEASE_LOST, 기준이 다르거나 draft_id가 다르면 VERSION_CONFLICT). 모두 통과한 뒤에야 원본 파일을 쓰고
+    (`written(stored)`로 알려, 접수가 거절되면 호출하는 쪽이 이 요청이 새로 쓴 파일을 지운다) 범위 갱신, 첫 버전, 작업을 한 트랜잭션에서 만든다.
+
+    성공하면 내 임시 저장은 새 버전을 기준으로 옮기고 draft_id를 새로 매긴다. 같은 draft_id로 다시 온 [저장]과 옛 draft_id의 늦은 자동 저장은
+    VERSION_CONFLICT가 되므로, 같은 임시 저장에서 동시에 [저장]이 둘 와도 하나만 성공한다.
+    """
+    document = access.get_editable_document(authority, document_id, lock=True)
+    access.require_editable_state(document)
+    first_save = document.lifecycle == Lifecycle.DRAFT
+    if first_save:
+        if scope is None:
+            raise InvalidInput([{"field": "/scope", "message": "첫 저장에는 열람 범위(scope)가 필요합니다."}])
+        check_selectable(authority, scope, field="/scope")
+    lease = leases.current(document.id, lock=True)
+    if lease is None or lease.token != lease_token or lease.user_id != authority.user_id:
+        raise ProblemError("EDIT_LEASE_LOST")
+    draft = my_draft(document.id, authority.user_id, lock=True)
+    latest = latest_version(document)
+    if draft is None or draft.id != draft_id or draft.base_version_id != (latest.id if latest else None):
+        raise ProblemError("VERSION_CONFLICT")
+    data = source.validate_content(document, draft.schema_version, draft.content)
+    if not data:
+        raise InvalidInput([{"field": "/draft_id", "message": "빈 문서는 저장할 수 없습니다."}])
+
+    stored = storage.store(document.org_id, ContentFile(data))
+    written(stored)
+    stored = storage.pin(document.org_id, stored, ContentFile(data))
+    written(stored)
+    if first_save:
+        _apply_first_save_scope(document, scope)
+    accepted = document_services.add_editor_version(authority, document, stored)
+
+    new_draft_id = uuid.uuid4()
+    EditorDraft.objects.filter(pk=draft.pk).update(id=new_draft_id, base_version_id=accepted.version.id, updated_at=timezone.now())
+    leases.extend(document.id, authority.user_id, lease_token)
+    return accepted, new_draft_id
 
 
 def read_draft(authority, document_id, kind=DraftKind.DRAFT):

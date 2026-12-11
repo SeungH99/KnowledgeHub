@@ -42,8 +42,8 @@ class Accepted:
 
 
 def discard_unreferenced_original(org_id, stored):
-    """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다."""
-    if not stored.created:
+    """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다. stored가 None이면 쓴 파일이 없다."""
+    if stored is None or not stored.created:
         return
     with transaction.atomic():
         storage.lock_original(stored.key)
@@ -51,14 +51,14 @@ def discard_unreferenced_original(org_id, stored):
             storage.delete(stored.key)
 
 
-def _add_version_and_job(document, authority, stored, *, version_no, kind):
+def _add_version_and_job(document, authority, stored, *, version_no, kind, source=VersionSource.UPLOAD):
     """새 DocumentVersion(VALIDATED)과 그 색인 작업(QUEUED)을 만든다. 문서의 목표 포인터와 lifecycle은 호출하는 쪽이 정한다."""
     version = DocumentVersion.objects.create(
         org_id=document.org_id,
         document=document,
         version_no=version_no,
         format=document.format,
-        source=VersionSource.UPLOAD,
+        source=source,
         status=VersionStatus.VALIDATED,
         storage_key=stored.key,
         sha256=stored.sha256,
@@ -114,6 +114,24 @@ def _retarget(document, new_job):
         ):
             DocumentVersion.objects.filter(pk=previous.version_id).update(status=VersionStatus.DISCARDED)
     Document.objects.filter(pk=document.pk).update(target_index_job_id=new_job.id, updated_at=timezone.now())
+
+
+def add_editor_version(authority, document, stored):
+    """편집기 [저장]이 만든 원본(`stored`)을 문서의 새 버전으로 접수한다. document는 호출하는 쪽이 FOR UPDATE로 잠근 행이다.
+
+    새 DocumentVersion(source = EDITOR, VALIDATED)과 색인 작업(QUEUED)을 만들고 업로드 접수와 같은 길로 목표를 바꾼다: 첫 저장(저장 전 문서)은
+    INITIAL 작업이고 문서를 READY로 올리며, 그 뒤는 REPLACE 작업이고 활성 버전은 색인이 끝날 때까지 그대로다. 워커가 큐 행을 가져가 색인한다.
+    """
+    latest = DocumentVersion.objects.filter(document_id=document.id).aggregate(latest=Max("version_no"))["latest"] or 0
+    first = document.lifecycle == Lifecycle.DRAFT
+    kind = JobKind.INITIAL if first else JobKind.REPLACE
+    version, job = _add_version_and_job(document, authority, stored, version_no=latest + 1, kind=kind, source=VersionSource.EDITOR)
+    if first:
+        Document.objects.filter(pk=document.pk).update(lifecycle=Lifecycle.READY, target_index_job_id=job.id, updated_at=timezone.now())
+    else:
+        _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
 
 
 def _lock_ready_document(authority, document_id):
