@@ -43,6 +43,14 @@ jobs:
       - name: 마이그레이션 누락 검사
         run: docker compose exec -T backend python manage.py makemigrations --check --dry-run
 
+      # 키 없는 fixture 모드(가짜 생성 공급자)로 로그인, 문서 업로드와 색인, 질의 SSE를 result까지 읽는다. 진짜 Anthropic API를 부르지 않는다.
+      # seed_demo는 .env.example의 공개 예제 비밀번호를 DEBUG에서만 받으므로 이 한 번만 DJANGO_DEBUG=1을 준다.
+      - name: 질의 스모크
+        run: |
+          docker compose exec -T -e DJANGO_DEBUG=1 backend python manage.py seed_demo
+          docker compose exec -T backend python manage.py seed_questions
+          docker compose exec -T backend python manage.py smoke_query
+
       - name: 백엔드 테스트
         run: docker compose exec -T backend pytest
 

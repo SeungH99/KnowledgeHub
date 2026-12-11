@@ -82,3 +82,45 @@ SEARCH_MAX_KEYWORDS = 8  # 질의에서 뽑아 LIKE로 거는 낱말 수 상한(
 SEARCH_STATEMENT_TIMEOUT_MS = 5_000  # 검색 질의 하나의 DB 시간 상한(SET LOCAL statement_timeout). 넘으면 503 SEARCH_UNAVAILABLE
 # 근거 충분성 판정의 벡터 유사도 하한 τ. 평가셋으로 정하는 값이라 이슈 18 전까지 비어 있다(OPEN-15).
 EVIDENCE_TAU = None
+
+# 질의 처리와 생성(시스템 아키텍처 4.1·4.2·6·7절, OPEN-05·11·12·14, 이슈 9). 아래 값은 모두 잠정이다. 생성 평가(KH-F08, 질문별 `usage`)로 1회 비용과
+# 지연 분포를 잰 뒤 확정하고, T·P는 후속 질문 묶음 측정(OPEN-11)으로 정한다.
+GENERATION_MODEL = "claude-sonnet-5-5"  # 2026-12-11 확인: 입력 $2·출력 $10 per MTok, 캐시 읽기 $0.10(문서 Claude Sonnet 5.5 overview)
+GENERATION_REQUEST_TIMEOUT_SECONDS = 45  # SDK `timeout`. 요청 한 번(재시도 아님)의 상한. max_tokens 1,500짜리 비스트리밍 요청의 지연보다 충분히 길다
+GENERATION_MAX_RETRIES = 1  # SDK `max_retries`. 기본 2회를 쓰지 않는다
+GENERATION_RETRY_AFTER_CAP_SECONDS = 10  # SDK는 응답의 retry-after만큼 상한 없이 기다린다(2.19.0 확인). 응답 헤더 값을 이 값으로 줄여 벽시계를 닫는다
+# 호출 하나의 최악 벽시계 = (재시도 + 1) x 요청 상한 + 재시도 대기 상한. gunicorn timeout·graceful_timeout이 이보다 길어야 한다(시험이 지킨다).
+GENERATION_WALL_CLOCK_SECONDS = (GENERATION_MAX_RETRIES + 1) * GENERATION_REQUEST_TIMEOUT_SECONDS + GENERATION_MAX_RETRIES * GENERATION_RETRY_AFTER_CAP_SECONDS
+GENERATION_MAX_TOKENS = 1_500  # 고정. 지출 예약의 출력 최악값이기도 하다
+GENERATION_EFFORT = "medium"  # `output_config.effort`. OPEN-14: 생성 평가에서 low·medium·between_tools를 비교해 고정한다
+# 처리 전체 마감 = 질의 임베딩 최악(요청 상한 x (재시도 + 1) + 대기 10초) + 검색 statement_timeout + 생성 최악 + DB 단계 여유 15초(OPEN-12).
+QUERY_DEADLINE_SECONDS = (
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS * (EMBEDDING_MAX_RETRIES + 1) + 10
+    + SEARCH_STATEMENT_TIMEOUT_MS // 1000
+    + GENERATION_WALL_CLOCK_SECONDS
+    + 15
+)
+GUNICORN_TIMEOUT_SECONDS = 240  # 질의 처리 마감보다 길어야 한다. graceful_timeout도 같은 값이다(재시작 때 처리 스레드 고아 방지, 아키텍처 8.1)
+GUNICORN_THREADS = 8  # 질의 하나가 스레드 2개(요청, 처리)를 쓴다. 동시 질의는 이 값의 절반 정도다. 측정 전 잠정값(OPEN-05)
+
+QUERY_QUESTION_MAX_CHARS = 500  # 질문 길이 한도. 400 INVALID_INPUT
+QUERY_PRIOR_TURNS = 3  # T: 모델 맥락에 넣을 이전 턴 수
+QUERY_PRIOR_CHUNKS = 6  # P: 모델에 다시 보낼 이전 청크 수
+QUERY_NEW_CANDIDATES = 8  # N: RRF 상위에서 새로 보내는 후보 수(후보 전체 SEARCH_RESULT_LIMIT 중)
+QUERY_EVIDENCE_MAX = 5  # 근거 전용 결과에 싣는 근거 수
+QUERY_PROCESSING_CONCURRENCY = 4  # 프로세스당 처리 스레드 세마포어. 넘으면 스트림 전 429 APP_RATE_LIMITED(OPEN-05, 측정 전 잠정값)
+QUERY_HEARTBEAT_SECONDS = 15  # SSE 주석 heartbeat 간격(아키텍처 4.1)
+QUERY_IN_PROGRESS_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 진행 중 표시의 만료. 죽은 프로세스의 행은 이 시각 뒤 회수된다(아키텍처 8.1)
+
+# 지출(아키텍처 6절, ERD 2.3). 금액은 마이크로 달러(1 USD = 1,000,000)의 정수다.
+GENERATION_PRICE_MICRO_USD_PER_MTOK = {"input": 2_000_000, "output": 10_000_000, "cache_read": 100_000, "cache_write": 2_500_000}
+# 정산 규칙: `usage`가 있으면 그 값, 없으면 호출의 모든 시도가 깨끗한 거절(429와 408·409를 뺀 4xx)일 때만 0이고 그 밖의 실패는 예약액 전부다(answers/service.py `_actual_cost`).
+GENERATION_TOKENS_PER_CHAR_UPPER = 2  # 지출 예약의 입력 토큰 상한 = 글자 수 x 이 값(한 글자를 두 토큰으로 쳐도 넘지 않는 값, 측정 전 잠정값)
+GENERATION_PROMPT_OVERHEAD_TOKENS = 100  # search_result 블록·text 블록마다 더하는 구조 토큰(잠정)
+GENERATION_DAILY_CAP_MICRO_USD = 2_000_000  # 일일 지출 상한 $2. 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫(OPEN-11, 사용자 확인 전)
+SPEND_RESERVATION_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 이 시간이 지난 예약은 정리 명령이 회수한다(아키텍처 6절 "만료 기준 TBD")
+
+# 공개 시연 상한(D8, D13, D23).
+DEMO_SESSION_GENERATION_LIMIT = 10  # 방문 세션당 생성 호출 수
+DEMO_MAX_CONCURRENT_GENERATIONS = 3  # 시연 전체 동시 생성 N건(IP당 1건과 별개, 값 측정 뒤)
+QUERY_RETRY_AFTER_SECONDS = 10  # 429 GENERATION_IN_PROGRESS·APP_RATE_LIMITED의 Retry-After 헤더(초, 잠정값)

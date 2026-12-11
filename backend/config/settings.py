@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 # 처리 한도 설정 값(config/limits.py). 정본은 시스템 아키텍처 5.9절이다.
 from config.limits import *  # noqa: F401,F403
+from answers.providers.backend import resolve_backend_name as resolve_generation_backend_name
 from library.embeddings.backend import resolve_backend_name
 from library.formats.names import parse_enabled_formats
 
@@ -34,6 +35,15 @@ VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
 EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
 EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
 
+# 생성 백엔드(answers/providers/backend.py): fake(결정적 가짜, 시험·CI·키 없는 fixture 모드의 기본) 또는 anthropic(공식 SDK, claude-sonnet-5-5).
+# 비워 두면 ANTHROPIC_API_KEY가 있을 때만 anthropic이다. 키는 환경 변수로만 주고 저장소와 로그에 넣지 않는다.
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+GENERATION_BACKEND = resolve_generation_backend_name(os.getenv("KH_GENERATION_BACKEND", ""), ANTHROPIC_API_KEY)
+# 공개 시연의 생성 호출 스위치(아키텍처 8.1 기능 플래그). 0이면 모든 질의가 근거 전용이고 Claude 송신은 0회다.
+GENERATION_ENABLED = os.getenv("KH_GENERATION_ENABLED", "1") == "1"
+# 가짜 생성 공급자가 호출마다 기다리는 초(기본 0). 시연·스모크에서 단계 이벤트가 하나씩 도착하는 것을 눈으로 보려고 올린다. 시험은 0이다.
+GENERATION_FAKE_DELAY_SECONDS = float(os.getenv("KH_FAKE_GENERATION_DELAY_SECONDS", "0") or "0")
+
 # 색인 워커의 생존 표시 파일(워커가 반복마다 수정 시각을 갱신하고 compose 상태 확인이 읽는다).
 INDEX_WORKER_LIVENESS_FILE = os.getenv("KH_WORKER_LIVENESS_FILE", "/tmp/kh-index-worker.alive")
 
@@ -63,6 +73,8 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 AUTH_USER_MODEL = "organizations.User"
+# 정적 파일을 서빙하지 않는 API 프로젝트라 쓰지 않는다. Django 시험용 실서버(live_server, 스모크 명령 시험)의 정적 파일 처리기가 값을 요구해서 둔다.
+STATIC_URL = "/static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "UTC"

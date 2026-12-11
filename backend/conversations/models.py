@@ -81,9 +81,9 @@ class Turn(models.Model):
     cited_chunk_ids = ArrayField(models.UUIDField(), default=list, blank=True)
     # 인용마다 문서명·버전·위치(locator)·근거 문단 사본(D3, 확장 D43). evidence_only의 근거 발췌도 여기에 있다.
     citation_snapshots = models.JSONField(default=list, blank=True)
-    # 모델에 보낸 청크(`sent[]`). 다시 열 때 재판정 대상이다(아키텍처 3.4). 질의 기록이 생기면 같은 값이 `QueryRecord.used_chunk_ids`에 있다.
+    # 모델에 보낸 청크(`sent[]`) 가운데 응답 커밋 재판정을 통과한 것. 다시 열 때 재판정 대상이다(아키텍처 3.4). 같은 값이 `QueryRecord.used_chunk_ids`에 있다.
     used_chunk_ids = ArrayField(models.UUIDField(), default=list, blank=True)
-    # 응답 커밋 뒤 채운다. 질의 기록 모델이 생기면(이슈 9) 복합 FK를 더한다.
+    # 응답 커밋 뒤 채운다. (org_id, query_record_id) -> QueryRecord(org_id, id) 복합 FK는 마이그레이션 0004의 RunSQL이다(ERD 3.1).
     query_record_id = models.UUIDField(null=True, blank=True)
     created_at = models.DateTimeField(db_default=Now())
     updated_at = models.DateTimeField(db_default=Now())

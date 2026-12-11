@@ -168,7 +168,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 ### 대화 API
 
-`conversations` 앱이 대화(`Conversation`), 턴(`Turn`), 질문별 범위(`TurnScope`, 폴더 FK 없는 uuid)를 저장합니다. 이 이슈는 저장·목록·다시 열기·삭제만 하고 답을 만들지 않습니다(질의 처리와 Claude 호출은 이슈 9). 턴 쓰기 함수 `conversations.services.append_turn(subject, conversation, result)`는 질문, 범위 폴더 ID, 답 블록, 인용 청크, 인용 표시 사본(형식별 `locator`와 `location_label`, 근거 문단)을 받아 쓰고 시험이 직접 부릅니다.
+`conversations` 앱이 대화(`Conversation`), 턴(`Turn`), 질문별 범위(`TurnScope`, 폴더 FK 없는 uuid)를 저장합니다. 저장·목록·다시 열기·삭제는 이 앱이 하고 답을 만드는 일은 `answers` 앱이 합니다(아래 "질의와 생성"). 턴 쓰기는 `conversations.services.append_turn(subject, conversation, result)` 한 곳이고 질문, 범위 폴더 ID, 답 블록, 인용 청크, 인용 표시 사본(형식별 `locator`와 `location_label`, 근거 문단)을 받아 씁니다. 질의 처리는 `start_turn`(진행 중 턴을 만든다)과 `settle_turn`(응답 커밋이 `done`·`failed`로 바꾼다)으로 같은 잠금 규칙(`Conversation` 행 FOR UPDATE)을 따릅니다.
 
 | 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
 | --- | --- |
@@ -177,6 +177,50 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | `DELETE conversations/{id}/` | 대화와 턴을 실제로 지운다(204). CSRF만 필요하고 멱등 키는 쓰지 않는다 |
 
 조회는 주체 `(org, user, visit)` 범위 매니저(`Conversation.objects.for_subject`) 한 곳을 지나고 범위 없는 조회는 예외입니다. 남의 대화, 다른 조직의 대화, 다른 방문 세션의 대화, 없는 대화, 형식이 틀린 ID는 열기와 삭제 모두 같은 404이고, `DEMO`인데 세션에 유효한 방문 세션이 없으면 401입니다. 시연 로그인은 방문 세션을 첫 DEMO 조직에만 만들므로(`DemoVisit`은 조직 하나, 체험 계정 세 개는 각각 조직 하나에 속한다) DEMO 멤버십이 여러 조직인 계정은 첫 조직 밖에서 401입니다. 시드 계정은 모두 한 조직이라 해당하지 않는 알려진 한계입니다. 다시 열기는 턴 수와 상관없이 `allowed_chunks` 1회와 `visible_folders` 1회만 부릅니다(`tests/test_conversation_reopen.py`, `tests/test_conversation_reopen_api.py`가 호출 횟수와 질의 수를 단언). 시험: `tests/test_conversation_models.py`(복합 FK·연쇄 삭제), `test_conversation_subject.py`, `test_conversation_citations.py`(위치 종류 5개), `test_conversation_append_turn.py`, `test_conversation_reopen.py`, `test_conversation_api.py`(404 경로·401), `test_conversation_concurrency.py`(응답 커밋과 삭제 경합, 실제 DB 연결 여러 개).
+
+### 질의와 생성
+
+`answers` 앱이 질의를 받아 검색하고 Claude로 답을 만든 뒤 서버가 인용을 대조해 내보냅니다(이슈 9). 공급자는 `claude-sonnet-5-5`(공식 `anthropic` SDK 2.19.0)이고, 키가 없으면 결정적 가짜 공급자가 답합니다(키 없는 fixture 모드). 테스트와 CI는 네트워크를 쓰지 않습니다.
+
+| 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
+| --- | --- |
+| `POST queries/` | `question`(1~500자) 또는 `seed_question_id`, 선택 `conversation_id`·`scope_folder_id`. 멱등 키 없음. 응답은 `text/event-stream`: 첫 이벤트 `turn`, `stage` 3종(근거 검색, 답변 작성, 인용 확인), 끝에 `result`(또는 `error`) 하나. 스트림 전 오류(401, 403, 400, 404, 429 `GENERATION_IN_PROGRESS`·`APP_RATE_LIMITED`)는 problem+json이고 거절된 요청은 대화도 턴도 만들지 않습니다 |
+| `GET seed-questions/` | 모든 역할. 현재 조직의 시드 질문 `results[]`(`id`, `text`) |
+
+| 환경 변수 | 내용 |
+| --- | --- |
+| `KH_GENERATION_BACKEND` | `fake` 또는 `anthropic`. 비워 두면 `ANTHROPIC_API_KEY`가 있을 때만 `anthropic`, 없으면 `fake`(CI와 로컬 기본). `anthropic`인데 키가 비면 질의는 `PROVIDER_NOT_CONFIGURED` 근거 전용으로 닫힙니다 |
+| `ANTHROPIC_API_KEY` | Anthropic API 키. `.env`에만 두고 커밋하지 않습니다. compose가 백엔드·워커·마이그레이션 서비스에 그대로 넘깁니다 |
+| `KH_GENERATION_ENABLED` | `0`이면 모든 질의가 근거 전용이고 Claude 송신이 0회입니다(공개 시연 스위치) |
+| `KH_FAKE_GENERATION_DELAY_SECONDS` | 가짜 공급자가 호출마다 기다리는 초(기본 0). stage 이벤트가 하나씩 도착하는 것을 눈으로 보고 싶을 때 올립니다 |
+
+처리 흐름(시스템 아키텍처 4절과 같은 순서): 요청 스레드가 대화를 확인하고 진행 중 표시(DB 행)를 삽입하면서 진행 중 턴을 만든 뒤(429 순서: 같은 사용자·방문의 진행 중 행이 먼저 `GENERATION_IN_PROGRESS`, 없을 때만 시연 IP당 1건·시연 전체 동시 상한이 `APP_RATE_LIMITED`) DB 연결을 반납하고 처리 스레드를 띄웁니다. 처리 스레드는 이전 턴(저장된 턴에서 최근 T개와 인용 청크)과 현재 질문으로 검색하고(키워드+벡터+RRF, ACL 먼저), 근거 충분성 -> 플래그·키·시연 세션 한도·일일 지출 예약 -> DB 연결 반납 -> Claude 호출 -> 정산(별도 트랜잭션) -> 인용 대조 -> 응답 커밋 순서로 갑니다. 응답 커밋은 `Conversation`만 잠그고 실제로 조립해 보낸 청크 `sent[]`와 근거를 재판정 쿼리 1회로 다시 판정해 하나라도 불허면 답 전체를 버립니다. 연결이 끊겨도 처리 스레드는 끝까지 실행하고, 끝나기 전에 진행 중 표시와 연결을 풀어 결과를 받자마자 다음 질문을 보내도 429가 나지 않습니다. 공급자 429·시간 초과·거절·잘림·빈 응답·4xx·5xx는 HTTP 오류가 아니라 `result`의 `evidence_only`(허용 근거만)이고, 근거가 없거나 검증된 인용이 0개면 중립 문구의 `withheld`입니다. 없는·숨은·다른 조직·빈 폴더를 범위로 지정한 질문은 같은 코드 경로를 지나 응답 바이트가 같습니다(시험이 UUID·시각을 뺀 바이트를 비교).
+
+**잠정값**(모두 `backend/config/limits.py`. 생성 평가(KH-F08)와 부하 측정 전이라 사용자 확인 대상입니다)
+
+| 값 | 설정 | 근거 |
+| --- | --- | --- |
+| 모델·사고·effort | `claude-sonnet-5-5`, `thinking: between_tools`, `effort: medium`, `max_tokens` 1,500 | 문서(2026-12-11): Sonnet 5.5는 `thinking: disabled`가 400이고 `between_tools`가 가장 낮은 설정이며 effort high 이하에서만 받습니다. effort는 OPEN-14에 따라 생성 평가에서 low·medium·between_tools를 비교해 고정합니다 |
+| SDK 시간·재시도 | `timeout` 45초, `max_retries` 1, `retry-after` 상한 10초 | SDK 기본(10분, 2회)을 쓰지 않습니다. SDK 2.19.0은 응답의 `retry-after`만큼 상한 없이 기다려서(코드 확인, 시험 `test_a_huge_retry_after_is_cut_to_the_cap...`) 응답 훅으로 줄입니다. 호출 최악 벽시계 = 2 x 45 + 10 = 100초 |
+| 처리 마감·gunicorn | 처리 마감 170초(임베딩 50 + 검색 5 + 호출 100 + 여유 15), gunicorn gthread `--threads 8 --timeout 240 --graceful-timeout 240`, 프로세스당 처리 스레드 4개 | 값 사이의 관계는 `tests/test_query_limits.py`(Dockerfile CMD 포함)가 지킵니다. 부하 측정은 아직 없습니다(OPEN-05·24) |
+| 이전 턴·청크 | T 3, P 6, 새 후보 N 8, 근거 전용의 근거 최대 5개, 질문 500자 | 측정 뒤 배분(OPEN-11)이라 임의의 시작값입니다 |
+| 지출 | 일일 상한 $2(2,000,000 마이크로 달러), 단가 입력 $2·출력 $10·캐시 읽기 $0.10·캐시 쓰기 $2.50 per MTok, 글자당 토큰 상한 2 | 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫을 가정한 값입니다. 단가는 문서(2026-12-11)와 같습니다 |
+| 정산 규칙 | `usage`가 있으면 그 값. 없으면 호출의 모든 시도가 공급자의 깨끗한 거절(429와 408·409를 뺀 4xx)이면 0, 시간 초과·연결 실패·5xx·408·409가 한 번이라도 있으면 예약액 전부 | 재시도(`max_retries` 1)의 앞 시도가 이미 과금됐을 수 있어서 보수적으로 잡습니다(`ProviderResponse.possibly_billed`, 시험 `test_a_failure_without_usage_is_possibly_billed...`) |
+| 시연 | 방문 세션당 생성 10회, 시연 전체 동시 3건, IP당 1건 | D8·D13의 N 값(측정 뒤) |
+
+**공식 문서 확인(2026-12-11, `claude-api` 스킬과 Claude 플랫폼 문서 도구)**: [Search results](https://platform.claude.com/docs/en/build-with-claude/search-results)(`search_result` 블록 모양, 인용 필드 `search_result_index`·`start_block_index`·`end_block_index`(끝 미포함), citations는 요청 안에서 모두 켜거나 모두 끔, `search_result`는 user 메시지에만), [Handling stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)(`end_turn`, `max_tokens`, `refusal`·`stop_details`, `model_context_window_exceeded`), [API errors](https://platform.claude.com/docs/en/api/errors)(상태·SDK 예외 표, 429 `RateLimitError`, 504 `GatewayTimeoutError`, 클라이언트 시간 초과 `APITimeoutError`, 4xx `APIStatusError`, 재시도와 `retry-after`), [Claude Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)(400이 되는 인자 5개, `between_tools`, 가격, 강제 `tool_choice` 금지), [Claude Sonnet 5.5 overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)(모델 ID, 가격 $2/$10, 캐시 읽기 $0.10), 스킬의 `python/claude-api/README.md`(timeout·max_retries·오류 처리·`usage` 필드). 토큰 사용량 필드는 `usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`입니다.
+
+**키 없는 fixture 모드와 스모크**: 키가 없으면 가짜 공급자가 질문과 낱말을 가장 많이 공유하는 문단을 그대로 인용한 답을 냅니다(같은 입력이면 같은 답). 실행 중인 스택에서(PowerShell과 POSIX 공통, 컨테이너 안 `DEMO_PASSWORD`로 로그인):
+
+```bash
+docker compose exec -T -e DJANGO_DEBUG=1 backend python manage.py seed_demo          # 가상 조직·계정(이미 있으면 그대로)
+docker compose exec -T backend python manage.py seed_questions                        # 가상 시드 질문
+docker compose exec -T backend python manage.py smoke_query                           # 문서 하나를 올려 색인되면 질문하고 SSE를 result까지 읽는다
+```
+
+`smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 배포 스모크(아키텍처 8.1 "시드 질의 1건")도 이 명령이고, 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 정리 명령의 질의 몫은 `manage.py cleanup_answers`(만료된 진행 중 표시, 고아 지출 예약)입니다. 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
+
+시험(이 이슈에서 282개 더함, 모두 네트워크 없음): `tests/test_generation_fake.py`·`test_generation_anthropic.py`(httpx2 MockTransport로 SDK 전체 경로: 요청 모양, 429·시간 초과·4xx·5xx 분류, `stop_reason`, 인용 해석, `retry-after` 상한, 로그에 질문 없음)·`test_generation_backend.py`, `test_answers_models.py`(복합 FK, 부분 유일 제약), `test_answers_verify.py`(인용 대조), `test_answers_spend.py`(예약, 정산, 회수, 상한 동시성, 정산과 회수의 경합), `test_answers_inprogress.py`(429 순서, advisory lock 동시성), `test_answers_pipeline.py`·`test_answers_pipeline_followup.py`(결과 상태 표, 후속 질문, 철회된 저장 청크 응답 동일성, 응답 커밋 재판정, 폴더 범위 응답 동일), `test_query_api.py`(SSE 이벤트 순서, 스트림 전 problem+json, 끊김, 생성 중 삭제·철회, 상한 뒤 송신 0회, DB 연결 수 불변, 폴더 범위 응답 바이트 동일, 시연 방문), `test_query_stream.py`, `test_query_limits.py`(값 사이 관계, Dockerfile CMD), `test_smoke_query.py`(실제 HTTP 서버에 대한 스모크 명령), `test_conversation_turn_lifecycle.py`. 동시성·경합 시험은 코드를 잠시 망가뜨려(`DailySpend` 잠금 제거, 정산의 이중 해제, 시연 advisory lock 제거, 큐 상한, `retry-after` 훅 제거, 연결 반납 제거, 재판정 폐기 제거) 실패하는 것을 확인했습니다.
 
 ### 형식 API와 형식 모듈
 
@@ -230,6 +274,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
+            answers 앱: 질의 처리(`service.py`), 응답 커밋(`commit.py`), SSE·처리 스레드(`stream.py`), 인용 대조(`verify.py`), 모델 입력 조립(`assemble.py`), 지출(`spend.py`), 진행 중 표시(`inprogress.py`), 공급자(`providers/`: SDK 어댑터, 가짜, 백엔드 고르기)
             library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). viewer(청크·문서 화면·원문 열람 API), 자리만 있는 패키지: converters. search 앱: 열람 ACL 집합 SQL 한 곳(`acl.py`), 공개 함수(`api.py`), 쌍별 설명 함수(`explain.py`), 하이브리드 후보(`hybrid.py`), 접근 판정 API
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json

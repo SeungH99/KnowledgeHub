@@ -9,10 +9,14 @@ from rest_framework.exceptions import APIException
 from config.api_exceptions import ProblemError, handle_exception
 
 
-def handle(exc):
+def handle_response(exc):
     request = RequestFactory().get("/api/v1/anything/")
     request.request_id = "req-example-2"
-    response = handle_exception(exc, {"request": request})
+    return handle_exception(exc, {"request": request})
+
+
+def handle(exc):
+    response = handle_response(exc)
     return response.status_code, json.loads(response.content), response["Content-Type"]
 
 
@@ -31,6 +35,14 @@ def test_extra_fields_of_a_problem_error_are_added_to_the_body():
 
     assert status == 409
     assert (body["child_folder_count"], body["document_count"]) == (2, 5)
+
+
+def test_headers_of_a_problem_error_are_added_to_the_response():
+    response = handle_response(ProblemError("RATE_LIMITED", extra={"reason": "GENERATION_IN_PROGRESS"}, headers={"Retry-After": "10"}))
+
+    assert response.status_code == 429
+    assert response["Retry-After"] == "10"
+    assert json.loads(response.content)["reason"] == "GENERATION_IN_PROGRESS"
 
 
 def test_a_problem_error_is_an_api_exception():

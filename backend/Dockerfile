@@ -36,6 +36,7 @@ COPY evaluation ./evaluation
 COPY idempotency ./idempotency
 USER app
 # 워커 수는 WEB_CONCURRENCY 환경 변수로 정한다(없으면 1). 컨테이너에 mem_limit은 걸지 않는다(2026-12-09 사용자 결정).
-# gthread, timeout은 질의 생성(Claude 호출) 이슈에서 정한다(시스템 아키텍처 8.1).
+# 질의는 SSE로 길게 열려 있고(요청 스레드) 처리 스레드를 따로 둔다. 그래서 gthread 워커이고 질의 하나가 스레드 2개를 쓴다(시스템 아키텍처 8.1, OPEN-05).
+# --timeout과 --graceful-timeout은 질의 처리 마감(config/limits.py QUERY_DEADLINE_SECONDS)보다 길어야 한다. 값은 GUNICORN_TIMEOUT_SECONDS·GUNICORN_THREADS와 같다(시험이 지킨다).
 # 하트비트 파일은 tmpfs인 /dev/shm에 둔다. 제어 소켓은 홈 디렉터리가 없어 쓰지 않는다.
-CMD ["gunicorn", "config.wsgi", "--bind", "0.0.0.0:8000", "--worker-tmp-dir", "/dev/shm", "--no-control-socket"]
+CMD ["gunicorn", "config.wsgi", "--bind", "0.0.0.0:8000", "--worker-class", "gthread", "--threads", "8", "--timeout", "240", "--graceful-timeout", "240", "--worker-tmp-dir", "/dev/shm", "--no-control-socket"]

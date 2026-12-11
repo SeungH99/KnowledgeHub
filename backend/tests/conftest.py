@@ -29,3 +29,11 @@ def isolated_original_storage(settings, tmp_path):
 def pin_fake_embedding_backend(settings):
     # 시험은 네트워크를 쓰지 않는다. .env의 KH_EMBEDDING_BACKEND·VOYAGE_API_KEY 값에 흔들리지 않게 가짜 백엔드로 고정한다.
     settings.EMBEDDING_BACKEND = "fake"
+
+
+@pytest.fixture(autouse=True)
+def pin_fake_generation_backend(settings):
+    # 시험은 네트워크를 쓰지 않는다. .env의 KH_GENERATION_BACKEND·ANTHROPIC_API_KEY 값에 흔들리지 않게 가짜 공급자로 고정한다.
+    settings.GENERATION_BACKEND = "fake"
+    settings.ANTHROPIC_API_KEY = ""
+    settings.GENERATION_FAKE_DELAY_SECONDS = 0.0
