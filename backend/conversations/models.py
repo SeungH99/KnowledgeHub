@@ -78,11 +78,11 @@ class Turn(models.Model):
     # 블록 텍스트와 블록별 인용 번호 [{"text": ..., "citation_ids": ["c1"]}].
     answer_blocks = models.JSONField(null=True, blank=True)
     # 인용 순서의 청크 ID. FK가 아니라 배열이다(청크가 지워져도 턴이 남는다).
-    cited_chunk_ids = ArrayField(models.UUIDField(), default=list)
+    cited_chunk_ids = ArrayField(models.UUIDField(), default=list, blank=True)
     # 인용마다 문서명·버전·위치(locator)·근거 문단 사본(D3, 확장 D43). evidence_only의 근거 발췌도 여기에 있다.
-    citation_snapshots = models.JSONField(default=list)
+    citation_snapshots = models.JSONField(default=list, blank=True)
     # 모델에 보낸 청크(`sent[]`). 다시 열 때 재판정 대상이다(아키텍처 3.4). 질의 기록이 생기면 같은 값이 `QueryRecord.used_chunk_ids`에 있다.
-    used_chunk_ids = ArrayField(models.UUIDField(), default=list)
+    used_chunk_ids = ArrayField(models.UUIDField(), default=list, blank=True)
     # 응답 커밋 뒤 채운다. 질의 기록 모델이 생기면(이슈 9) 복합 FK를 더한다.
     query_record_id = models.UUIDField(null=True, blank=True)
     created_at = models.DateTimeField(db_default=Now())
