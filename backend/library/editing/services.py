@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
 from config.api_exceptions import InvalidInput, ProblemError
+from config.timeformat import iso
 from library.documents import services as document_services
 from library.documents import storage
 from library.documents.models import Document, DocumentDepartment, DocumentVersion, Lifecycle
@@ -126,6 +127,45 @@ def save(authority, document_id, *, draft_id, lease_token, scope, written):
     EditorDraft.objects.filter(pk=draft.pk).update(id=new_draft_id, base_version_id=accepted.version.id, updated_at=timezone.now())
     leases.extend(document.id, authority.user_id, lease_token)
     return accepted, new_draft_id
+
+
+def convert_to_conflict_copy(authority, document_id, *, draft_id, replace_existing):
+    """충돌 사본 전환(확장 D58, D64). 한 트랜잭션에서 내 임시 저장을 CONFLICT_COPY로 보존하고 최신 버전 기준의 새 임시 저장을 만든다.
+
+    잠금 순서(6.1): Document FOR UPDATE(4) -> EditLease(5) -> EditorDraft(6). 이전 충돌 사본이 있고 replace_existing이 아니면 아무것도 바꾸지 않고
+    409 DOCUMENT_STATE_CONFLICT(existing_conflict_copy)로 알린다(사용자가 덮기를 확인한 뒤 다시 보낸다). 남이 살아 있는 임대를 쥐고 있으면
+    새 임시 저장은 만들지 않고 사본만 보존해 최신 버전을 읽기 전용으로 연다. 사본의 30일은 만든 시각부터다.
+    """
+    document = access.get_editable_document(authority, document_id, lock=True)
+    access.require_editable_state(document)
+    if document.lifecycle == Lifecycle.DRAFT:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")  # 버전이 없는 문서는 부딪힐 최신 버전이 없다
+    lease = leases.acquire(document, authority.user_id)
+    draft = my_draft(document.id, authority.user_id, lock=True)
+    if draft is None or draft.id != draft_id:
+        raise ProblemError("VERSION_CONFLICT")
+    existing = my_draft(document.id, authority.user_id, DraftKind.CONFLICT_COPY, lock=True)
+    if existing is not None and not replace_existing:
+        raise ProblemError(
+            "DOCUMENT_STATE_CONFLICT",
+            extra={"existing_conflict_copy": {"id": str(existing.id), "updated_at": iso(existing.updated_at)}},
+        )
+    if existing is not None:
+        existing.delete()
+    draft.kind = DraftKind.CONFLICT_COPY
+    draft.updated_at = timezone.now()
+    draft.save(update_fields=["kind", "updated_at"])
+
+    latest = latest_version(document)
+    content = source_content(latest)
+    if lease is None:
+        holder = leases.current(document.id).user
+        body = edit_session_body(read_only=True, lease=None, holder=holder, draft=None, latest=latest, source_content=content)
+    else:
+        body = edit_session_body(
+            read_only=False, lease=lease, holder=None, draft=new_draft(document, authority.user_id, latest, content), latest=latest, source_content=content
+        )
+    return {"conflict_copy": {"id": str(draft.id), "updated_at": iso(draft.updated_at)}, **body}
 
 
 def read_draft(authority, document_id, kind=DraftKind.DRAFT):

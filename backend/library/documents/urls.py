@@ -13,6 +13,7 @@ urlpatterns = [
     path("<str:document_id>/reindex/", views.DocumentReindex.as_view()),
     path("<str:document_id>/edit-lease/", editing_views.EditLease.as_view()),
     path("<str:document_id>/draft/", editing_views.Draft.as_view()),
+    path("<str:document_id>/draft/conflict-copy/", editing_views.ConflictCopy.as_view()),
     path("<str:document_id>/save/", editing_views.Save.as_view()),
     path("<str:document_id>/conflict-copy/", editing_views.ConflictCopyRead.as_view()),
     path("<str:document_id>/view/", view_views.DocumentView.as_view()),

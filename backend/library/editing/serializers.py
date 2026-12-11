@@ -39,6 +39,18 @@ class SaveSerializer(StrictSerializer):
     scope = ScopeSerializer(required=False)
 
 
+class ConflictCopySerializer(StrictSerializer):
+    """POST draft/conflict-copy/: draft_id와 선택 replace_existing(이전 충돌 사본을 덮겠다는 사용자의 확인, 불리언만)."""
+
+    draft_id = StrictUUIDField()
+    replace_existing = serializers.BooleanField(required=False, default=False)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "replace_existing" in data and not isinstance(data["replace_existing"], bool):
+            raise serializers.ValidationError({"replace_existing": "true 또는 false여야 합니다."})
+        return super().to_internal_value(data)
+
+
 def draft_body(draft):
     """임시 저장 한 건의 모양(`draft`와 `conflict-copy`가 같다). 없으면 None."""
     if draft is None:

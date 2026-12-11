@@ -12,7 +12,7 @@ from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents.views import DocumentApiView, accepted_body, run_with_stored_original
 from library.editing import services
 from library.editing.models import DraftKind
-from library.editing.serializers import PutDraftSerializer, SaveSerializer, draft_body
+from library.editing.serializers import ConflictCopySerializer, PutDraftSerializer, SaveSerializer, draft_body
 from library.folders import services as folder_services
 from library.folders.serializers import scope_json, scope_of
 
@@ -128,5 +128,33 @@ class Save(DocumentApiView):
                 "lease_token": str(data["lease_token"]),
                 "scope": scope_json(scope) if scope else None,
             },
+            work=work,
+        )
+
+
+class ConflictCopy(DocumentApiView):
+    """POST documents/{id}/draft/conflict-copy/: [내 내용 복사하고 최신 버전 열기]. 이전 사본은 replace_existing으로 덮기를 확인한 요청에서만 덮는다."""
+
+    def post(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        serializer = ConflictCopySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        def work():
+            return 200, services.convert_to_conflict_copy(
+                authority, document_id, draft_id=data["draft_id"], replace_existing=data["replace_existing"]
+            )
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.conflict_copy",
+            target_key=str(document_id),
+            canonical={"draft_id": str(data["draft_id"]), "replace_existing": data["replace_existing"]},
             work=work,
         )
