@@ -34,8 +34,16 @@ def get_provider():
     if name == "anthropic":
         if not settings.ANTHROPIC_API_KEY:
             raise ProviderNotConfigured()
-        # SDK 클라이언트는 스레드 안전하고 연결 풀을 공유한다. 설정(키, 한도)이 바뀐 경우만 새로 만든다.
-        wanted = (settings.ANTHROPIC_API_KEY, settings.GENERATION_REQUEST_TIMEOUT_SECONDS, settings.GENERATION_MAX_RETRIES)
+        # SDK 클라이언트는 스레드 안전하고 연결 풀을 공유한다. 설정(키, 모델, 한도, effort 등 만들 때 쓴 값)이 바뀐 경우만 새로 만든다.
+        wanted = (
+            settings.ANTHROPIC_API_KEY,
+            settings.GENERATION_MODEL,
+            settings.GENERATION_REQUEST_TIMEOUT_SECONDS,
+            settings.GENERATION_MAX_RETRIES,
+            settings.GENERATION_MAX_TOKENS,
+            settings.GENERATION_EFFORT,
+            settings.GENERATION_RETRY_AFTER_CAP_SECONDS,
+        )
         if _anthropic_provider is None or _anthropic_provider[0] != wanted:
             provider = AnthropicProvider(
                 api_key=settings.ANTHROPIC_API_KEY,

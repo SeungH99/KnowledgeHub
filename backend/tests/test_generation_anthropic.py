@@ -284,3 +284,30 @@ def test_a_huge_retry_after_is_cut_to_the_cap_so_the_wall_clock_stays_bounded():
     assert response.outcome is Outcome.RATE_LIMITED
     assert len(calls) == 2
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"retry-after-ms": "3600000"},  # SDK 2.19.0은 retry-after-ms(밀리초)를 retry-after보다 먼저 읽는다
+        {"retry-after-ms": "3600000", "retry-after": "1"},
+        {"retry-after-ms": "3600000", "retry-after": "3600"},
+        {"retry-after-ms": "not-a-number", "retry-after": "3600"},
+    ],
+)
+def test_a_huge_retry_after_ms_is_cut_to_the_cap_too(headers):
+    import time
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx2.Response(429, json=error_body("rate_limit_error"), headers=headers)
+
+    provider = provider_with(handler, max_retries=1, retry_after_cap_seconds=0.05)
+    started = time.monotonic()
+    response = provider.generate(make_request())
+
+    assert response.outcome is Outcome.RATE_LIMITED
+    assert len(calls) == 2
+    assert time.monotonic() - started < 5

@@ -60,3 +60,39 @@ def test_the_default_backend_is_anthropic_only_when_a_key_is_present(backend_nam
 def test_the_tests_run_on_the_fake_backend_whatever_the_environment_says(settings):
     # conftest가 고정한다. .env에 키가 있어도 시험은 진짜 API를 부르지 않는다.
     assert settings.GENERATION_BACKEND == "fake"
+
+
+@pytest.mark.parametrize(
+    "name, value, attribute",
+    [
+        ("GENERATION_MODEL", "claude-sonnet-5", "model"),
+        ("GENERATION_MAX_TOKENS", 777, "max_tokens"),
+        ("GENERATION_EFFORT", "low", "effort"),
+    ],
+)
+def test_the_cached_anthropic_provider_follows_every_setting_it_was_built_from(settings, name, value, attribute):
+    settings.GENERATION_BACKEND = "anthropic"
+    settings.ANTHROPIC_API_KEY = "sk-ant-test-not-real"
+    before = backend.get_provider()
+
+    setattr(settings, name, value)
+    after = backend.get_provider()
+
+    assert getattr(after, attribute) == value and after is not before
+
+
+def test_the_cached_anthropic_provider_is_rebuilt_when_the_retry_after_cap_changes(settings):
+    settings.GENERATION_BACKEND = "anthropic"
+    settings.ANTHROPIC_API_KEY = "sk-ant-test-not-real"
+    before = backend.get_provider()
+
+    settings.GENERATION_RETRY_AFTER_CAP_SECONDS = settings.GENERATION_RETRY_AFTER_CAP_SECONDS + 5
+
+    assert backend.get_provider() is not before
+
+
+def test_the_same_settings_reuse_one_provider_and_its_connection_pool(settings):
+    settings.GENERATION_BACKEND = "anthropic"
+    settings.ANTHROPIC_API_KEY = "sk-ant-test-not-real"
+
+    assert backend.get_provider() is backend.get_provider()

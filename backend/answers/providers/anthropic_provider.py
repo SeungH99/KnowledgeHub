@@ -24,19 +24,30 @@ _RETRYABLE_CLIENT_STATUS = {408, 409}
 
 
 def _cap_retry_after(cap_seconds):
-    """응답 훅: retry-after 헤더가 cap보다 길면 cap으로 줄인다. SDK 재시도 대기에 상한이 없어서(2.19.0) 처리 스레드가 오래 멈추는 것을 막는다."""
+    """응답 훅: 재시도 대기 헤더를 cap보다 길지 않게 한다. SDK는 대기에 상한이 없고(2.19.0) `retry-after-ms`(밀리초)를 `retry-after`(초, 없으면 HTTP 날짜)보다
+    먼저 읽는다. 둘 다 줄이고, 숫자가 아닌 값은 지워 날짜까지 기다리지 않게 한다. 처리 스레드가 시간 단위로 멈추는 것을 막는다."""
+
+    def number(name):
+        value = response_headers.get(name)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except ValueError:
+            del response_headers[name]
+            return None
 
     def hook(response):
-        value = response.headers.get("retry-after")
-        try:
-            seconds = float(value) if value is not None else None
-        except ValueError:
-            seconds = None  # HTTP 날짜 형식은 SDK가 따로 읽는다. 그대로 두면 날짜까지 기다릴 수 있어 지운다
-            if "retry-after" in response.headers:
-                del response.headers["retry-after"]
+        nonlocal response_headers
+        response_headers = response.headers
+        milliseconds = number("retry-after-ms")
+        if milliseconds is not None and milliseconds > cap_seconds * 1000:
+            response_headers["retry-after-ms"] = str(int(cap_seconds * 1000))
+        seconds = number("retry-after")
         if seconds is not None and seconds > cap_seconds:
-            response.headers["retry-after"] = str(cap_seconds)
+            response_headers["retry-after"] = str(cap_seconds)
 
+    response_headers = None
     return hook
 
 
