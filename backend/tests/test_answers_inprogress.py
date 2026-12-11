@@ -241,3 +241,25 @@ def test_an_expired_row_older_than_its_window_is_gone_after_reclaim(org):
     assert InProgressQuery.objects.filter(expires_at__lt=timezone.now() - timedelta(minutes=30)).count() == 1
     reclaim_expired()
     assert not InProgressQuery.objects.exists()
+
+
+def test_the_app_limit_gate_runs_only_after_the_own_in_progress_check(org):
+    subject = member_subject(org)
+    with transaction.atomic():
+        begin(subject, "10.0.0.1")
+    calls = []
+
+    with pytest.raises(ProblemError) as caught:
+        with transaction.atomic():
+            begin(subject, "10.0.0.1", gate=lambda: calls.append(1) or False)
+
+    assert caught.value.extra["reason"] == "GENERATION_IN_PROGRESS" and calls == []
+
+
+def test_a_closed_gate_is_app_rate_limited_and_writes_nothing(org):
+    with pytest.raises(ProblemError) as caught:
+        with transaction.atomic():
+            begin(member_subject(org), "10.0.0.1", gate=lambda: False)
+
+    assert caught.value.extra["reason"] == "APP_RATE_LIMITED"
+    assert not InProgressQuery.objects.exists()

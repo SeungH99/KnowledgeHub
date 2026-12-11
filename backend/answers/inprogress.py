@@ -31,12 +31,17 @@ def _own_rows(subject):
     return InProgressQuery.objects.filter(demo_visit_id=subject.visit_id)
 
 
-def begin(subject, client_ip, *, now=None):
-    """진행 중 행을 삽입해 돌려준다. 호출하는 쪽의 트랜잭션 안에서 부른다(턴 만들기와 같은 트랜잭션)."""
+def begin(subject, client_ip, *, now=None, gate=None):
+    """진행 중 행을 삽입해 돌려준다. 호출하는 쪽의 트랜잭션 안에서 부른다(턴 만들기와 같은 트랜잭션).
+
+    `gate`는 앱 한도(처리 스레드 자리 같은 것)를 확인하는 함수로, 자기 진행 중 행 확인 뒤에만 부른다(D23). False를 돌려주면 `APP_RATE_LIMITED`다.
+    """
     now = now or timezone.now()
     InProgressQuery.objects.filter(expires_at__lte=now).delete()
     if _own_rows(subject).exists():
         refuse(IN_PROGRESS)
+    if gate is not None and not gate():
+        refuse(APP_LIMITED)
     demo = subject.visit_id is not None
     if demo:
         with connection.cursor() as cursor:

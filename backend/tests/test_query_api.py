@@ -29,6 +29,16 @@ QUESTION = "발주 승인은 누가 하나요?"
 APPROVAL = "발주 승인은 구매팀장이 한다."
 
 
+@pytest.fixture(autouse=True)
+def fresh_slots():
+    # 처리 스레드 자리 수는 프로세스 전역이다. 앞 시험이 실패로 끝나도 다음 시험에 새지 않게 비운다.
+    from answers import stream
+
+    stream._slots_used = 0
+    yield
+    stream._slots_used = 0
+
+
 @pytest.fixture
 def org():
     return make_org("가상조직")
@@ -607,3 +617,77 @@ def test_an_unknown_or_foreign_seed_question_is_404(org, corpus):
 
     for seed_id in (uuid.uuid4(), foreign.id):
         assert_problem(post(client, queries_url(org), {"seed_question_id": str(seed_id)}, csrf_token(client)), 404, "NOT_FOUND")
+
+
+# 429 순서(D23): 자기 진행 중 행이 먼저, 프로세스 자리 같은 앱 한도는 그다음이다
+
+def test_a_user_with_a_running_query_gets_generation_in_progress_even_when_every_slot_is_taken(settings, org, corpus, use_provider):
+    settings.QUERY_PROCESSING_CONCURRENCY = 1
+    gate = threading.Event()
+    provider = use_provider(FakeProvider(gate=gate))
+    client, _ = reader_client(org, "reader")
+    first = ask(client, org)
+    assert provider.entered.wait(5)  # 자리 1개를 이 사용자의 질의가 쥐고 있다
+
+    second = ask(client, org)
+
+    assert assert_problem(second, 429, "RATE_LIMITED")["reason"] == "GENERATION_IN_PROGRESS"
+    gate.set()
+    read_stream(first)
+
+
+def test_a_refused_start_does_not_leak_or_double_release_a_slot(settings, org, corpus, use_provider):
+    from answers import stream
+
+    settings.QUERY_PROCESSING_CONCURRENCY = 2
+    gate = threading.Event()
+    provider = use_provider(FakeProvider(gate=gate))
+    client, _ = reader_client(org, "reader")
+    first = ask(client, org)
+    assert provider.entered.wait(5)
+    assert stream._slots_used == 1
+
+    assert ask(client, org).status_code == 429  # 자기 진행 중 행 때문에 거절: 자리를 얻지도 돌려주지도 않는다
+
+    assert stream._slots_used == 1
+    gate.set()
+    read_stream(first)
+    assert wait_until(lambda: stream._slots_used == 0)
+
+
+# 스트림 전 단계가 커밋된 뒤 실패하면 표시와 턴을 되돌린다
+
+class BoomThread:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        raise RuntimeError("스레드를 시작하지 못했다")
+
+
+def test_when_the_thread_cannot_start_the_row_is_removed_the_turn_fails_and_the_slot_is_returned_once(monkeypatch, settings, org, corpus, use_provider):
+    from answers import stream
+
+    settings.QUERY_PROCESSING_CONCURRENCY = 2
+    gate = threading.Event()
+    provider = use_provider(FakeProvider(gate=gate))
+    holder, _ = reader_client(org, "holder")
+    victim, victim_user = reader_client(org, "victim")
+    running = ask(holder, org)
+    assert provider.entered.wait(5)
+    assert stream._slots_used == 1  # 다른 사용자의 질의가 자리 1개를 쥐고 있다
+
+    monkeypatch.setattr(stream.threading, "Thread", BoomThread)
+    victim.raise_request_exception = False
+    failed = post(victim, queries_url(org), {"question": QUESTION}, csrf_token(victim))
+    monkeypatch.undo()
+
+    assert failed.status_code == 500
+    assert stream._slots_used == 1  # 이중 반납이면 0이 된다
+    assert not InProgressQuery.objects.filter(user=victim_user).exists()
+    turn = Turn.objects.get(conversation_id__in=Conversation.unscoped.filter(user=victim_user).values("id"))
+    assert (turn.status, turn.reason, turn.question) == ("failed", "INTERNAL_ERROR", QUESTION)
+    gate.set()
+    read_stream(running)
+    # 막히지 않고 바로 다시 질문할 수 있다.
+    assert read_stream(ask(victim, org))[-1][0] == "result"

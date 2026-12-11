@@ -20,7 +20,7 @@ def fresh_slots(settings):
 
 
 def make_job():
-    return SimpleNamespace(conversation_id=uuid4(), turn_id=uuid4(), request_id="req-stream-test")
+    return SimpleNamespace(conversation_id=uuid4(), turn_id=uuid4(), request_id="req-stream-test", slot=stream.acquire_slot())
 
 
 def parse(chunks):
@@ -36,12 +36,25 @@ def parse(chunks):
 
 
 def test_slots_are_limited_per_process_and_returned_when_released():
-    assert stream.acquire_slot() and stream.acquire_slot()
-    assert not stream.acquire_slot()
+    first, second = stream.acquire_slot(), stream.acquire_slot()
+    assert first and second
+    assert stream.acquire_slot() is None
 
-    stream.release_slot()
+    first.release()
 
     assert stream.acquire_slot()
+
+
+def test_a_slot_is_returned_only_once_however_often_it_is_released():
+    mine, other = stream.acquire_slot(), stream.acquire_slot()
+
+    mine.release()
+    mine.release()
+    mine.release()
+
+    assert stream._slots_used == 1  # 다른 쪽 자리는 그대로다
+    other.release()
+    assert stream._slots_used == 0
 
 
 def test_the_slot_is_free_by_the_time_the_terminal_event_is_emitted(monkeypatch):
@@ -53,8 +66,6 @@ def test_the_slot_is_free_by_the_time_the_terminal_event_is_emitted(monkeypatch)
         seen["used_right_after_emit"] = stream._slots_used
 
     monkeypatch.setattr(stream, "process_query", fake_process)
-    assert stream.acquire_slot()
-
     events = parse(stream.launch(make_job()))
 
     assert [name for name, _ in events] == ["turn", "result"]
@@ -66,8 +77,6 @@ def test_a_thread_that_dies_without_a_terminal_event_ends_the_stream_with_one_in
         raise SystemExit("처리 스레드가 비정상 종료")
 
     monkeypatch.setattr(stream, "process_query", broken)
-    assert stream.acquire_slot()
-
     events = parse(stream.launch(make_job()))
 
     assert [name for name, _ in events] == ["turn", "error"]
@@ -80,8 +89,6 @@ def test_idle_periods_send_heartbeat_comments_and_the_deadline_ends_the_stream(s
     settings.QUERY_DEADLINE_SECONDS = 0.3
     release = threading.Event()
     monkeypatch.setattr(stream, "process_query", lambda job, emit, provider=None: release.wait(5))
-    assert stream.acquire_slot()
-
     started = time.monotonic()
     events = parse(stream.launch(make_job()))
     elapsed = time.monotonic() - started
@@ -100,8 +107,6 @@ def test_the_stream_ends_after_the_first_terminal_event_and_ignores_the_rest(mon
         emit("stage", {"stage": "late"})
 
     monkeypatch.setattr(stream, "process_query", noisy)
-    assert stream.acquire_slot()
-
     events = parse(stream.launch(make_job()))
 
     assert [name for name, _ in events] == ["turn", "stage", "result"]

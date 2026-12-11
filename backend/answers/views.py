@@ -10,11 +10,10 @@ from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle
 
-from answers import inprogress
 from answers.models import SeedQuestion
 from answers.serializers import QuerySerializer
-from answers.service import release_connections, start_query
-from answers.stream import acquire_slot, launch, release_slot
+from answers.service import abort_query, release_connections, start_query
+from answers.stream import acquire_slot, launch
 from config.api_exceptions import InvalidInput, validation_errors
 from conversations.views import ConversationApiView
 from organizations.access import ANY_ROLE
@@ -53,21 +52,21 @@ class QueryCreate(ConversationApiView):
         conversation_id = data.get("conversation_id")
         conversation = SimpleNamespace(pk=conversation_id) if conversation_id is not None else None
 
-        if not acquire_slot():  # 프로세스당 처리 스레드 상한(OPEN-05). 아무것도 쓰기 전에 거절한다
-            inprogress.refuse(inprogress.APP_LIMITED)
+        # 429 순서(D23): 자기 진행 중 행 확인이 먼저이고 처리 스레드 자리 같은 앱 한도는 그다음이다. start_query가 그 순서로 자리를 얻는다.
+        job = start_query(
+            subject,
+            question=question,
+            conversation=conversation,
+            scope_folder_id=data.get("scope_folder_id"),
+            client_ip=BaseThrottle().get_ident(request),
+            request_id=request.request_id,
+            acquire_slot=acquire_slot,
+        )
         try:
-            job = start_query(
-                subject,
-                question=question,
-                conversation=conversation,
-                scope_folder_id=data.get("scope_folder_id"),
-                client_ip=BaseThrottle().get_ident(request),
-                request_id=request.request_id,
-            )
             release_connections()  # 스트림 전 요청 스레드의 연결을 반납한다(Outside #2)
             stream = launch(job)
         except BaseException:
-            release_slot()
+            abort_query(job)  # 이미 커밋된 진행 중 표시와 진행 중 턴을 되돌린다(사용자가 만료까지 막히지 않게)
             raise
         response = StreamingHttpResponse(stream, content_type="text/event-stream; charset=utf-8")
         response["Cache-Control"] = "no-store"

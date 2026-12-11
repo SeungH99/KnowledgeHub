@@ -23,34 +23,30 @@ _slots_lock = threading.Lock()
 _slots_used = 0
 
 
-def acquire_slot():
-    """처리 스레드 자리를 기다리지 않고 얻는다. 가득 차면 False(스트림 전 429 APP_RATE_LIMITED)."""
-    global _slots_used
-    with _slots_lock:
-        if _slots_used >= settings.QUERY_PROCESSING_CONCURRENCY:
-            return False
-        _slots_used += 1
-        return True
+class Slot:
+    """얻은 처리 스레드 자리 하나. `release()`는 몇 번 불러도 한 번만 돌려준다(소유자가 여럿이어도 이중 반납이 없다)."""
 
-
-def release_slot():
-    global _slots_used
-    with _slots_lock:
-        _slots_used = max(0, _slots_used - 1)
-
-
-class _Slot:
-    """처리 스레드 자리 하나를 한 번만 돌려주는 표지."""
-
-    def __init__(self):
+    def __init__(self, held=True):
         self._lock = threading.Lock()
-        self._held = True
+        self._held = held
 
     def release(self):
+        global _slots_used
         with self._lock:
             held, self._held = self._held, False
         if held:
-            release_slot()
+            with _slots_lock:
+                _slots_used = max(0, _slots_used - 1)
+
+
+def acquire_slot():
+    """처리 스레드 자리를 기다리지 않고 얻는다. 가득 차면 None(스트림 전 429 APP_RATE_LIMITED)."""
+    global _slots_used
+    with _slots_lock:
+        if _slots_used >= settings.QUERY_PROCESSING_CONCURRENCY:
+            return None
+        _slots_used += 1
+    return Slot()
 
 
 def format_event(name, data):
@@ -58,9 +54,9 @@ def format_event(name, data):
 
 
 def launch(job, provider=None):
-    """처리 스레드를 띄우고 SSE 바이트를 내는 생성기를 돌려준다. 자리(`acquire_slot`)는 호출하는 쪽이 이미 얻었다."""
+    """처리 스레드를 띄우고 SSE 바이트를 내는 생성기를 돌려준다. 자리는 `job.slot`(`start_query`가 얻었다)이고 스레드가 끝나거나 시작하지 못하면 돌려준다."""
     events = queue.Queue()
-    slot = _Slot()
+    slot = job.slot if job.slot is not None else Slot(held=False)  # 자리를 얻지 않은 호출(시험)은 쥔 것이 없다
 
     def emit(name, data):
         if name in ("result", "error"):

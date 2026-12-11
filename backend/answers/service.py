@@ -53,20 +53,57 @@ class QueryJob:
     question: str
     scope_folder_id: UUID | None
     request_id: str
+    slot: object = None  # 처리 스레드 자리(`stream.Slot`). 스레드가 끝나거나 `abort_query`가 돌려준다
 
 
-def start_query(subject, *, question, conversation, scope_folder_id, client_ip, request_id):
-    """스트림 전 단계. 대화가 없으면 NotFound, 진행 중 생성이나 시연 상한이면 ProblemError(429)다. 아무것도 커밋하지 않은 채 오류가 난다."""
-    with transaction.atomic():
-        if conversation is not None and not Conversation.objects.for_subject(subject).filter(pk=conversation.pk).exists():
-            raise NotFound()
-        in_progress = inprogress.begin(subject, client_ip)
-        if subject.visit_id is not None:
-            DemoVisit.objects.filter(pk=subject.visit_id).update(last_active_at=Now())  # 시연 방문 24시간 정리의 기준(D7)
-        turn = start_turn(subject, conversation, question, scope_folder_id)
-        if turn is None:
-            raise NotFound()
-    return QueryJob(subject, turn.conversation_id, turn.id, in_progress.id, question, scope_folder_id, request_id)
+def start_query(subject, *, question, conversation, scope_folder_id, client_ip, request_id, acquire_slot=None):
+    """스트림 전 단계. 대화가 없으면 NotFound, 진행 중 생성이나 앱 한도면 ProblemError(429)다. 아무것도 커밋하지 않은 채 오류가 나고 얻은 자리도 돌려준다.
+
+    `acquire_slot`(처리 스레드 자리를 얻어 `Slot`이나 None을 돌려주는 함수)은 자기 진행 중 행 확인 뒤에 불린다(D23: 앱 한도는 자기 행 다음).
+    """
+    slots = []
+
+    def gate():
+        slot = acquire_slot()
+        if slot is None:
+            return False
+        slots.append(slot)
+        return True
+
+    try:
+        with transaction.atomic():
+            if conversation is not None and not Conversation.objects.for_subject(subject).filter(pk=conversation.pk).exists():
+                raise NotFound()
+            in_progress = inprogress.begin(subject, client_ip, gate=gate if acquire_slot else None)
+            if subject.visit_id is not None:
+                DemoVisit.objects.filter(pk=subject.visit_id).update(last_active_at=Now())  # 시연 방문 24시간 정리의 기준(D7)
+            turn = start_turn(subject, conversation, question, scope_folder_id)
+            if turn is None:
+                raise NotFound()
+    except BaseException:
+        for slot in slots:
+            slot.release()
+        raise
+    return QueryJob(
+        subject, turn.conversation_id, turn.id, in_progress.id, question, scope_folder_id, request_id, slots[0] if slots else None
+    )
+
+
+def abort_query(job):
+    """`start_query`가 커밋한 뒤 처리 스레드를 띄우지 못했을 때 되돌린다: 진행 중 표시를 지우고 턴을 실패로 닫고 자리를 돌려준다.
+
+    이 시점에는 지출 예약이 없다(예약은 처리 스레드 안에서 한다). 어느 단계가 실패해도 나머지를 계속한다.
+    """
+    try:
+        inprogress.end(job.in_progress_id)
+    except Exception:  # noqa: BLE001
+        logger.error("진행 중 표시를 지우지 못했습니다 request_id=%s", job.request_id)
+    try:
+        settle_turn(job.subject, job.turn_id, TurnResult(question=job.question, status=TurnStatus.FAILED, reason="INTERNAL_ERROR"))
+    except Exception:  # noqa: BLE001
+        logger.error("진행 중 턴을 실패로 닫지 못했습니다 request_id=%s", job.request_id)
+    if job.slot is not None:
+        job.slot.release()
 
 
 @dataclass
@@ -217,4 +254,4 @@ def _gate(job, provider, state, prior_questions, assembled):
     return provider, request, reservation
 
 
-__all__ = ["QueryJob", "process_query", "start_query"]
+__all__ = ["QueryJob", "abort_query", "process_query", "start_query"]
