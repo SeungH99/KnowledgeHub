@@ -114,6 +114,7 @@ QUERY_IN_PROGRESS_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 진행 중 표
 
 # 지출(아키텍처 6절, ERD 2.3). 금액은 마이크로 달러(1 USD = 1,000,000)의 정수다.
 GENERATION_PRICE_MICRO_USD_PER_MTOK = {"input": 2_000_000, "output": 10_000_000, "cache_read": 100_000, "cache_write": 2_500_000}
+# 정산 규칙: `usage`가 있으면 그 값, 없으면 호출의 모든 시도가 깨끗한 거절(429와 408·409를 뺀 4xx)일 때만 0이고 그 밖의 실패는 예약액 전부다(answers/service.py `_actual_cost`).
 GENERATION_TOKENS_PER_CHAR_UPPER = 2  # 지출 예약의 입력 토큰 상한 = 글자 수 x 이 값(한 글자를 두 토큰으로 쳐도 넘지 않는 값, 측정 전 잠정값)
 GENERATION_PROMPT_OVERHEAD_TOKENS = 100  # search_result 블록·text 블록마다 더하는 구조 토큰(잠정)
 GENERATION_DAILY_CAP_MICRO_USD = 2_000_000  # 일일 지출 상한 $2. 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫(OPEN-11, 사용자 확인 전)

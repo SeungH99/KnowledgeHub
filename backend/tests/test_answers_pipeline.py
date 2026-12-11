@@ -291,14 +291,50 @@ def test_an_unexpected_exception_ends_with_one_internal_error_event_a_failed_tur
     assert not QueryRecord.objects.exists()
 
 
-def test_a_timeout_is_settled_at_the_reserved_amount_and_other_http_failures_at_zero(subject, corpus):
-    run_query(subject, QUESTION, FakeProvider("timeout"))
-    timed_out = DailySpend.objects.get().settled_amount
-    run_query(subject, QUESTION, FakeProvider("rate_limited"))
+@pytest.mark.parametrize(
+    "behavior, charged",
+    [
+        ("rate_limited", False),  # 공급자가 생성 전에 거절한 응답(429, 4xx)은 과금되지 않는다
+        ("invalid_request", False),
+        ("timeout", True),  # 요청이 닿았을 수 있는 실패는 예약액 전부로 정산한다(보수적)
+        ("error", True),
+        ("refused", True),
+        ("truncated", True),
+        ("empty", True),
+    ],
+)
+def test_a_failure_without_usage_is_settled_at_the_reservation_only_when_it_may_have_been_billed(subject, corpus, behavior, charged):
+    run_query(subject, QUESTION, FakeProvider(behavior))
 
-    assert timed_out == GenerationCall.objects.filter(outcome="TIMEOUT").get().cost_reserved
-    assert GenerationCall.objects.filter(outcome="RATE_LIMITED").get().cost_actual == 0
-    assert DailySpend.objects.get().settled_amount == timed_out
+    call = GenerationCall.objects.get()
+    assert call.cost_actual == (call.cost_reserved if charged else 0)
+    day = DailySpend.objects.get()
+    assert (day.reserved_amount, day.settled_amount) == (0, call.cost_actual)
+
+
+def test_the_settlement_follows_the_possibly_billed_flag_and_usage_not_the_outcome_name(subject, corpus):
+    from answers.providers.base import Outcome, ProviderResponse, Usage
+
+    class Scripted(FakeProvider):
+        def __init__(self, response):
+            super().__init__()
+            self.response = response
+
+        def generate(self, request):
+            return self.response
+
+    run_query(subject, QUESTION, Scripted(ProviderResponse(Outcome.PROVIDER_ERROR, possibly_billed=True)))  # 5xx 또는 재시도 중 앞 시도가 과금됐을 수 있음
+    run_query(subject, QUESTION, Scripted(ProviderResponse(Outcome.RATE_LIMITED, possibly_billed=True)))  # 시간 초과 뒤 재시도가 429
+    run_query(subject, QUESTION, Scripted(ProviderResponse(Outcome.RATE_LIMITED, possibly_billed=False)))
+    run_query(subject, QUESTION, Scripted(ProviderResponse(Outcome.REFUSED, usage=Usage(10, 2), possibly_billed=True)))  # 사용량을 알면 그 값
+
+    amounts = list(GenerationCall.objects.order_by("created_at", "id").values_list("outcome", "cost_actual", "cost_reserved"))
+    by_outcome = {}
+    for outcome, actual, reserved in amounts:
+        by_outcome.setdefault(outcome, []).append((actual, reserved))
+    assert [actual == reserved for actual, reserved in by_outcome["PROVIDER_ERROR"]] == [True]
+    assert sorted(actual == reserved for actual, reserved in by_outcome["RATE_LIMITED"]) == [False, True]
+    assert by_outcome["REFUSED"][0][0] == 10 * 2 + 2 * 10  # 입력 10토큰 x $2 + 출력 2토큰 x $10 (마이크로 달러)
 
 
 def test_the_turn_scope_is_stored_with_the_pending_turn_and_the_query_runs_inside_the_folder(org, subject):

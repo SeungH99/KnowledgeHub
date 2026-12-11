@@ -18,6 +18,7 @@ FAILURES = {
     "invalid_request": Outcome.INVALID_REQUEST,
     "error": Outcome.PROVIDER_ERROR,
 }
+UNBILLED_FAILURES = ("rate_limited", "invalid_request")
 # 대조가 걸러야 하는 잘못된 답: 인용 없는 주장 문장, 보낸 적 없는 출처, 문단과 다른 인용 본문, 범위를 벗어난 문단 번호, 연결 문구뿐인 답(검증된 인용 0개).
 BAD_ANSWERS = ("uncited", "wrong_source", "wrong_text", "wrong_range", "out_of_range", "connector_only")
 BEHAVIORS = ("answer", *FAILURES, *BAD_ANSWERS)
@@ -63,7 +64,8 @@ class FakeProvider:
         if self.gate is not None:
             self.gate.wait(10)
         if self.behavior in FAILURES:
-            return ProviderResponse(FAILURES[self.behavior])
+            # 실제 공급자처럼 사용량을 모르는 실패다. 생성 전에 거절된 429·4xx만 과금되지 않는다(`possibly_billed=False`).
+            return ProviderResponse(FAILURES[self.behavior], possibly_billed=self.behavior not in UNBILLED_FAILURES)
         if not request.results:
             return ProviderResponse(Outcome.EMPTY)
         return self._answer(request)

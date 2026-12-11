@@ -311,3 +311,70 @@ def test_a_huge_retry_after_ms_is_cut_to_the_cap_too(headers):
     assert response.outcome is Outcome.RATE_LIMITED
     assert len(calls) == 2
     assert time.monotonic() - started < 5
+
+
+# 사용량을 모르는 실패의 과금 가능성(`possibly_billed`): 공급자가 확실히 생성 전에 거절한 4xx뿐이면 False, 그 밖에는 True(보수적)다.
+# max_retries=1이라 앞선 시도(시간 초과, 연결 실패, 5xx)가 이미 과금됐을 수 있으므로 모든 시도를 본다.
+
+def sequence(*steps):
+    """시도마다 다음 단계를 낸다. 숫자는 그 상태의 오류 응답, 'timeout'·'connect'는 전송 실패다."""
+    remaining = list(steps)
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        step = remaining.pop(0)
+        if step == "timeout":
+            raise httpx2.ReadTimeout("slow", request=request)
+        if step == "connect":
+            raise httpx2.ConnectError("down", request=request)
+        return httpx2.Response(step, json=error_body("api_error"), headers={"retry-after": "0"})
+
+    return handler, calls
+
+
+@pytest.mark.parametrize(
+    "steps, billed",
+    [
+        ((429,), False),
+        ((400,), False),
+        ((401,), False),
+        ((403,), False),
+        ((404,), False),
+        ((413,), False),
+        ((422,), False),
+        ((429, 429), False),
+        ((500,), True),
+        ((504,), True),
+        ((529,), True),
+        ((408,), True),
+        ((409,), True),
+        (("timeout",), True),
+        (("connect",), True),
+        (("timeout", 429), True),  # 첫 시도가 시간 초과, 재시도가 429: 첫 시도는 과금됐을 수 있다
+        ((500, 429), True),
+        ((429, 500), True),
+        ((429, "timeout"), True),
+        (("connect", "connect"), True),
+    ],
+)
+def test_a_failure_without_usage_is_possibly_billed_unless_every_attempt_was_a_clean_rejection(steps, billed):
+    handler, calls = sequence(*steps)
+
+    response = provider_with(handler, max_retries=len(steps) - 1).generate(make_request())
+
+    assert len(calls) == len(steps)
+    assert response.usage is None
+    assert response.possibly_billed is billed
+
+
+def test_a_provider_instance_does_not_leak_attempt_counts_between_calls():
+    handler, _ = sequence(500, 429)
+    provider = provider_with(handler, max_retries=0)
+
+    assert provider.generate(make_request()).possibly_billed is True
+    assert provider.generate(make_request()).possibly_billed is False  # 앞 호출의 500이 이 호출로 새지 않는다
+
+
+def test_a_successful_response_is_not_flagged():
+    assert provider_with(respond(200, CITED)).generate(make_request()).possibly_billed is False

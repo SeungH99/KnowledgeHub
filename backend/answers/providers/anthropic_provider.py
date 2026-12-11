@@ -10,6 +10,7 @@ thinking은 `between_tools`(앞선 생각 없음, effort high 이하에서만 �
 """
 
 import logging
+import threading
 
 import anthropic
 
@@ -19,8 +20,13 @@ logger = logging.getLogger("knowledgehub.answers")
 # SDK는 DEBUG 수준에서 요청 본문(질문 원문과 문단)을 로그에 싣는다. 질문 원문은 로그에 남기지 않으므로(OPEN-10) 어떤 로그 설정에서도 WARNING 아래로 내려가지 않게 고정한다.
 logging.getLogger("anthropic").setLevel(logging.WARNING)
 
-# 소멸하지 않는 상태의 4xx 가운데 요청 설정 오류가 아닌 것: 429는 속도 제한, 408은 시간 초과다.
+# 4xx 가운데 요청 설정 오류가 아닌 것: 408은 시간 초과, 409는 잠금 시간 초과다(둘 다 SDK가 재시도한다). 서버가 일하다 멈췄을 수 있어 과금 가능으로 본다.
 _RETRYABLE_CLIENT_STATUS = {408, 409}
+
+
+def _clean_rejection(status):
+    """서버가 생성 전에 요청을 거절한 응답(과금되지 않는다): 429를 포함한 4xx. 408·409와 5xx는 아니다."""
+    return 400 <= status < 500 and status not in _RETRYABLE_CLIENT_STATUS
 
 
 def _cap_retry_after(cap_seconds):
@@ -95,12 +101,30 @@ class AnthropicProvider:
         self.max_tokens = max_tokens
         self.effort = effort
         # `transport`는 시험이 네트워크 없이 SDK 전체 경로를 지나려고 쓴다. 운영은 기본 전송이다.
+        # 시도마다(SDK 재시도 포함) 요청과 응답을 센다. 호출 하나의 시도 가운데 깨끗한 거절이 아닌 것이 있으면 과금됐을 수 있다.
+        self._attempts = threading.local()
         http_client = anthropic.DefaultHttpxClient(
-            transport=transport, event_hooks={"response": [_cap_retry_after(retry_after_cap_seconds)]}
+            transport=transport,
+            event_hooks={
+                "request": [self._count_request],
+                "response": [self._count_response, _cap_retry_after(retry_after_cap_seconds)],
+            },
         )
         self.client = anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=max_retries, http_client=http_client)
 
+    def _count_request(self, request):
+        self._attempts.sent = getattr(self._attempts, "sent", 0) + 1
+
+    def _count_response(self, response):
+        if _clean_rejection(response.status_code):
+            self._attempts.rejected = getattr(self._attempts, "rejected", 0) + 1
+
+    def _possibly_billed(self):
+        sent = getattr(self._attempts, "sent", 0)
+        return sent > getattr(self._attempts, "rejected", 0)
+
     def generate(self, request):
+        self._attempts.sent = self._attempts.rejected = 0
         try:
             message = self.client.messages.create(
                 model=self.model,
@@ -112,21 +136,21 @@ class AnthropicProvider:
             )
         except anthropic.APITimeoutError:
             logger.warning("Claude 호출이 시간 초과로 끝났습니다")
-            return ProviderResponse(Outcome.TIMEOUT)
+            return ProviderResponse(Outcome.TIMEOUT, possibly_billed=self._possibly_billed())
         except anthropic.RateLimitError as error:
             logger.warning("Claude가 요청을 제한했습니다 request_id=%s", error.request_id)
-            return ProviderResponse(Outcome.RATE_LIMITED)
+            return ProviderResponse(Outcome.RATE_LIMITED, possibly_billed=self._possibly_billed())
         except anthropic.APIStatusError as error:
             status = error.status_code
             if 400 <= status < 500 and status not in _RETRYABLE_CLIENT_STATUS:
                 # 요청 설정 오류(인증, 모델, 인자, 지출 한도 등). 모든 질의가 조용히 근거 전용이 될 수 있어 경보 대상이다(KH-F07).
                 logger.error("Claude가 요청을 거절했습니다 status=%s request_id=%s", status, error.request_id)
-                return ProviderResponse(Outcome.INVALID_REQUEST)
+                return ProviderResponse(Outcome.INVALID_REQUEST, possibly_billed=self._possibly_billed())
             logger.warning("Claude 서버 오류 status=%s request_id=%s", status, error.request_id)
-            return ProviderResponse(Outcome.PROVIDER_ERROR)
+            return ProviderResponse(Outcome.PROVIDER_ERROR, possibly_billed=self._possibly_billed())
         except anthropic.APIConnectionError:
             logger.warning("Claude에 연결하지 못했습니다")
-            return ProviderResponse(Outcome.PROVIDER_ERROR)
+            return ProviderResponse(Outcome.PROVIDER_ERROR, possibly_billed=self._possibly_billed())
         return self._parse(message)
 
     def _parse(self, message):

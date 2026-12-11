@@ -66,3 +66,6 @@ class ProviderResponse:
     usage: Usage | None = None
     response_id: str | None = None
     response_model: str | None = None
+    # 사용량(`usage`)을 모르는 실패에서 요청이 서버에 닿아 과금됐을 수 있는가. 공급자가 생성 전에 확실히 거절한 4xx뿐이면 False다.
+    # 지출 정산이 이 값으로 예약액 전부 또는 0을 고른다(보수적 정산, 아키텍처 4.3 구현 메모 5).
+    possibly_billed: bool = False

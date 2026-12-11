@@ -189,10 +189,11 @@ def _decide(job, emit, provider, state):
 
 
 def _actual_cost(response, reservation):
+    """정산액. 사용량을 알면 그 값이다. 모르면 요청이 서버에 닿아 과금됐을 수 있는 실패(`possibly_billed`: 시간 초과, 연결 실패, 5xx,
+    재시도 중 앞 시도가 그런 경우)는 예약액 전부(안전한 방향), 공급자가 생성 전에 거절한 4xx·429뿐이면 0이다."""
     if response.usage is not None:
         return cost_micro_usd(response.usage)
-    # 사용량을 모르는 경우: 시간 초과는 공급자가 이미 일했을 수 있어 예약액으로, 그 밖의 HTTP 실패는 과금되지 않는 것으로 본다.
-    return reservation.amount if response.outcome is Outcome.TIMEOUT else 0
+    return reservation.amount if response.possibly_billed else 0
 
 
 def _gate(job, provider, state, prior_questions, assembled):
