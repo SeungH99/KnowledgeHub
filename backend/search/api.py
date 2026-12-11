@@ -16,6 +16,15 @@ def allowed_documents(scope, ids=None):
     return Document.objects.filter(id__in=RawSQL(sql, params))
 
 
+def editable_documents(scope, ids=None):
+    """편집기가 열 수 있는 문서의 QuerySet(열람 ACL 조건 1·2·4). 저장 전 문서와 아직 색인되지 않은 READY 문서를 포함한다.
+
+    `allowed_documents`와 같은 SQL 한 곳이고 활성 색인 요구만 뺐다. 관리 범위와 저장 전 문서의 만든 사람 확인은 호출하는 쪽(library 편집 서비스)이 더한다.
+    """
+    sql, params = acl.documents_sql(scope, ids, editable=True)
+    return Document.objects.filter(id__in=RawSQL(sql, params))
+
+
 def allowed_chunks(scope, ids):
     """ids 중 사용자가 열람할 수 있고 활성 색인에 속한 청크의 QuerySet."""
     sql, params = acl.chunks_sql(scope, ids)
