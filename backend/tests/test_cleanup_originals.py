@@ -161,6 +161,7 @@ def test_a_missing_storage_root_is_not_an_error(settings, tmp_path):
 def test_a_file_that_got_a_reference_after_it_was_listed_stays(org, user, monkeypatch):
     stored = put_original(org, "목록을 읽은 뒤 참조가 생긴 본문")
     monkeypatch.setattr(originals, "_old_files", lambda *args, **kwargs: iter([stored.key]))
+    monkeypatch.setattr(originals, "_referenced_keys", lambda: set())  # 참조 집합을 읽은 뒤에 참조가 생겼다
     referenced_version(make_document(org, user=user), stored)
 
     assert originals.purge_orphan_originals() == 0
@@ -218,3 +219,36 @@ def test_an_intake_that_pinned_the_file_makes_the_purge_wait_and_then_keep_it():
 
     assert results == [("ok", 0)]
     assert storage.exists(stored.key)
+
+
+def test_a_file_that_cannot_be_deleted_is_counted_and_the_others_are_still_deleted(org, monkeypatch):
+    first, second = put_original(org, "첫째 고아"), put_original(org, "둘째 고아")
+    real = storage.delete
+
+    def flaky(key):
+        if key == first.key:
+            raise PermissionError("가상의 권한 오류")
+        real(key)
+
+    monkeypatch.setattr(storage, "delete", flaky)
+
+    result = originals.purge_orphan_originals()
+
+    assert (result, result.failed) == (1, 1)
+    assert storage.exists(first.key) and not storage.exists(second.key)
+
+
+def test_the_reference_check_reads_the_version_table_once_not_once_per_file(org, user):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    for index in range(6):
+        referenced_version(make_document(org, user=user), put_original(org, f"참조되는 본문 {index}"))
+    orphan = put_original(org, "고아 본문")
+
+    with CaptureQueriesContext(connection) as queries:
+        assert originals.purge_orphan_originals() == 1
+
+    version_reads = [query["sql"] for query in queries if "library_documentversion" in query["sql"]]
+    assert len(version_reads) <= 3, version_reads  # 한 번 읽은 집합과 고아로 보이는 파일의 잠금 아래 재확인
+    assert not storage.exists(orphan.key)
