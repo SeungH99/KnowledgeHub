@@ -3,7 +3,6 @@
 import django.contrib.postgres.fields
 import django.db.models.deletion
 import django.db.models.functions.datetime
-import django.db.models.manager
 import uuid
 from django.conf import settings
 from django.db import migrations, models
@@ -95,9 +94,6 @@ class Migration(migrations.Migration):
                 ('demo_visit', models.ForeignKey(blank=True, db_constraint=False, null=True, on_delete=django.db.models.deletion.DO_NOTHING, related_name='+', to='organizations.demovisit')),
                 ('org', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, to='organizations.organization')),
                 ('user', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='+', to=settings.AUTH_USER_MODEL)),
-            ],
-            managers=[
-                ('unscoped', django.db.models.manager.Manager()),
             ],
         ),
         migrations.CreateModel(

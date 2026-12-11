@@ -13,6 +13,7 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.functions import Now
 
+from conversations.subject import ConversationManager
 from organizations.models import DemoVisit, Organization, User
 
 
@@ -31,7 +32,9 @@ class Conversation(models.Model):
     # 목록 정렬 기준. 턴을 더할 때 올린다.
     updated_at = models.DateTimeField(db_default=Now())
 
-    # 범위 없는 조회(워커, 정리 명령, 시험 데이터)만 쓴다. 사용자 요청은 `Conversation.objects.for_subject()`를 거친다(Outside #3).
+    # 사용자 요청은 주체 범위 매니저(`objects.for_subject`)만 거친다. 범위 없는 조회는 예외다(Outside #3).
+    objects = ConversationManager()
+    # 범위 없는 조회(정리 명령, 시험 데이터)만 쓴다.
     unscoped = models.Manager()
 
     class Meta:
