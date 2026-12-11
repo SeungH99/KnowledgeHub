@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 # 처리 한도 설정 값(config/limits.py). 정본은 시스템 아키텍처 5.9절이다.
 from config.limits import *  # noqa: F401,F403
+from answers.providers.backend import resolve_backend_name as resolve_generation_backend_name
 from library.embeddings.backend import resolve_backend_name
 from library.formats.names import parse_enabled_formats
 
@@ -33,6 +34,13 @@ ORIGINAL_STORAGE_ROOT = os.getenv("KH_ORIGINAL_STORAGE_ROOT", "/data/originals")
 VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
 EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
 EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
+
+# 생성 백엔드(answers/providers/backend.py): fake(결정적 가짜, 시험·CI·키 없는 fixture 모드의 기본) 또는 anthropic(공식 SDK, claude-sonnet-5-5).
+# 비워 두면 ANTHROPIC_API_KEY가 있을 때만 anthropic이다. 키는 환경 변수로만 주고 저장소와 로그에 넣지 않는다.
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+GENERATION_BACKEND = resolve_generation_backend_name(os.getenv("KH_GENERATION_BACKEND", ""), ANTHROPIC_API_KEY)
+# 공개 시연의 생성 호출 스위치(아키텍처 8.1 기능 플래그). 0이면 모든 질의가 근거 전용이고 Claude 송신은 0회다.
+GENERATION_ENABLED = os.getenv("KH_GENERATION_ENABLED", "1") == "1"
 
 # 색인 워커의 생존 표시 파일(워커가 반복마다 수정 시각을 갱신하고 compose 상태 확인이 읽는다).
 INDEX_WORKER_LIVENESS_FILE = os.getenv("KH_WORKER_LIVENESS_FILE", "/tmp/kh-index-worker.alive")
