@@ -19,10 +19,12 @@ def store_text(org, text):
     return storage.store(org.id, ContentFile(text.encode("utf-8")))
 
 
-def make_text_document(org, user, text=SAMPLE, *, title="가상 문서.md", format="md", folder=None, indexed=True, **extra):
-    """원본 파일이 있는 READY 문서와 첫 버전·작업. indexed=False면 색인 전(작업 QUEUED, 활성 포인터 없음)이다. (문서, 버전, 작업)을 돌려준다."""
+def make_text_document(org, user, text=SAMPLE, *, title="가상 문서.md", format="md", folder=None, indexed=True, raw=None, **extra):
+    """원본 파일이 있는 READY 문서와 첫 버전·작업. indexed=False면 색인 전(작업 QUEUED, 활성 포인터 없음)이다. (문서, 버전, 작업)을 돌려준다.
+
+    raw(바이트)를 주면 text 대신 그 바이트를 원본 파일로 쓴다(UTF-8이 아닌 파일, 큰 파일, 8 KiB 뒤의 NUL 같은 경계 시험용)."""
     document = make_document(org, folder, user, title=title, format=format, **extra)
-    stored = store_text(org, text)
+    stored = store_text(org, text) if raw is None else storage.store(org.id, ContentFile(raw))
     fields = {"storage_key": stored.key, "sha256": stored.sha256, "byte_size": stored.byte_size}
     if indexed:
         version = make_version(document, user, status="ACTIVE", activated_at=timezone.now(), **fields)

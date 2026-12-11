@@ -302,3 +302,44 @@ def test_the_document_detail_shows_who_holds_a_live_lease(org, boss, second):
 
     expire_lease(document)
     assert body(client.get(api_url(org, f"documents/{document.id}/")))["editing_by"] is None
+
+
+# --- 편집기가 담을 수 없는 원문: 임대나 임시 저장을 쓰기 전에 거절한다 ---
+
+MIB = 1024 * 1024
+
+
+def test_a_text_file_with_a_nul_past_the_upload_sniff_window_is_refused_without_writing_anything(org, boss):
+    # 업로드 감지는 앞 8 KiB만 NUL을 본다. 그 뒤의 NUL은 jsonb가 못 담아 임시 저장을 쓰다 DataError 500이 났다.
+    client, user = boss
+    raw = b"a" * 10_000 + b"\x00" + b"tail\n"
+    document, _, _ = make_text_document(org, user, raw=raw, title="가상 NUL.txt", format="txt")
+
+    response = start_editing(client, org, document)
+
+    assert response.status_code == 422 and body(response)["code"] == "EDITOR_SCHEMA_VIOLATION"
+    assert not EditLease.objects.exists() and not EditorDraft.objects.exists()
+
+
+def test_an_original_that_grows_past_the_editor_limit_in_utf8_is_refused_before_a_lease_is_given(org, boss):
+    # CP949 한글은 2바이트라 업로드 상한(2 MiB) 안이지만 UTF-8로 쓰면 3바이트라 편집기 상한을 넘는다.
+    client, user = boss
+    raw = ("한" * 900_000).encode("cp949")
+    assert len(raw) < 2 * MIB < len(("한" * 900_000).encode("utf-8"))
+    document, _, _ = make_text_document(org, user, raw=raw, title="가상 큰 파일.txt", format="txt")
+
+    response = start_editing(client, org, document)
+
+    assert response.status_code == 413
+    data = body(response)
+    assert data["code"] == "LIMIT_EXCEEDED" and data["limit_kind"] == "EDITOR_BYTES" and "next_action" not in data
+    assert "새 버전" in data["recovery"]
+    assert not EditLease.objects.exists() and not EditorDraft.objects.exists()
+
+
+def test_an_original_just_inside_the_editor_limit_still_opens(org, boss):
+    client, user = boss
+    raw = b"a" * (2 * MIB)
+    document, _, _ = make_text_document(org, user, raw=raw, title="가상 경계.txt", format="txt")
+
+    assert start_editing(client, org, document).status_code == 200

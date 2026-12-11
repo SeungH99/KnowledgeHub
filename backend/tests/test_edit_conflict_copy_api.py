@@ -365,3 +365,15 @@ def test_nobody_else_can_read_my_copy_and_a_missing_copy_is_a_404(org, boss, sec
     a, b = body(theirs), body(missing)
     a.pop("request_id"), b.pop("request_id")
     assert a == b
+
+
+def test_a_latest_version_the_editor_cannot_hold_is_refused_and_my_draft_stays_untouched(org, boss, conflicted):
+    client, user = boss
+    document, _, opened = conflicted
+    someone_saves_a_newer_version(document, user, "a" * 10_000 + "\x00" + "끝\n", version_no=3)
+
+    response = conflict_copy(client, org, document, draft_id=opened["draft"]["id"])
+
+    assert response.status_code == 422 and body(response)["code"] == "EDITOR_SCHEMA_VIOLATION"
+    assert set(rows(document, user)) == {"DRAFT"} and rows(document, user)["DRAFT"].content == "# 내 수정\n"
+    assert EditLease.objects.get(document=document).token == uuid.UUID(opened["lease"]["token"])

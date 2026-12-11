@@ -141,6 +141,9 @@ def convert_to_conflict_copy(authority, document_id, *, draft_id, replace_existi
     access.require_editable_state(document)
     if document.lifecycle == Lifecycle.DRAFT:
         raise ProblemError("DOCUMENT_STATE_CONFLICT")  # 버전이 없는 문서는 부딪힐 최신 버전이 없다
+    latest = latest_version(document)
+    content = source_content(latest)
+    source.check_openable(document, content)  # 임대·임시 저장을 건드리기 전에 거절한다
     lease = leases.acquire(document, authority.user_id)
     draft = my_draft(document.id, authority.user_id, lock=True)
     if draft is None or draft.id != draft_id:
@@ -157,8 +160,6 @@ def convert_to_conflict_copy(authority, document_id, *, draft_id, replace_existi
     draft.updated_at = timezone.now()
     draft.save(update_fields=["kind", "updated_at"])
 
-    latest = latest_version(document)
-    content = source_content(latest)
     if lease is None:
         holder = leases.current(document.id).user
         body = edit_session_body(read_only=True, lease=None, holder=holder, draft=None, latest=latest, source_content=content)
@@ -188,6 +189,7 @@ def start_editing(authority, document_id):
     access.require_editable_state(document)
     latest = latest_version(document)
     content = source_content(latest)
+    source.check_openable(document, content)
     lease = leases.acquire(document, authority.user_id)
     if lease is None:
         holder = leases.current(document.id).user

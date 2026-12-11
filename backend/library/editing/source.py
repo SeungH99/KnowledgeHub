@@ -33,7 +33,10 @@ _SCHEMA_VIOLATION = {"next_action": "CONTACT_OPERATOR"}
 _TOO_LARGE_RECOVERY = "내용을 줄여 다시 저장하세요."
 
 
-def validate_content(document, schema_version, content):
+_ORIGINAL_TOO_LARGE_RECOVERY = "이 버전은 편집기로 열 수 없을 만큼 큽니다. 파일을 줄여 새 버전으로 올려 바꾸세요."
+
+
+def validate_content(document, schema_version, content, *, too_large_recovery=_TOO_LARGE_RECOVERY):
     """원문 평문 임시 저장의 검증(확장 D62, D66). 통과하면 UTF-8 바이트를 돌려준다.
 
     스키마: `schema_version`이 지금 버전(EDITOR_SOURCE_SCHEMA_VERSION)이고 `content`가 문자열이다. PostgreSQL jsonb는 NUL 글자를 저장하지 못하고
@@ -47,5 +50,15 @@ def validate_content(document, schema_version, content):
     except UnicodeEncodeError:
         raise ProblemError("EDITOR_SCHEMA_VIOLATION", extra=_SCHEMA_VIOLATION) from None
     if len(data) > min(settings.EDITOR_JSON_MAX_BYTES, registry.max_bytes(document.format)):
-        raise ProblemError("LIMIT_EXCEEDED", extra={"limit_kind": "EDITOR_BYTES"}, recovery=_TOO_LARGE_RECOVERY)
+        raise ProblemError("LIMIT_EXCEEDED", extra={"limit_kind": "EDITOR_BYTES"}, recovery=too_large_recovery)
     return data
+
+
+def check_openable(document, text):
+    """최신 버전의 원문을 편집기가 담을 수 있는지 임대나 임시 저장을 쓰기 전에 확인한다(편집 시작, 충돌 사본 전환).
+
+    업로드 접수는 앞 8 KiB만 NUL을 보고 크기를 원본 바이트로 재므로, 접수된 파일도 jsonb에 못 담는 글자(NUL)가 있거나 UTF-8로 바꾸면 편집기 상한을
+    넘을 수 있다(CP949 한글은 2바이트에서 3바이트가 된다). 자동 저장·저장과 같은 검사(validate_content)를 쓰므로 응답도 같다:
+    NUL은 422 EDITOR_SCHEMA_VIOLATION, 크기는 413 LIMIT_EXCEEDED(limit_kind EDITOR_BYTES)이고 복구 안내만 "새 버전으로 올려 바꾸세요"다.
+    """
+    validate_content(document, settings.EDITOR_SOURCE_SCHEMA_VERSION, text, too_large_recovery=_ORIGINAL_TOO_LARGE_RECOVERY)
