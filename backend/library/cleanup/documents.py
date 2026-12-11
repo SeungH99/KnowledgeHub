@@ -18,6 +18,8 @@ from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
+from library.documents.models import DocumentDepartment
+
 logger = logging.getLogger("kh.cleanup")
 
 _SOFT_DELETED_SQL = """
@@ -54,7 +56,6 @@ _DELETE_ORDER = [
     "DELETE FROM library_editlease WHERE document_id = %s",
     "DELETE FROM library_indexjob WHERE document_id = %s",
     "DELETE FROM library_documentversion WHERE document_id = %s",
-    "DELETE FROM library_documentdepartment WHERE document_id = %s",
     "DELETE FROM library_document WHERE id = %s",
 ]
 
@@ -76,8 +77,10 @@ def _purge_one(document_id, cutoff, now):
         if cursor.fetchone() is None:
             return False
         cursor.execute(_CLEAR_POINTERS_SQL, [document_id])
-        for statement in _DELETE_ORDER:
+        for statement in _DELETE_ORDER[:-1]:
             cursor.execute(statement, [document_id])
+        DocumentDepartment.objects.filter(document_id=document_id).delete()  # ACL 조각의 표 이름은 search/acl.py 밖에 SQL로 쓰지 않는다
+        cursor.execute(_DELETE_ORDER[-1], [document_id])
         return True
 
 

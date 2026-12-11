@@ -14,6 +14,8 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
+from library.documents.models import DocumentDepartment
+
 _LOCK_DOCUMENT_SQL = "SELECT 1 FROM library_document WHERE id = %s FOR UPDATE"
 _LOCK_LEASE_SQL = "SELECT 1 FROM library_editlease WHERE document_id = %s FOR UPDATE"
 _LOCK_DRAFTS_SQL = "SELECT 1 FROM library_editordraft WHERE document_id = %s ORDER BY id FOR UPDATE"
@@ -106,7 +108,7 @@ def purge_stale_unsaved_documents(*, now=None):
             cursor.execute(f"SELECT 1 FROM library_document d WHERE {_UNSAVED_ELIGIBLE}", params)
             if cursor.fetchone() is None:
                 continue  # 그 사이 저장됐거나 자동 저장·임대가 있었다
-            cursor.execute("DELETE FROM library_documentdepartment WHERE document_id = %s", [document_id])
+            DocumentDepartment.objects.filter(document_id=document_id).delete()  # ACL 조각의 표 이름은 search/acl.py 밖에 SQL로 쓰지 않는다
             # 임대와 임시 저장은 문서 삭제의 ON DELETE CASCADE가 지운다.
             cursor.execute("DELETE FROM library_document WHERE id = %s", [document_id])
             deleted += cursor.rowcount
@@ -142,7 +144,7 @@ def purge_unfilled_waiting_documents(*, now=None):
             if row is None:
                 continue  # 그 사이 파일이 도착해 READY가 됐다
             org_id = row[0]
-            cursor.execute("DELETE FROM library_documentdepartment WHERE document_id = %s", [document_id])
+            DocumentDepartment.objects.filter(document_id=document_id).delete()
             cursor.execute(
                 "DELETE FROM idempotency_idempotencyrecord WHERE org_id = %s AND target_key = %s", [org_id, str(document_id)]
             )
