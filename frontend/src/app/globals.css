@@ -1,7 +1,21 @@
 @import "tailwindcss";
 @import "./tokens.css";
 
-/* 테마 변수는 tokens.css(자동 생성)에 있다. 여기에는 전역 기본값만 둔다. */
+/* 테마 변수는 tokens.css(자동 생성)에 있다. 여기에는 DS 모션 값과 전역 기본값만 둔다. */
+@theme {
+  /* DESIGN.md Motion: 진입·퇴장 ease-out, 이동 ease-in-out. UI에 ease-in은 쓰지 않는다. */
+  --ease-ui-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-ui-move: cubic-bezier(0.65, 0, 0.35, 1);
+  /* 스피너 800ms linear(유일한 linear), 골격 맥박 1600ms. */
+  --animate-spin: spin 800ms linear infinite;
+  --animate-skeleton: skeleton-pulse 1600ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  @keyframes skeleton-pulse {
+    50% {
+      opacity: 0.55;
+    }
+  }
+}
+
 @layer base {
   html {
     background-color: var(--color-background);
@@ -15,5 +29,20 @@
   :focus-visible {
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
+  }
+}
+
+/* DR23 "움직임 줄이기 설정을 존중한다(모든 전환 즉시)". 유틸리티를 어디서 더하든 이 한 곳이 전환과 애니메이션을 즉시로 만든다.
+   스피너는 3/4 호 그대로 멈추고 골격은 깜빡이지 않는다. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }
