@@ -145,6 +145,8 @@ services:
     environment:
       HOSTNAME: 0.0.0.0
       PORT: "3000"
+      # 로그인 화면이 체험 계정 버튼을 보일지(시연 배포). 백엔드와 같은 값을 쓴다. 요청 때 읽으므로 이미지를 다시 빌드하지 않는다.
+      KH_DEMO_LOGIN_ENABLED: ${KH_DEMO_LOGIN_ENABLED:-0}
     ports:
       - "127.0.0.1:${KH_FRONTEND_PORT:-3300}:3000"
     networks:
