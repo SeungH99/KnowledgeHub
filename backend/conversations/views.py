@@ -54,14 +54,14 @@ class ConversationDetail(ConversationApiView):
         return conversation_id
 
     def get(self, request, org_id, conversation_id):
-        conversation_id = self.path_conversation_id(conversation_id)
-        body = open_conversation(self.subject(request), conversation_id)
+        subject = self.subject(request)  # 401(방문 세션 없음)이 형식 오류 404보다 먼저다
+        body = open_conversation(subject, self.path_conversation_id(conversation_id))
         if body is None:
             raise NotFound()
         return Response(body)
 
     def delete(self, request, org_id, conversation_id):
-        conversation_id = self.path_conversation_id(conversation_id)
-        if not services.delete_conversation(self.subject(request), conversation_id):
+        subject = self.subject(request)
+        if not services.delete_conversation(subject, self.path_conversation_id(conversation_id)):
             raise NotFound()
         return Response(status=204)

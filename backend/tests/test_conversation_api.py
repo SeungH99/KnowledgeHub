@@ -255,6 +255,14 @@ def test_a_demo_user_without_a_visit_in_the_session_gets_401_on_every_path(org):
     assert Conversation.unscoped.filter(pk=conversation.pk).exists()
 
 
+def test_a_demo_user_without_a_visit_gets_401_even_for_a_malformed_id(org):
+    client, _ = reader_client(org, "demo-no-visit", Role.DEMO)
+
+    for conversation_id in ("not-a-uuid", uuid.uuid4()):
+        for response in (client.get(detail_url(org, conversation_id)), delete(client, org, conversation_id)):
+            assert response.status_code == 401 and body(response)["code"] == "AUTH_REQUIRED"
+
+
 def test_a_demo_session_whose_visit_row_is_gone_gets_401(org, demo):
     user, visit_client = demo
     client = visit_client()
