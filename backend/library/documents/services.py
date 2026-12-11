@@ -14,8 +14,19 @@ from rest_framework.exceptions import NotFound
 
 from config.api_exceptions import InvalidInput, ProblemError
 from library.documents import access, failures, storage
-from library.documents.models import Document, DocumentVersion, IndexJob, JobKind, JobStatus, Lifecycle, VersionSource, VersionStatus
+from library.documents.models import (
+    Document,
+    DocumentDepartment,
+    DocumentVersion,
+    IndexJob,
+    JobKind,
+    JobStatus,
+    Lifecycle,
+    VersionSource,
+    VersionStatus,
+)
 from library.folders import services as folder_services
+from library.folders.scope import effective_default_scope
 from library.folders.services import require_manage
 from library.formats import registry
 from library.upload_batch.models import BatchStatus
@@ -197,6 +208,33 @@ def _format_of_title(title, current_format):
 def _may_change_format(document):
     """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없을 때만 된다(임시 저장이 비어 있어야 한다는 조건은 편집 이슈 10이 더한다)."""
     return document.lifecycle == Lifecycle.DRAFT and not DocumentVersion.objects.filter(document_id=document.id).exists()
+
+
+@transaction.atomic
+def create_document(authority, folder_id, title, file_format):
+    """새 문서 만들기(저장 전 DRAFT, 버전·작업 없음, 확장 D59). 임시 열람 범위는 대상 폴더의 effective_default_scope를 복사한다.
+
+    대상 Folder 행을 FOR UPDATE로 잠근다(잠금 순서 2번). 같은 폴더를 지우려는 요청이 이 트랜잭션 뒤에 문서를 세어 FOLDER_NOT_EMPTY가 된다.
+    """
+    require_manage(authority)
+    folder = folder_services.lock_live_folder(authority.org_id, folder_id)
+    scope = effective_default_scope(authority, folder)
+    document = Document.objects.create(
+        org_id=authority.org_id,
+        folder=folder,
+        title=title,
+        format=file_format,
+        lifecycle=Lifecycle.DRAFT,
+        visibility=scope.visibility,
+        created_by_user_id=authority.user_id,
+    )
+    DocumentDepartment.objects.bulk_create(
+        [
+            DocumentDepartment(org_id=authority.org_id, document_id=document.id, department_id=department_id)
+            for department_id in sorted(scope.department_ids, key=str)
+        ]
+    )
+    return document
 
 
 @transaction.atomic

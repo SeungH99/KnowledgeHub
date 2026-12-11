@@ -13,7 +13,13 @@ from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents import access, intake, services, storage
 from library.documents.models import Document, JobStatus
-from library.documents.serializers import UpdateDocumentSerializer, document_bodies, document_body, job_body
+from library.documents.serializers import (
+    CreateDocumentSerializer,
+    UpdateDocumentSerializer,
+    document_bodies,
+    document_body,
+    job_body,
+)
 from library.folders import services as folder_services
 from library.folders.authority import admin_authority
 from library.formats.names import FORMAT_NAMES
@@ -197,6 +203,33 @@ class DocumentCollection(DocumentApiView):
                 # can_manage가 false면 GET documents/{id}/(관리 범위 안만)가 404라 화면이 상세로 잇지 않는다.
                 bodies.append(_reader_item(document) | {"can_manage": False})
         return paginator.get_paginated_response(bodies)
+
+
+class FolderDocuments(DocumentApiView):
+    """POST folders/{folder_id}/documents/: 새 문서 만들기. 이름 확정(Enter) 때 한 번 부른다. 같은 키 두 번에 문서는 하나다(확장 D59)."""
+
+    def post(self, request, org_id, folder_id):
+        folder_id = self.path_id(folder_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        serializer = CreateDocumentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        def work():
+            document = services.create_document(authority, folder_id, data["title"], data["format"])
+            return 201, document_body(document)
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="folders.documents.create",
+            target_key=str(folder_id),
+            canonical={"title": data["title"], "format": data["format"]},
+            work=work,
+        )
 
 
 class DocumentDetail(DocumentApiView):
