@@ -268,7 +268,7 @@ def test_the_error_log_has_no_question_or_paragraph_text(caplog):
 
 
 def test_a_huge_retry_after_is_cut_to_the_cap_so_the_wall_clock_stays_bounded():
-    # SDK 2.19.0은 retry-after만큼 상한 없이 기다린다. 응답 헤더 값을 줄이지 않으면 처리 스레드가 시간 단위로 멈출 수 있다.
+    # SDK 2.20.0은 retry-after만큼 상한 없이 기다린다. 응답 헤더 값을 줄이지 않으면 처리 스레드가 시간 단위로 멈출 수 있다.
     import time
 
     calls = []
@@ -289,7 +289,7 @@ def test_a_huge_retry_after_is_cut_to_the_cap_so_the_wall_clock_stays_bounded():
 @pytest.mark.parametrize(
     "headers",
     [
-        {"retry-after-ms": "3600000"},  # SDK 2.19.0은 retry-after-ms(밀리초)를 retry-after보다 먼저 읽는다
+        {"retry-after-ms": "3600000"},  # SDK 2.20.0은 retry-after-ms(밀리초)를 retry-after보다 먼저 읽는다
         {"retry-after-ms": "3600000", "retry-after": "1"},
         {"retry-after-ms": "3600000", "retry-after": "3600"},
         {"retry-after-ms": "not-a-number", "retry-after": "3600"},

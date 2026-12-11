@@ -180,7 +180,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 ### 질의와 생성
 
-`answers` 앱이 질의를 받아 검색하고 Claude로 답을 만든 뒤 서버가 인용을 대조해 내보냅니다(이슈 9). 공급자는 `claude-sonnet-5-5`(공식 `anthropic` SDK 2.19.0)이고, 키가 없으면 결정적 가짜 공급자가 답합니다(키 없는 fixture 모드). 테스트와 CI는 네트워크를 쓰지 않습니다.
+`answers` 앱이 질의를 받아 검색하고 Claude로 답을 만든 뒤 서버가 인용을 대조해 내보냅니다(이슈 9). 공급자는 `claude-sonnet-5-5`(공식 `anthropic` SDK 2.20.0)이고, 키가 없으면 결정적 가짜 공급자가 답합니다(키 없는 fixture 모드). 테스트와 CI는 네트워크를 쓰지 않습니다.
 
 | 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
 | --- | --- |
@@ -201,7 +201,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | 값 | 설정 | 근거 |
 | --- | --- | --- |
 | 모델·사고·effort | `claude-sonnet-5-5`, `thinking: between_tools`, `effort: medium`, `max_tokens` 1,500 | 문서(2026-12-11): Sonnet 5.5는 `thinking: disabled`가 400이고 `between_tools`가 가장 낮은 설정이며 effort high 이하에서만 받습니다. effort는 OPEN-14에 따라 생성 평가에서 low·medium·between_tools를 비교해 고정합니다 |
-| SDK 시간·재시도 | `timeout` 45초, `max_retries` 1, `retry-after` 상한 10초 | SDK 기본(10분, 2회)을 쓰지 않습니다. SDK 2.19.0은 응답의 `retry-after`만큼 상한 없이 기다려서(코드 확인, 시험 `test_a_huge_retry_after_is_cut_to_the_cap...`) 응답 훅으로 줄입니다. 호출 최악 벽시계 = 2 x 45 + 10 = 100초 |
+| SDK 시간·재시도 | `timeout` 45초, `max_retries` 1, `retry-after` 상한 10초 | SDK 기본(10분, 2회)을 쓰지 않습니다. SDK 2.20.0은 응답의 `retry-after`만큼 상한 없이 기다려서(코드 확인, 시험 `test_a_huge_retry_after_is_cut_to_the_cap...`) 응답 훅으로 줄입니다. 호출 최악 벽시계 = 2 x 45 + 10 = 100초 |
 | 처리 마감·gunicorn | 처리 마감 170초(임베딩 50 + 검색 5 + 호출 100 + 여유 15), gunicorn gthread `--threads 8 --timeout 240 --graceful-timeout 240`, 프로세스당 처리 스레드 4개 | 값 사이의 관계는 `tests/test_query_limits.py`(Dockerfile CMD 포함)가 지킵니다. 부하 측정은 아직 없습니다(OPEN-05·24) |
 | 이전 턴·청크 | T 3, P 6, 새 후보 N 8, 근거 전용의 근거 최대 5개, 질문 500자 | 측정 뒤 배분(OPEN-11)이라 임의의 시작값입니다 |
 | 지출 | 일일 상한 $2(2,000,000 마이크로 달러), 단가 입력 $2·출력 $10·캐시 읽기 $0.10·캐시 쓰기 $2.50 per MTok, 글자당 토큰 상한 2 | 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫을 가정한 값입니다. 단가는 문서(2026-12-11)와 같습니다 |

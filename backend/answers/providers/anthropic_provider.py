@@ -30,7 +30,7 @@ def _clean_rejection(status):
 
 
 def _cap_retry_after(cap_seconds):
-    """응답 훅: 재시도 대기 헤더를 cap보다 길지 않게 한다. SDK는 대기에 상한이 없고(2.19.0) `retry-after-ms`(밀리초)를 `retry-after`(초, 없으면 HTTP 날짜)보다
+    """응답 훅: 재시도 대기 헤더를 cap보다 길지 않게 한다. SDK는 대기에 상한이 없고(2.20.0) `retry-after-ms`(밀리초)를 `retry-after`(초, 없으면 HTTP 날짜)보다
     먼저 읽는다. 둘 다 줄이고, 숫자가 아닌 값은 지워 날짜까지 기다리지 않게 한다. 처리 스레드가 시간 단위로 멈추는 것을 막는다."""
 
     def number(name):
