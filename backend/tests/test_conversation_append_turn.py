@@ -9,7 +9,8 @@ from conversations.models import Conversation, Turn, TurnScope
 from conversations.services import TurnResult, append_turn
 from conversations.subject import Subject
 from library.formats import locator as locators
-from organizations.models import Role
+from organizations.models import Role, User
+from tests.answers_helpers import make_query_record
 from tests.conversation_helpers import make_conversation, make_member, make_visit
 from tests.factories import make_org
 from tests.search_helpers import make_indexed_document
@@ -86,7 +87,8 @@ def test_a_follow_up_turn_gets_the_next_position_and_moves_the_conversation_up(o
 def test_the_answer_citations_and_used_chunks_are_stored_as_given(org, subject):
     _, _, _, chunks = make_indexed_document(org, texts=["근거 하나", "근거 둘"])
     snapshots = [citations.build_snapshot(chunks[1], "c1"), citations.build_snapshot(chunks[0], "c2")]
-    query_record_id = uuid.uuid4()
+    # 질의 기록이 생긴 뒤(이슈 9)에는 query_record_id가 실제 질의 기록을 가리켜야 한다(복합 FK).
+    query_record_id = make_query_record(org, User.objects.get(pk=subject.user_id)).id
 
     turn = append_turn(
         subject,
