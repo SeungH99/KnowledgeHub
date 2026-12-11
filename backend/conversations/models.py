@@ -38,6 +38,8 @@ class Conversation(models.Model):
     unscoped = models.Manager()
 
     class Meta:
+        # 검증(full_clean의 유일 제약 검사), dumpdata 같은 프레임워크 경로는 기본 매니저를 쓴다. 범위 매니저를 기본으로 두면 이 경로가 모두 깨진다.
+        default_manager_name = "unscoped"
         constraints = [
             # (org_id, id)는 Turn의 복합 FK가 가리키는 유일 키다(ERD 3.1).
             models.UniqueConstraint(fields=["org", "id"], name="conversation_org_id_uniq"),

@@ -7,7 +7,7 @@ import pytest
 from conversations.models import Conversation
 from conversations.subject import Subject, UnscopedConversationQuery
 from organizations.models import Role
-from tests.conversation_helpers import make_conversation, make_member, make_visit
+from tests.conversation_helpers import make_conversation, make_member, make_turn, make_visit
 from tests.factories import make_membership, make_org
 
 pytestmark = pytest.mark.django_db
@@ -87,3 +87,17 @@ def test_the_unscoped_manager_is_for_workers_and_tests_only(org):
         if "Conversation.unscoped" in (BACKEND / relative).read_text(encoding="utf-8")
     ]
     assert production == []
+
+
+def test_the_default_manager_is_the_unscoped_one_so_framework_paths_work_while_objects_stays_scoped(org):
+    user, _ = make_member(org)
+    conversation = make_conversation(org, user)
+    turn = make_turn(conversation)
+
+    assert Conversation._default_manager is Conversation.unscoped
+    # 모델 검증(유일 제약 검사)과 FK 검증은 기본 매니저를 쓴다.
+    conversation.full_clean()
+    turn.full_clean()
+    with pytest.raises(UnscopedConversationQuery):
+        Conversation.objects.all()
+    assert Conversation.objects.for_subject(Subject(org.id, user.id, None)).count() == 1
