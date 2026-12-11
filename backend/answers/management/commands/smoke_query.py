@@ -1,7 +1,7 @@
 """질의 스모크(시스템 아키텍처 8.1 배포 스모크 "로그인, 시드 질의 1건", 기능정의서 OP01). 떠 있는 서버에 HTTP로 로그인하고 질문해 SSE를 `result`까지 읽는다.
 
 PowerShell과 POSIX 모두 같은 명령이다: `docker compose exec -T backend python manage.py smoke_query`. 컨테이너 안에서 `DEMO_PASSWORD` 환경 변수의 비밀번호로
-`admin-all`(기본)에 로그인한다(비밀번호를 인자로 받지 않는다). 기본은 가짜 문서 하나를 올려 색인될 때까지 기다린 뒤 첫 시드 질문(없으면 기본 질문)을 던진다.
+`admin-all`(기본)에 로그인한다(비밀번호를 인자로 받지 않는다). 기본은 가짜 문서 하나를 올려 색인될 때까지 기다린 뒤 첫 시드 질문(없으면 기본 질문)을 던지고, 끝나면(실패해도) 그 문서를 지워 방문자에게 보이는 중복 문서를 남기지 않는다(중단된 실행이 남긴 것도 시작 때 지운다).
 기대한 `status`(기본 `answered`)가 아니거나 인용 위치가 없으면 비정상 종료한다. 공급자 4xx 설정 오류는 `evidence_only`로 떨어지므로 이 검사가 잡는다(아키텍처 4.2).
 키 없는 환경에서는 가짜 생성 공급자(fixture 모드)가 답한다.
 """
@@ -65,11 +65,35 @@ class Command(BaseCommand):
         session = Session(options["base_url"])
         org_id = self.login(session, options["username"], password)
         base = f"/api/v1/organizations/{org_id}"
-        if not options["skip_upload"]:
+        if options["skip_upload"]:
+            self.run_query(session, base, options)
+            return
+        # 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시킨다. 올리기 전에 앞선 중단된 실행의 문서를 치우고, 끝나면(실패해도) 지운다.
+        self.remove_smoke_documents(session, base)
+        try:
             self.upload(session, base, options["index_timeout"])
+            self.run_query(session, base, options)
+        finally:
+            self.remove_smoke_documents(session, base)
+
+    def run_query(self, session, base, options):
         question = options["question"] or self.first_seed_question(session, base) or DEFAULT_QUESTION
         events = self.ask(session, base, question)
         self.verify_result(events, options["expect_status"])
+
+    def remove_smoke_documents(self, session, base):
+        """제목이 스모크 문서인 살아 있는 문서를 모두 지운다(소프트 삭제)."""
+        page, ids = 1, []
+        while page:
+            listing = session.json(session.request("GET", f"{base}/documents/?page_size=100&page={page}"))
+            ids += [item["id"] for item in listing["results"] if item["title"] == SMOKE_TITLE]
+            page = listing.get("next")
+        for document_id in ids:
+            response = session.request("DELETE", f"{base}/documents/{document_id}/", headers={"Idempotency-Key": str(uuid.uuid4())})
+            if response.status >= 300:
+                raise CommandError(f"could not remove the smoke document (status {response.status})")
+        if ids:
+            self.stdout.write(f"removed {len(ids)} smoke document(s)")
 
     def login(self, session, username, password):
         session.csrf = session.json(session.request("GET", "/api/v1/auth/csrf/"))["csrf_token"]
