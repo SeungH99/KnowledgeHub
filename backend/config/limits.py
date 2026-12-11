@@ -56,6 +56,12 @@ EDITOR_JSON_MAX_TABLE_CELLS = 10_000
 EDITOR_JSON_MAX_DEPTH = 48
 EDITOR_VALIDATION_SECONDS = 10
 
+# 편집 임대(확장 D45, 이슈 10). 10분은 설계 값이다. 자동 저장마다, 토큰이 같을 때만 이 값만큼 늘린다. 자동 저장 주기는 편집기 화면 이슈가 이 값보다 훨씬 짧게 정한다.
+EDIT_LEASE_SECONDS = 600
+# 원문 평문 편집기(마크다운·텍스트·HTML)의 임시 저장 `schema_version`(확장 D66). 값은 이슈 10이 정한 잠정 값이다.
+# 서식·표·슬라이드 편집기 JSON은 형식마다 따로 정하고 올린다. 원문 평문 임시 저장·저장의 크기 상한은 min(EDITOR_JSON_MAX_BYTES, 형식별 업로드 상한)이다.
+EDITOR_SOURCE_SCHEMA_VERSION = 1
+
 # 임베딩 클라이언트(OPEN-02 사용자 결정 2026-12-10: Voyage AI voyage-4, 1024차원). 시간·재시도 값은 잠정이다(OPEN-12).
 # 요청 하나의 최악 시간은 (재시도 + 1) x 요청 시간 상한 + 대기라서 임대 길이보다 훨씬 짧아야 한다(시험이 지킨다).
 EMBEDDING_MODEL = "voyage-4"

@@ -3,13 +3,15 @@
 from datetime import timedelta
 from pathlib import PurePath
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from config.timeformat import iso
 from library.documents.failures import failure_body
 from library.documents.models import DocumentDepartment, DocumentVersion, IndexJob, Lifecycle
 from library.documents.titles import clean_title
-from library.editing import capabilities
+from library.editing import capabilities, leases
+from library.editing.models import EditLease
 from library.folders.models import Folder
 from library.folders.serializers import StrictSerializer, StrictUUIDField
 from library.formats import registry
@@ -66,6 +68,10 @@ def document_bodies(documents):
             "version"
         )
     }
+    holders = {
+        lease.document_id: lease.user
+        for lease in EditLease.objects.filter(document_id__in=[d.id for d in documents], expires_at__gt=timezone.now()).select_related("user")
+    }
     bodies = []
     for document in documents:
         version = active.get(document.active_version_id)
@@ -82,7 +88,7 @@ def document_bodies(documents):
                     "type": document.visibility,
                     "departments": sorted(departments.get(document.id, []), key=lambda item: (item["name"], item["id"])),
                 },
-                "editing_by": None,  # 편집 임대는 이슈 10
+                "editing_by": {"display_name": leases.display_name(holders[document.id])} if document.id in holders else None,
                 "active_version": (
                     {"id": str(version.id), "version_no": version.version_no, "activated_at": _time(version.activated_at)}
                     if version
