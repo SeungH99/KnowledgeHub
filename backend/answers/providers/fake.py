@@ -17,8 +17,8 @@ FAILURES = {
     "invalid_request": Outcome.INVALID_REQUEST,
     "error": Outcome.PROVIDER_ERROR,
 }
-# 대조가 걸러야 하는 잘못된 답: 인용 없는 주장 문장, 보낸 적 없는 출처, 문단과 다른 인용 본문, 범위를 벗어난 문단 번호.
-BAD_ANSWERS = ("uncited", "wrong_source", "wrong_text", "wrong_range", "out_of_range")
+# 대조가 걸러야 하는 잘못된 답: 인용 없는 주장 문장, 보낸 적 없는 출처, 문단과 다른 인용 본문, 범위를 벗어난 문단 번호, 연결 문구뿐인 답(검증된 인용 0개).
+BAD_ANSWERS = ("uncited", "wrong_source", "wrong_text", "wrong_range", "out_of_range", "connector_only")
 BEHAVIORS = ("answer", *FAILURES, *BAD_ANSWERS)
 
 MODEL = "claude-sonnet-5-5"
@@ -69,6 +69,8 @@ class FakeProvider:
         result = request.results[result_index]
         text = result.paragraphs[block_index]
         citation = Citation(result.source, text, result_index, block_index, block_index + 1)
+        if self.behavior == "connector_only":
+            return ProviderResponse(Outcome.OK, [TextPart("\n\n")], Usage(10, 2), response_id=f"fake-{self.calls}", response_model=MODEL)
         if self.behavior == "uncited":
             part = TextPart(text)
         elif self.behavior == "wrong_source":
