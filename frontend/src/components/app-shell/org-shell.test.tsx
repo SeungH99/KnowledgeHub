@@ -163,5 +163,8 @@ describe("OrgShell wiring", () => {
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/o/${B}/ask`));
     expect(calls).toContain("POST /api/v1/auth/demo-login/");
+    // 새 계정에는 옛 조직이 없지만 그건 "철회"가 아니다. 가드가 조직 선택으로 끌고 가면 안 된다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(replace).not.toHaveBeenCalled();
   });
 });

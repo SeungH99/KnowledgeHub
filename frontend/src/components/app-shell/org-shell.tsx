@@ -35,6 +35,11 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
   const session = sessionApi.status === "authenticated" ? sessionApi.session : null;
   const org = session?.organizations.find((item) => item.id === orgId) ?? null;
 
+  // 다른 조직 화면으로 옮겨 왔으면 가드를 다시 켠다.
+  useEffect(() => {
+    leaving.current = false;
+  }, [orgId]);
+
   useEffect(() => {
     if (leaving.current) return;
     if (sessionApi.status === "anonymous") {
@@ -87,6 +92,8 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
         }}
         onSwitchDemo={async (account) => {
           const signedIn = await demoLogin(account);
+          // 새 계정의 소속에는 지금 조직이 없다. 이동하는 동안 가드가 이를 철회로 읽고 조직 선택으로 보내지 않게 한다.
+          leaving.current = true;
           sessionApi.signIn(signedIn);
           router.push(landingPath(signedIn) ?? "/organizations");
         }}
