@@ -30,6 +30,11 @@ x-django-environment: &django-environment
   KH_EMBEDDING_BACKEND: ${KH_EMBEDDING_BACKEND:-}
   VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
   KH_EMBEDDING_ENDPOINT: ${KH_EMBEDDING_ENDPOINT:-https://ai.mongodb.com/v1/embeddings}
+  # 생성(Claude) 백엔드: 비워 두면 ANTHROPIC_API_KEY가 있을 때만 anthropic(claude-sonnet-5-5)이고 없으면 fake(결정적 가짜, 네트워크 없음, 키 없는 fixture 모드)다. CI에는 키가 없어 fake로 돈다.
+  # 키는 .env에만 두고 커밋하지 않는다. KH_GENERATION_ENABLED=0이면 모든 질의가 근거 전용이고 Claude 송신은 0회다(공개 시연 스위치).
+  KH_GENERATION_BACKEND: ${KH_GENERATION_BACKEND:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  KH_GENERATION_ENABLED: ${KH_GENERATION_ENABLED:-1}
   # 색인 워커의 생존 표시 파일. 워커(설정 INDEX_WORKER_LIVENESS_FILE)와 worker 서비스 상태 확인이 같은 환경 변수를 읽는다.
   KH_WORKER_LIVENESS_FILE: ${KH_WORKER_LIVENESS_FILE:-/tmp/kh-index-worker.alive}
 
