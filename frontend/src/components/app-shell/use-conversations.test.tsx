@@ -18,7 +18,7 @@ describe("useConversations (사이드바 지난 대화)", () => {
   it("loads the first page for the organization", async () => {
     responder = async () => json({ results: [{ id: "c1", title: "발주 전 승인", updated_at: "2026-12-12T01:00:00Z" }], next: null });
 
-    const { result } = renderHook(() => useConversations(A));
+    const { result } = renderHook(() => useConversations(A, "7"));
 
     expect(result.current.status).toBe("loading");
     await waitFor(() => expect(result.current.status).toBe("ready"));
@@ -28,7 +28,7 @@ describe("useConversations (사이드바 지난 대화)", () => {
   it("is ready and empty for an organization with no saved conversations", async () => {
     responder = async () => json({ results: [], next: null });
 
-    const { result } = renderHook(() => useConversations(A));
+    const { result } = renderHook(() => useConversations(A, "7"));
 
     await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.items).toEqual([]);
@@ -36,7 +36,7 @@ describe("useConversations (사이드바 지난 대화)", () => {
 
   it("reports a failed request as error and loads again on retry", async () => {
     responder = async () => json({ code: "INTERNAL_ERROR", status: 500 }, 500);
-    const { result } = renderHook(() => useConversations(A));
+    const { result } = renderHook(() => useConversations(A, "7"));
     await waitFor(() => expect(result.current.status).toBe("error"));
 
     responder = async () => json({ results: [{ id: "c1", title: "다시", updated_at: "x" }], next: null });
@@ -56,7 +56,7 @@ describe("useConversations (사이드바 지난 대화)", () => {
         });
         if (url.includes(B)) resolve(json({ results: [{ id: "b1", title: "B 조직 대화", updated_at: "x" }], next: null }));
       });
-    const { result, rerender } = renderHook(({ org }) => useConversations(org), { initialProps: { org: A } });
+    const { result, rerender } = renderHook(({ org }) => useConversations(org, "7"), { initialProps: { org: A } });
 
     rerender({ org: B });
 
@@ -72,12 +72,25 @@ describe("useConversations (사이드바 지난 대화)", () => {
       url.includes(A)
         ? new Promise<Response>((resolve) => { resolveA = resolve; })
         : Promise.resolve(json({ results: [{ id: "b1", title: "B 조직 대화", updated_at: "x" }], next: null }));
-    const { result, rerender } = renderHook(({ org }) => useConversations(org), { initialProps: { org: A } });
+    const { result, rerender } = renderHook(({ org }) => useConversations(org, "7"), { initialProps: { org: A } });
     rerender({ org: B });
     await waitFor(() => expect(result.current.status).toBe("ready"));
 
     await act(async () => resolveA(json({ results: [{ id: "a1", title: "A 조직 대화", updated_at: "x" }], next: null })));
 
     expect(result.current.items.map((item) => item.title)).toEqual(["B 조직 대화"]);
+  });
+
+  it("starts over when another user signs in inside the same organization (demo account switch)", async () => {
+    let call = 0;
+    responder = async () => json({ results: [{ id: `c${++call}`, title: call === 1 ? "이전 사용자의 대화" : "새 사용자의 대화", updated_at: "x" }], next: null });
+    const { result, rerender } = renderHook(({ user }) => useConversations(A, user), { initialProps: { user: "7" } });
+    await waitFor(() => expect(result.current.items.map((item) => item.title)).toEqual(["이전 사용자의 대화"]));
+
+    rerender({ user: "8" });
+
+    expect(result.current.status).toBe("loading");
+    expect(result.current.items).toEqual([]);
+    await waitFor(() => expect(result.current.items.map((item) => item.title)).toEqual(["새 사용자의 대화"]));
   });
 });

@@ -134,6 +134,21 @@ describe("sidebar content (DR1)", () => {
   });
 });
 
+describe("sidebar conversations follow the signed-in user", () => {
+  it("reloads the conversation list when another user takes over the same organization", async () => {
+    const view = shell();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+
+    view.rerender(
+      <AppShell session={{ ...session, user_id: "2" }} org={admin} onSignOut={async () => undefined} onSwitchDemo={async () => undefined}>
+        <h1 tabIndex={-1}>문서 질의</h1>
+      </AppShell>,
+    );
+
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+  });
+});
+
 describe("drawer (768px 미만 메뉴 서랍, 레일에서 펼친 사이드바)", () => {
   it("opens from the top bar's menu button as a modal dialog named 메뉴 and focuses the close button", async () => {
     shell();

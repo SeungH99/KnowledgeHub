@@ -34,7 +34,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const conversations = useConversations(org.id);
+  const conversations = useConversations(org.id, session.user_id);
   const wide = useMediaQuery("(min-width: 1280px)");
   const currentConversationId = CONVERSATION_PATH.exec(pathname)?.[1] ?? null;
 
