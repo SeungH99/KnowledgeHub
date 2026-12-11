@@ -132,3 +132,84 @@ describe("useModalLayer", () => {
     expect(behind.hasAttribute("inert")).toBe(false);
   });
 });
+
+function Stacked({ onOuterClose, onInnerClose }: { onOuterClose: () => void; onInnerClose: () => void }) {
+  const [inner, setInner] = useState(false);
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  useModalLayer({ open: true, containerRef: outerRef, onClose: onOuterClose });
+  useModalLayer({
+    open: inner,
+    containerRef: innerRef,
+    onClose: () => {
+      onInnerClose();
+      setInner(false);
+    },
+  });
+  return (
+    <>
+      <div ref={outerRef} tabIndex={-1} aria-label="바깥 층">
+        <button onClick={() => setInner(true)}>안쪽 열기</button>
+        <div
+          role="menu"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") event.preventDefault();
+          }}
+        >
+          <button>메뉴 항목</button>
+        </div>
+      </div>
+      <div ref={innerRef} tabIndex={-1} hidden={!inner} aria-label="안쪽 층">
+        <button>안쪽 버튼</button>
+      </div>
+    </>
+  );
+}
+
+describe("useModalLayer stacking", () => {
+  it("lets a control inside the layer take Escape first (a menu closing itself does not close the drawer)", async () => {
+    const onOuterClose = vi.fn();
+    render(<Stacked onOuterClose={onOuterClose} onInnerClose={() => undefined} />);
+    const user = userEvent.setup();
+    screen.getByRole("button", { name: "메뉴 항목" }).focus();
+
+    await user.keyboard("{Escape}");
+
+    expect(onOuterClose).not.toHaveBeenCalled();
+  });
+
+  it("only the topmost layer handles Escape", async () => {
+    const onOuterClose = vi.fn();
+    const onInnerClose = vi.fn();
+    render(<Stacked onOuterClose={onOuterClose} onInnerClose={onInnerClose} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "안쪽 열기" }));
+
+    await user.keyboard("{Escape}");
+
+    expect(onInnerClose).toHaveBeenCalledTimes(1);
+    expect(onOuterClose).not.toHaveBeenCalled();
+  });
+
+  it("the layer underneath does not pull focus back out of the topmost layer", async () => {
+    render(<Stacked onOuterClose={() => undefined} onInnerClose={() => undefined} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "안쪽 열기" }));
+
+    expect(screen.getByLabelText("안쪽 층", { selector: "div" }).contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(screen.getByLabelText("안쪽 층", { selector: "div" }).contains(document.activeElement)).toBe(true);
+  });
+
+  it("the layer underneath handles Escape again once the top one is gone", async () => {
+    const onOuterClose = vi.fn();
+    render(<Stacked onOuterClose={onOuterClose} onInnerClose={() => undefined} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "안쪽 열기" }));
+    await user.keyboard("{Escape}");
+
+    await user.keyboard("{Escape}");
+
+    expect(onOuterClose).toHaveBeenCalledTimes(1);
+  });
+});

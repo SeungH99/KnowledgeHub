@@ -13,6 +13,9 @@ const FOCUSABLE = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
+// 열린 층의 쌓임 순서. 맨 위 층만 Esc, Tab, 포커스 가둠을 처리한다(서랍 위에 대화상자가 뜨면 대화상자만 반응한다).
+const stack: symbol[] = [];
+
 export function focusableWithin(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (element) => !element.hidden && !element.closest("[inert],[hidden]"),
@@ -40,6 +43,9 @@ export function useModalLayer({ open, containerRef, onClose, closeOnEscape = tru
     const container = containerRef.current;
     if (!open || !container) return;
 
+    const layer = Symbol("modal-layer");
+    stack.push(layer);
+    const isTop = () => stack[stack.length - 1] === layer;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const added: Element[] = [];
     for (const target of latest.current.getInertTargets?.() ?? []) {
@@ -51,6 +57,9 @@ export function useModalLayer({ open, containerRef, onClose, closeOnEscape = tru
     (latest.current.getInitialFocus?.() ?? container).focus();
 
     function onKeyDown(event: KeyboardEvent) {
+      if (!isTop()) return;
+      // 층 안의 컨트롤(체험 계정 메뉴 등)이 Esc를 먼저 처리했으면 층은 닫지 않는다.
+      if (event.defaultPrevented) return;
       if (event.key === "Escape" && latest.current.closeOnEscape) {
         event.preventDefault();
         latest.current.onClose();
@@ -76,7 +85,7 @@ export function useModalLayer({ open, containerRef, onClose, closeOnEscape = tru
     }
 
     function onFocusIn(event: FocusEvent) {
-      if (container && event.target instanceof Node && !container.contains(event.target)) {
+      if (isTop() && container && event.target instanceof Node && !container.contains(event.target)) {
         (focusableWithin(container)[0] ?? container).focus();
       }
     }
@@ -86,6 +95,7 @@ export function useModalLayer({ open, containerRef, onClose, closeOnEscape = tru
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
+      stack.splice(stack.indexOf(layer), 1);
       for (const target of added) target.removeAttribute("inert");
       if (opener?.isConnected) opener.focus();
     };
