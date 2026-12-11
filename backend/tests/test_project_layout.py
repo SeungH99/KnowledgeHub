@@ -11,7 +11,7 @@ SEVEN_APPS = [
     "evaluation",
     "idempotency",
 ]
-LIBRARY_PACKAGES = ["folders", "documents", "formats", "viewer", "converters", "upload_batch"]
+LIBRARY_PACKAGES = ["folders", "documents", "formats", "viewer", "converters", "upload_batch", "editing"]
 
 
 def test_seven_project_apps_are_installed():

@@ -11,6 +11,7 @@ from datetime import datetime
 
 from django.conf import settings
 from django.db import connection
+from django.db.models import BooleanField, DateTimeField, ExpressionWrapper, Func, Q
 
 from library.editing.models import EditLease
 
@@ -63,12 +64,43 @@ def extend(document_id, user_id, token):
     return row[0] if row else None
 
 
+_CLAIM_SQL = """
+INSERT INTO library_editlease (document_id, org_id, user_id, token, expires_at)
+VALUES (%(document)s, %(org)s, %(user)s, %(token)s, clock_timestamp() + make_interval(secs => %(seconds)s))
+ON CONFLICT (document_id) DO UPDATE
+SET user_id = EXCLUDED.user_id, token = EXCLUDED.token, expires_at = EXCLUDED.expires_at
+"""
+
+
+class _ClockTimestamp(Func):
+    """PostgreSQL clock_timestamp(): 트랜잭션이 길어도 지금 시각이다(`now()`는 트랜잭션 시작 시각)."""
+
+    function = "clock_timestamp"
+    output_field = DateTimeField()
+
+
 def current(document_id, *, lock=False):
-    """문서의 임대 행(없으면 None). lock이면 FOR UPDATE다."""
-    queryset = EditLease.objects.select_related("user").filter(document_id=document_id)
+    """문서의 임대 행(없으면 None). 행에는 `alive`(DB 시계로 아직 만료 전인가)가 붙는다. lock이면 FOR UPDATE다."""
+    queryset = (
+        EditLease.objects.select_related("user")
+        .annotate(alive=ExpressionWrapper(Q(expires_at__gt=_ClockTimestamp()), output_field=BooleanField()))
+        .filter(document_id=document_id)
+    )
     if lock:
         queryset = queryset.select_for_update(of=("self",))
     return queryset.first()
+
+
+def claim(document, user_id, token):
+    """검증을 마친 [저장]이 임대를 내 것으로 확정한다: 행이 없으면 만들고, 있으면(만료된 남의 임대나 내 임대) 내 토큰과 10분으로 바꾼다.
+
+    호출하는 쪽이 Document 행과 임대 행을 잠가 두고 "내 토큰이거나 비어 있음·만료"를 확인한 뒤에만 부른다(저장 뒤에도 같은 토큰으로 자동 저장을 이어 가려는 것).
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            _CLAIM_SQL,
+            {"document": document.id, "org": document.org_id, "user": user_id, "token": token, "seconds": settings.EDIT_LEASE_SECONDS},
+        )
 
 
 def display_name(user):

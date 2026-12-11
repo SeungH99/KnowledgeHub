@@ -90,8 +90,9 @@ def save(authority, document_id, *, draft_id, lease_token, scope, written):
     """[저장]. 서버의 내 임시 저장 내용을 새 버전(source = EDITOR)과 색인 작업으로 만든다. 돌려주는 값은 (Accepted, 새 draft_id)다.
 
     잠금 순서(6.1): Document FOR UPDATE(4) -> EditLease(5) -> EditorDraft(6). Document를 잠근 뒤 열람 ACL을 다시 판정하고(404),
-    첫 저장이면 scope를 검증하고(없으면 400, 관리 범위 밖이면 403), 임대(내 토큰)와 "초안 기준 버전 = 최신 버전(활성 버전이 아님)"을 비교한다
-    (임대가 남에게 있으면 EDIT_LEASE_LOST, 기준이 다르거나 draft_id가 다르면 VERSION_CONFLICT). 모두 통과한 뒤에야 원본 파일을 쓰고
+    첫 저장이면 scope를 검증하고(없으면 400, 관리 범위 밖이면 403), 임대와 "초안 기준 버전 = 최신 버전(활성 버전이 아님)"을 비교한다.
+    임대는 내 토큰이거나 비어 있음·만료일 때만 통과한다(ERD 4절): 살아 있는 임대가 다른 토큰이나 다른 사용자에게 있으면 EDIT_LEASE_LOST다.
+    기준이 다르거나 draft_id가 다르면 VERSION_CONFLICT다. 모두 통과한 뒤에야 원본 파일을 쓰고
     (`written(stored)`로 알려, 접수가 거절되면 호출하는 쪽이 이 요청이 새로 쓴 파일을 지운다) 범위 갱신, 첫 버전, 작업을 한 트랜잭션에서 만든다.
 
     성공하면 내 임시 저장은 새 버전을 기준으로 옮기고 draft_id를 새로 매긴다. 같은 draft_id로 다시 온 [저장]과 옛 draft_id의 늦은 자동 저장은
@@ -105,7 +106,7 @@ def save(authority, document_id, *, draft_id, lease_token, scope, written):
             raise InvalidInput([{"field": "/scope", "message": "첫 저장에는 열람 범위(scope)가 필요합니다."}])
         check_selectable(authority, scope, field="/scope")
     lease = leases.current(document.id, lock=True)
-    if lease is None or lease.token != lease_token or lease.user_id != authority.user_id:
+    if lease is not None and lease.alive and (lease.token != lease_token or lease.user_id != authority.user_id):
         raise ProblemError("EDIT_LEASE_LOST")
     draft = my_draft(document.id, authority.user_id, lock=True)
     latest = latest_version(document)
@@ -125,7 +126,7 @@ def save(authority, document_id, *, draft_id, lease_token, scope, written):
 
     new_draft_id = uuid.uuid4()
     EditorDraft.objects.filter(pk=draft.pk).update(id=new_draft_id, base_version_id=accepted.version.id, updated_at=timezone.now())
-    leases.extend(document.id, authority.user_id, lease_token)
+    leases.claim(document, authority.user_id, lease_token)
     return accepted, new_draft_id
 
 

@@ -315,17 +315,53 @@ def test_a_save_without_the_current_lease_is_edit_lease_lost(org, boss, second):
     assert EditLease.objects.get(document=document).user_id == other.id
 
 
-def test_a_save_with_a_wrong_token_or_no_lease_row_is_edit_lease_lost(org, boss):
+def test_a_save_with_a_wrong_token_while_the_lease_is_live_is_edit_lease_lost(org, boss):
     client, user = boss
     document, _, _ = make_text_document(org, user)
-    opened = open_and_edit(client, org, document)
+    opened = open_and_edit(client, org, document, "내 탭이 아니다")
+    holder = EditLease.objects.get(document=document)
 
     wrong = save(client, org, document, draft_id=opened["draft"]["id"], lease_token=uuid.uuid4())
-    EditLease.objects.filter(document=document).delete()
-    gone = do_save(client, org, document, opened)
 
     assert wrong.status_code == 409 and body(wrong)["code"] == "EDIT_LEASE_LOST"
-    assert gone.status_code == 409 and body(gone)["code"] == "EDIT_LEASE_LOST"
+    assert EditLease.objects.get(document=document).token == holder.token
+    assert DocumentVersion.objects.filter(document=document).count() == 1
+
+
+def test_a_save_with_no_lease_row_is_allowed_and_installs_my_lease(org, boss):
+    client, user = boss
+    document, _, _ = make_text_document(org, user)
+    opened = open_and_edit(client, org, document, "임대 행이 없어졌다")
+    EditLease.objects.filter(document=document).delete()
+
+    response = do_save(client, org, document, opened)
+
+    assert response.status_code == 202
+    lease = EditLease.objects.get(document=document)
+    assert str(lease.token) == opened["lease"]["token"] and lease.user_id == user.id
+    assert lease.expires_at > timezone.now() + timedelta(minutes=9)
+
+
+def test_a_save_over_an_expired_lease_of_someone_else_is_allowed_and_takes_it_back(org, boss, second):
+    client, user = boss
+    other_client, other = second
+    document, _, _ = make_text_document(org, user)
+    opened = open_and_edit(client, org, document, "남의 임대가 만료됐다")
+    expire_lease(document)
+    start_editing(other_client, org, document)  # 남이 임대를 가져갔다
+    expire_lease(document)  # 그리고 그것도 만료됐다
+
+    response = do_save(client, org, document, opened)
+
+    assert response.status_code == 202
+    lease = EditLease.objects.get(document=document)
+    assert str(lease.token) == opened["lease"]["token"] and lease.user_id == user.id
+    # 이어서 같은 토큰으로 편집을 계속할 수 있다.
+    follow = put_draft(
+        client, org, document, draft_id=body(response)["draft"]["id"], base_version_id=body(response)["draft"]["base_version_id"],
+        lease_token=opened["lease"]["token"], content="이어서",
+    )
+    assert follow.status_code == 200
 
 
 def test_an_expired_lease_that_is_still_mine_can_save(org, boss):
