@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { Icon } from "./icon";
 
 // DS Button 카드: 높이 44px, 반경 6px, 글자 15/500. 화면마다 primary는 하나. :active 색은 hover와 같다(DR29).
-export const buttonVariants = cva(
+const variants = cva(
   [
     "inline-flex h-touch-target cursor-pointer items-center justify-center gap-space-sm whitespace-nowrap rounded-md border border-transparent px-space-base",
     "text-body leading-none font-medium no-underline",
@@ -29,8 +29,11 @@ export const buttonVariants = cva(
   },
 );
 
+// 변형이 기본 border-transparent를 덮어써야 하므로 cn(twMerge)을 한 번 거친다. 링크(a)에 직접 쓸 때도 같은 결과다.
+export const buttonVariants = (props?: VariantProps<typeof variants>) => cn(variants(props));
+
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
-  VariantProps<typeof buttonVariants> & {
+  VariantProps<typeof variants> & {
     /** 처리 중: 스피너와 aria-busy. 포커스를 잃지 않도록 disabled 대신 클릭만 막는다(같은 동작의 중복 제출 방지). */
     busy?: boolean;
   };

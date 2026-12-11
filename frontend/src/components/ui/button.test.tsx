@@ -93,6 +93,17 @@ describe("Button", () => {
     expect(screen.getByRole("link", { name: "로그인으로" }).className).toContain("border-border-control");
   });
 
+  it("a link styled with buttonVariants drops the transparent border that the colored variants replace", () => {
+    const secondary = buttonVariants({ variant: "secondary" }).split(/\s+/);
+    const danger = buttonVariants({ variant: "danger" }).split(/\s+/);
+
+    expect(secondary).toContain("border-border-control");
+    expect(secondary).not.toContain("border-transparent");
+    expect(danger).toContain("border-danger");
+    expect(danger).not.toContain("border-transparent");
+    expect(buttonVariants({ variant: "primary" }).split(/\s+/)).toContain("border-transparent");
+  });
+
   it("animates colors only when the user allows motion", () => {
     render(<Button>확인</Button>);
 
