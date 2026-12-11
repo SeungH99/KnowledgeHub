@@ -268,7 +268,7 @@ def test_the_error_log_has_no_question_or_paragraph_text(caplog):
 
 
 def test_a_huge_retry_after_is_cut_to_the_cap_so_the_wall_clock_stays_bounded():
-    # SDK 2.20.0은 retry-after만큼 상한 없이 기다린다. 응답 헤더 값을 줄이지 않으면 처리 스레드가 시간 단위로 멈출 수 있다.
+    # SDK 2.20.0은 retry-after만큼 기다리고 상한은 약 49.7일뿐이다. 응답 헤더 값을 줄이지 않으면 처리 스레드가 시간 단위로 멈출 수 있다.
     import time
 
     calls = []
@@ -284,6 +284,32 @@ def test_a_huge_retry_after_is_cut_to_the_cap_so_the_wall_clock_stays_bounded():
     assert response.outcome is Outcome.RATE_LIMITED
     assert len(calls) == 2
     assert time.monotonic() - started < 5
+
+
+def test_the_retry_after_cap_holds_when_two_threads_responses_interleave():
+    # 공급자는 프로세스 하나에 하나이고 처리 스레드 여럿이 같은 응답 훅을 쓴다. 한 응답을 다루는 도중 다른 스레드의 응답이 끼어들어도
+    # 각 응답의 헤더가 따로 줄어야 한다. 끼어듦은 첫 응답의 헤더를 처음 읽을 때 둘째 응답의 훅을 부르는 것으로 재현한다.
+    from types import SimpleNamespace
+
+    from answers.providers.anthropic_provider import _cap_retry_after
+
+    hook = _cap_retry_after(10)
+    second = SimpleNamespace(headers=httpx2.Headers({"retry-after": "3600"}))
+
+    class Interleaving(httpx2.Headers):
+        interrupted = False
+
+        def get(self, key, default=None):
+            if not Interleaving.interrupted:
+                Interleaving.interrupted = True
+                hook(second)
+            return super().get(key, default)
+
+    first = SimpleNamespace(headers=Interleaving({"retry-after": "3600"}))
+    hook(first)
+
+    assert first.headers["retry-after"] == "10"
+    assert second.headers["retry-after"] == "10"
 
 
 @pytest.mark.parametrize(
