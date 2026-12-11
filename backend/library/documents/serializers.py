@@ -3,6 +3,7 @@
 from datetime import timedelta
 from pathlib import PurePath
 
+from django.db.models import Max
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -11,10 +12,11 @@ from library.documents.failures import failure_body
 from library.documents.models import DocumentDepartment, DocumentVersion, IndexJob, Lifecycle
 from library.documents.titles import clean_title
 from library.editing import capabilities, leases
-from library.editing.models import EditLease
+from library.editing.models import EditLease, EditorDraft
 from library.folders.models import Folder
 from library.folders.serializers import StrictSerializer, StrictUUIDField
 from library.formats import registry
+from organizations.models import User
 from organizations.serializers import StringField
 
 # 24시간 안에 안 올라온 파일 대기 문서는 "업로드 안 됨"으로 보인다(확장 D31).
@@ -72,6 +74,14 @@ def document_bodies(documents):
         lease.document_id: lease.user
         for lease in EditLease.objects.filter(document_id__in=[d.id for d in documents], expires_at__gt=timezone.now()).select_related("user")
     }
+    unsaved = [document for document in documents if document.lifecycle == Lifecycle.DRAFT]
+    creators = {user.id: user for user in User.objects.filter(id__in={document.created_by_user_id for document in unsaved})}
+    last_saved = dict(
+        EditorDraft.objects.filter(document_id__in=[document.id for document in unsaved])
+        .values("document_id")
+        .annotate(last=Max("updated_at"))
+        .values_list("document_id", "last")
+    )
     bodies = []
     for document in documents:
         version = active.get(document.active_version_id)
@@ -98,6 +108,10 @@ def document_bodies(documents):
                 "updated_at": _time(document.updated_at),
             }
         )
+        if document.lifecycle == Lifecycle.DRAFT:
+            # 저장 전 문서는 만든 사람과 ORG_ALL만 본다(확장 D63). ORG_ALL이 남의 것을 버릴 때 보는 것은 이름, 만든 사람, 마지막 저장 시각뿐이다(확장 D51).
+            bodies[-1]["created_by"] = {"display_name": leases.display_name(creators[document.created_by_user_id])}
+            bodies[-1]["last_saved_at"] = _time(last_saved.get(document.id, document.created_at))
     return bodies
 
 

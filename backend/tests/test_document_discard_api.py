@@ -179,6 +179,41 @@ def test_someone_elses_unsaved_document_name_never_reaches_a_department_admin(or
     assert body(creator_client.get(api_url(org, f"documents/{document.id}/")))["title"] == title
 
 
+def test_an_org_all_admin_sees_the_creator_and_the_last_saved_time_of_someone_elses_unsaved_document(org, boss, second):
+    from datetime import timedelta
+
+    from config.timeformat import iso
+
+    client, _ = boss
+    _, other = second
+    other.first_name = "박가상"
+    other.save()
+    document = make_new_document(org, other, title="가상 작성 중.md")
+    saved_at = timezone.now() - timedelta(hours=3)
+    EditorDraft.objects.create(org=org, document=document, user=other, content="가상 본문", schema_version=1, updated_at=saved_at)
+    ready, _, _ = make_text_document(org, other)
+
+    listing = {item["id"]: item for item in body(client.get(api_url(org, "documents/")))["results"]}
+
+    item = listing[str(document.id)]
+    assert item["created_by"] == {"display_name": "박가상"} and item["last_saved_at"] == iso(saved_at)
+    assert "가상 본문" not in str(item)
+    assert "created_by" not in listing[str(ready.id)] and "last_saved_at" not in listing[str(ready.id)]
+    detail = body(client.get(api_url(org, f"documents/{document.id}/")))
+    assert detail["created_by"] == {"display_name": "박가상"}
+
+
+def test_an_unsaved_document_without_any_draft_reports_its_creation_time_as_the_last_saved_time(org, boss):
+    from config.timeformat import iso
+
+    client, user = boss
+    document = make_new_document(org, user)
+
+    item = body(client.get(api_url(org, f"documents/{document.id}/")))
+
+    assert item["last_saved_at"] == iso(Document.objects.get(pk=document.pk).created_at)
+
+
 # --- 삭제할 때 임대와 임시 저장(충돌 사본 포함)을 같은 트랜잭션에서 지운다 ---
 
 
