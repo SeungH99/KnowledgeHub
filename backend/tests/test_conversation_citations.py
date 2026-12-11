@@ -93,3 +93,32 @@ def test_a_snapshot_with_a_malformed_locator_or_missing_key_is_rejected(org):
         citations.validate_snapshot({key: value for key, value in good.items() if key != "paragraphs"})
     with pytest.raises(ValueError):
         citations.validate_snapshot({**good, "kind": "quote"})
+
+
+@pytest.mark.parametrize("kind", ["citation", "evidence"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"chunk_id": "abc"},
+        {"document_id": "abc"},
+        {"version_id": "abc"},
+        {"chunk_id": 5},
+        {"version_no": "1"},
+        {"version_no": True},
+        {"version_no": 0},
+        {"id": 1},
+        {"document_title": None},
+        {"location_label": 3},
+        {"paragraphs": ["문단"]},
+        {"paragraphs": [{"block_index": 0}]},
+        {"paragraphs": [{"block_index": "0", "text": "문단"}]},
+        {"paragraphs": [{"block_index": 0, "text": "문단", "extra": 1}]},
+    ],
+    ids=lambda changes: ",".join(changes),
+)
+def test_every_snapshot_kind_rejects_malformed_identifiers_and_shapes(org, kind, changes):
+    _, _, _, chunks = make_indexed_document(org, texts=["가상 근거"])
+    good = citations.build_snapshot(chunks[0], "c1", kind=kind)
+
+    with pytest.raises(ValueError):
+        citations.validate_snapshot({**good, **changes})

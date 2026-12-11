@@ -6,6 +6,8 @@
 사본은 다시 열 때 재판정(현재 열람 ACL + 활성 색인)을 통과한 답에만 내보낸다(`conversations/reopen.py`).
 """
 
+from uuid import UUID
+
 from library.documents.models import ChunkBlock, Document, DocumentVersion
 from library.formats import locator as locators
 from library.viewer.chunk_views import file_url
@@ -49,15 +51,45 @@ def build_snapshot(chunk, citation_id, kind="citation"):
     return snapshot
 
 
+def _is_int(value, minimum):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+
+def _check_uuid(value, name):
+    if not isinstance(value, str):
+        raise ValueError(f"{name}는 UUID 문자열이어야 합니다.")
+    UUID(value)  # 형식이 틀리면 ValueError
+
+
 def validate_snapshot(snapshot):
-    """키 집합과 위치 모양을 확인한다. 위치가 틀리면 InvalidLocator, 그 밖의 어긋남은 ValueError."""
+    """사본 한 건을 모든 종류에 같은 규칙으로 검사한다. 위치가 틀리면 InvalidLocator, 그 밖의 어긋남은 ValueError.
+
+    다시 열 때 `chunk_id`를 UUID로 읽으므로 인용이 아닌 근거 발췌(`evidence`)도 ID 모양을 여기서 막는다. 저장된 뒤 틀린 값이 발견되면
+    그 대화는 열 때마다 실패한다.
+    """
     if not isinstance(snapshot, dict) or set(snapshot) != _KEYS:
         raise ValueError("인용 사본의 키가 맞지 않습니다.")
     if snapshot["kind"] not in KINDS:
         raise ValueError(f"알 수 없는 인용 사본 종류입니다: {snapshot['kind']!r}")
+    for name in ("chunk_id", "document_id", "version_id"):
+        _check_uuid(snapshot[name], name)
+    for name in ("id", "document_title", "location_label"):
+        if not isinstance(snapshot[name], str):
+            raise ValueError(f"{name}는 문자열이어야 합니다.")
+    if not _is_int(snapshot["version_no"], 1):
+        raise ValueError("version_no는 1 이상의 정수여야 합니다.")
     locators.validate_locator(snapshot["locator"])
-    if not isinstance(snapshot["paragraphs"], list):
+    paragraphs = snapshot["paragraphs"]
+    if not isinstance(paragraphs, list):
         raise ValueError("paragraphs는 목록이어야 합니다.")
+    for paragraph in paragraphs:
+        if (
+            not isinstance(paragraph, dict)
+            or set(paragraph) != {"block_index", "text"}
+            or not _is_int(paragraph["block_index"], 0)
+            or not isinstance(paragraph["text"], str)
+        ):
+            raise ValueError("paragraphs 항목은 {block_index, text}여야 합니다.")
 
 
 def public_citation(snapshot, org_id):

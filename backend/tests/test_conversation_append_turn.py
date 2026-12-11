@@ -183,3 +183,17 @@ def test_another_subjects_conversation_is_never_written_to(org, user):
 
     assert append_turn(Subject(org.id, user.id, None), theirs, answered()) is None
     assert Turn.objects.count() == 0
+
+
+def test_an_evidence_snapshot_with_a_malformed_chunk_id_is_rejected_so_the_conversation_stays_openable(org, subject):
+    _, _, _, chunks = make_indexed_document(org, texts=["근거"])
+    evidence = citations.build_snapshot(chunks[0], "c1", kind="evidence")
+
+    with pytest.raises(ValueError):
+        append_turn(
+            subject,
+            None,
+            TurnResult(question="질문", result_status="evidence_only", citation_snapshots=[{**evidence, "chunk_id": "abc"}]),
+        )
+
+    assert Conversation.unscoped.count() == 0 and Turn.objects.count() == 0
