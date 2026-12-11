@@ -101,3 +101,47 @@ def test_the_result_is_a_queryset_of_documents(org, reader):
     make_state_document(org, "DRAFT")
 
     assert isinstance(editable_documents(scope_of(org, reader)).first(), Document)
+
+
+# --- 만든 사람의 자기 저장 전 문서는 조건 4(조직 공개 또는 부서 소속)를 면제한다 ---
+
+
+def test_the_creator_of_an_unsaved_department_document_may_open_it_without_being_in_the_department(org, reader):
+    hr = make_department(org, "가상 인사팀")
+    mine = make_document(org, lifecycle="DRAFT", user=reader, visibility="DEPARTMENTS", departments=[hr])
+    theirs = make_document(org, lifecycle="DRAFT", visibility="DEPARTMENTS", departments=[hr])
+
+    assert editable_ids(org, reader) == {mine.id}
+    assert theirs.id not in editable_ids(org, reader)
+
+
+def test_the_exemption_ends_when_the_document_is_saved(org, reader):
+    hr = make_department(org, "가상 인사팀")
+    document = make_document(org, lifecycle="DRAFT", user=reader, visibility="DEPARTMENTS", departments=[hr])
+    assert editable_ids(org, reader) == {document.id}
+
+    Document.objects.filter(pk=document.pk).update(lifecycle="READY")
+
+    assert editable_ids(org, reader) == set()
+
+
+def test_the_exemption_keeps_the_other_conditions(org, reader):
+    hr = make_department(org, "가상 인사팀")
+    mine = make_document(org, lifecycle="DRAFT", user=reader, visibility="DEPARTMENTS", departments=[hr])
+    other_org = make_org("다른 가상조직")
+    foreign = make_document(other_org, lifecycle="DRAFT", visibility="DEPARTMENTS")
+    deleted = make_document(org, lifecycle="DRAFT", user=reader, visibility="DEPARTMENTS", departments=[hr], deleted_at=timezone.now())
+
+    assert editable_ids(org, reader) == {mine.id}
+    assert foreign.id not in editable_ids(org, reader) and deleted.id not in editable_ids(org, reader)
+    Membership.objects.filter(org=org, user=reader).update(revoked_at=timezone.now())
+    assert editable_ids(org, reader) == set()
+
+
+def test_the_read_acl_for_search_never_gets_the_exemption(org, reader):
+    hr = make_department(org, "가상 인사팀")
+    document, _, _, _ = make_indexed_document(org, user=reader, visibility="DEPARTMENTS", departments=[hr])
+    make_document(org, lifecycle="DRAFT", user=reader, visibility="DEPARTMENTS", departments=[hr])
+
+    assert not allowed_documents(scope_of(org, reader)).exists()
+    assert document.id not in editable_ids(org, reader)

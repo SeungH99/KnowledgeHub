@@ -18,7 +18,9 @@ def allowed_sql(scope, *, editable=False):
     조건 5(청크가 활성 색인에 속함)는 청크를 조인하는 쪽이 `index_job_id = active_index_job_id`로 건다(`chunks_sql`, 키워드·벡터 후보).
 
     `editable`은 편집기의 판정이다(시스템 아키텍처 5.5). 조건 3만 다르다: 저장 전(DRAFT) 문서와 첫 버전이 아직 색인되지 않은 READY 문서도
-    편집기가 열어야 하므로 활성 색인을 요구하지 않고 DRAFT를 더한다. 조건 1·2·4는 같은 SQL이다.
+    편집기가 열어야 하므로 활성 색인을 요구하지 않고 DRAFT를 더한다. 조건 4는 한 가지만 면제한다: 저장 전(DRAFT) 문서를 만든 사람은 자기 문서를
+    부서 소속과 상관없이 연다(`ORG_ALL` 관리자가 자기 부서가 아닌 부서가 기본 범위인 폴더에 새 문서를 만들 수 있게 한다. 저장 전 문서는 만든 사람만
+    편집하고 검색·인용에는 나오지 않는다). 저장해 `READY`가 되면 일반 규칙이다. 조건 1·2와 폴더 범위는 같다.
     """
     lifecycle_clause = (
         "AND d.lifecycle IN ('READY', 'DRAFT')"
@@ -33,6 +35,12 @@ def allowed_sql(scope, *, editable=False):
         )
         params.append(scope.folder_id)
     params.extend([scope.user_id])
+    creator_clause = ""
+    if editable:
+        creator_clause = "OR (d.lifecycle = 'DRAFT' AND d.created_by_user_id = %s)"
+        creator_params = [scope.user_id]
+    else:
+        creator_params = []
     sql = f"""
         SELECT d.id AS document_id, d.active_version_id, d.active_index_job_id
         FROM library_document d
@@ -53,9 +61,10 @@ def allowed_sql(scope, *, editable=False):
                 ON dm.org_id = dd.org_id AND dm.department_id = dd.department_id AND dm.user_id = %s
               WHERE dd.org_id = d.org_id AND dd.document_id = d.id
             )
+            {creator_clause}
           )
     """
-    return sql, params
+    return sql, [*params, *creator_params]
 
 
 def documents_sql(scope, ids=None, *, editable=False):

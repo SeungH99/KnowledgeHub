@@ -30,7 +30,7 @@ from tests.editing_helpers import (
     save,
     start_editing,
 )
-from tests.factories import make_department, make_membership, make_org, make_user
+from tests.factories import make_department, make_folder, make_membership, make_org, make_user
 
 pytestmark = pytest.mark.django_db
 
@@ -569,3 +569,48 @@ def test_the_body_shape_is_validated(org, boss):
     ):
         response = send(client, "post", doc_path(org, document, "save/"), bad)
         assert response.status_code == 400 and body(response)["code"] == "INVALID_INPUT", bad
+
+
+def test_an_org_all_admin_outside_the_department_can_create_edit_and_first_save_a_document_in_that_departments_folder(org):
+    from library.folders.models import FolderDepartment
+    from tests.document_api import api_url
+
+    hr = make_department(org, "가상 인사팀")
+    folder = make_folder(org, name="가상 인사 폴더", visibility="DEPARTMENTS")
+    FolderDepartment.objects.create(org=org, folder=folder, department=hr)
+    client, membership = admin_client(org, "outsider")  # ORG_ALL이지만 인사팀 소속이 아니다
+    other_client, _ = admin_client(org, "other_boss")
+
+    created = send(client, "post", api_url(org, f"folders/{folder.id}/documents/"), {"title": "가상 인사 메모.md", "format": "md"})
+    assert created.status_code == 201
+    document = Document.objects.get(pk=body(created)["id"])
+    assert document.visibility == "DEPARTMENTS"
+
+    opened = open_and_edit(client, org, document, "# 인사 메모\n")  # 편집 시작과 자동 저장
+    saved = do_save(client, org, document, opened, scope={"visibility": "DEPARTMENTS", "department_ids": [str(hr.id)]})
+
+    assert saved.status_code == 202 and body(saved)["lifecycle"] == "READY"
+    # 다른 관리자에게는 저장 전에도 저장 뒤에도 열려 있지 않다.
+    assert start_editing(other_client, org, document).status_code == 404
+    # 저장한 뒤에는 일반 규칙이다: 부서 소속이 아닌 만든 사람도 이제 편집기가 404다.
+    assert start_editing(client, org, document).status_code == 404
+
+
+def api_url_of(org, folder):
+    from tests.document_api import api_url
+
+    return api_url(org, f"folders/{folder.id}/documents/")
+
+
+def test_the_exemption_does_not_open_someone_elses_unsaved_document(org):
+    hr = make_department(org, "가상 인사팀")
+    client, _ = admin_client(org, "creator")
+    other_client, _ = admin_client(org, "other_boss")
+    folder = make_folder(org, visibility="DEPARTMENTS")
+    from library.folders.models import FolderDepartment
+
+    FolderDepartment.objects.create(org=org, folder=folder, department=hr)
+    created = send(client, "post", api_url_of(org, folder), {"title": "가상 비밀.md", "format": "md"})
+    document = Document.objects.get(pk=body(created)["id"])
+
+    assert start_editing(other_client, org, document).status_code == 404
