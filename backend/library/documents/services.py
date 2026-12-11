@@ -14,8 +14,21 @@ from rest_framework.exceptions import NotFound
 
 from config.api_exceptions import InvalidInput, ProblemError
 from library.documents import access, failures, storage
-from library.documents.models import Document, DocumentVersion, IndexJob, JobKind, JobStatus, Lifecycle, VersionSource, VersionStatus
+from library.documents.models import (
+    Document,
+    DocumentDepartment,
+    DocumentVersion,
+    IndexJob,
+    JobKind,
+    JobStatus,
+    Lifecycle,
+    VersionSource,
+    VersionStatus,
+)
+from library.editing import capabilities
+from library.editing.models import EditLease, EditorDraft
 from library.folders import services as folder_services
+from library.folders.scope import effective_default_scope
 from library.folders.services import require_manage
 from library.formats import registry
 from library.upload_batch.models import BatchStatus
@@ -31,8 +44,8 @@ class Accepted:
 
 
 def discard_unreferenced_original(org_id, stored):
-    """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다."""
-    if not stored.created:
+    """접수가 실패했을 때 이 요청이 새로 쓴 원본을 지운다. 이미 있던 파일이거나 다른 버전이 가리키는 파일은 남긴다. stored가 None이면 쓴 파일이 없다."""
+    if stored is None or not stored.created:
         return
     with transaction.atomic():
         storage.lock_original(stored.key)
@@ -40,14 +53,14 @@ def discard_unreferenced_original(org_id, stored):
             storage.delete(stored.key)
 
 
-def _add_version_and_job(document, authority, stored, *, version_no, kind):
+def _add_version_and_job(document, authority, stored, *, version_no, kind, source=VersionSource.UPLOAD):
     """새 DocumentVersion(VALIDATED)과 그 색인 작업(QUEUED)을 만든다. 문서의 목표 포인터와 lifecycle은 호출하는 쪽이 정한다."""
     version = DocumentVersion.objects.create(
         org_id=document.org_id,
         document=document,
         version_no=version_no,
         format=document.format,
-        source=VersionSource.UPLOAD,
+        source=source,
         status=VersionStatus.VALIDATED,
         storage_key=stored.key,
         sha256=stored.sha256,
@@ -103,6 +116,24 @@ def _retarget(document, new_job):
         ):
             DocumentVersion.objects.filter(pk=previous.version_id).update(status=VersionStatus.DISCARDED)
     Document.objects.filter(pk=document.pk).update(target_index_job_id=new_job.id, updated_at=timezone.now())
+
+
+def add_editor_version(authority, document, stored):
+    """편집기 [저장]이 만든 원본(`stored`)을 문서의 새 버전으로 접수한다. document는 호출하는 쪽이 FOR UPDATE로 잠근 행이다.
+
+    새 DocumentVersion(source = EDITOR, VALIDATED)과 색인 작업(QUEUED)을 만들고 업로드 접수와 같은 길로 목표를 바꾼다: 첫 저장(저장 전 문서)은
+    INITIAL 작업이고 문서를 READY로 올리며, 그 뒤는 REPLACE 작업이고 활성 버전은 색인이 끝날 때까지 그대로다. 워커가 큐 행을 가져가 색인한다.
+    """
+    latest = DocumentVersion.objects.filter(document_id=document.id).aggregate(latest=Max("version_no"))["latest"] or 0
+    first = document.lifecycle == Lifecycle.DRAFT
+    kind = JobKind.INITIAL if first else JobKind.REPLACE
+    version, job = _add_version_and_job(document, authority, stored, version_no=latest + 1, kind=kind, source=VersionSource.EDITOR)
+    if first:
+        Document.objects.filter(pk=document.pk).update(lifecycle=Lifecycle.READY, target_index_job_id=job.id, updated_at=timezone.now())
+    else:
+        _retarget(document, job)
+    document.refresh_from_db()
+    return Accepted(document=document, version=version, job=job)
 
 
 def _lock_ready_document(authority, document_id):
@@ -195,8 +226,43 @@ def _format_of_title(title, current_format):
 
 
 def _may_change_format(document):
-    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없을 때만 된다(임시 저장이 비어 있어야 한다는 조건은 편집 이슈 10이 더한다)."""
-    return document.lifecycle == Lifecycle.DRAFT and not DocumentVersion.objects.filter(document_id=document.id).exists()
+    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없고 임시 저장(충돌 사본 포함)에 내용이 없을 때만 된다(DR38, 시스템 아키텍처 5.5).
+
+    임시 저장 행이 있어도 내용이 빈 문자열이면 비어 있는 것이다(새 문서를 열면 빈 임시 저장이 생긴다). 호출하는 쪽이 Document 행을 잠근 상태이고,
+    이 문서의 EditorDraft 행을 FOR UPDATE로 잠근 뒤에 확인한다(잠금 순서 4 -> 6). 진행 중인 자동 저장의 첫 내용을 기다렸다가 보므로
+    "비어 있다"고 보고 확장자를 바꾼 뒤 내용이 새 형식 아래 들어가지 않는다.
+    """
+    if document.lifecycle != Lifecycle.DRAFT or DocumentVersion.objects.filter(document_id=document.id).exists():
+        return False
+    list(EditorDraft.objects.select_for_update().filter(document_id=document.id).values_list("pk", flat=True))
+    return not EditorDraft.objects.filter(document_id=document.id).exclude(content="").exists()
+
+
+@transaction.atomic
+def create_document(authority, folder_id, title, file_format):
+    """새 문서 만들기(저장 전 DRAFT, 버전·작업 없음, 확장 D59). 임시 열람 범위는 대상 폴더의 effective_default_scope를 복사한다.
+
+    대상 Folder 행을 FOR UPDATE로 잠근다(잠금 순서 2번). 같은 폴더를 지우려는 요청이 이 트랜잭션 뒤에 문서를 세어 FOLDER_NOT_EMPTY가 된다.
+    """
+    require_manage(authority)
+    folder = folder_services.lock_live_folder(authority.org_id, folder_id)
+    scope = effective_default_scope(authority, folder)
+    document = Document.objects.create(
+        org_id=authority.org_id,
+        folder=folder,
+        title=title,
+        format=file_format,
+        lifecycle=Lifecycle.DRAFT,
+        visibility=scope.visibility,
+        created_by_user_id=authority.user_id,
+    )
+    DocumentDepartment.objects.bulk_create(
+        [
+            DocumentDepartment(org_id=authority.org_id, document_id=document.id, department_id=department_id)
+            for department_id in sorted(scope.department_ids, key=str)
+        ]
+    )
+    return document
 
 
 @transaction.atomic
@@ -212,6 +278,9 @@ def update_document(authority, document_id, *, title=None, folder_id=None):
     if title is not None and title != document.title:
         new_format = _format_of_title(title, document.format)
         if new_format != document.format:
+            if document.lifecycle == Lifecycle.DRAFT and not capabilities.is_editable_format(new_format):
+                # 편집기가 없는 형식(PDF 등)으로 바꾸면 그 문서는 편집 시작·자동 저장·저장이 모두 409라 갇힌다.
+                raise InvalidInput([{"field": "/title", "message": "이 배포의 편집기로 열 수 있는 형식의 확장자여야 합니다."}])
             if not _may_change_format(document):
                 raise ProblemError("DOCUMENT_STATE_CONFLICT")
             changes["format"] = new_format
@@ -229,13 +298,37 @@ def delete_document(authority, document_id):
     """문서를 소프트 삭제한다. 커밋 즉시 목록·검색·인용·원문에서 빠지고, 청크와 원본 정리는 매일 정리가 나중에 한다.
 
     저장 전·파일 대기 문서는 지우지 않는다(409. 저장 전은 버리기, 파일 대기는 묶음 취소). 목표 작업을 비워 진행 중인 작업이
-    끝나도 활성화하지 못하게 한다. 편집 임대·임시 저장 삭제는 편집 이슈(이슈 10)가 같은 트랜잭션에 더한다.
+    끝나도 활성화하지 못하게 한다. 그 문서의 편집 임대와 임시 저장(충돌 사본 포함)도 같은 트랜잭션에서 지운다(시스템 아키텍처 5.5, 잠금 순서 4 -> 5 -> 6).
     """
     require_manage(authority)
     document = access.get_visible_document(authority, document_id, lock=True)
     if document.lifecycle != Lifecycle.READY:
         raise ProblemError("DOCUMENT_STATE_CONFLICT")
     now = timezone.now()
+    _delete_editing_rows(document)
     Document.objects.filter(pk=document.pk).update(deleted_at=now, target_index_job_id=None, updated_at=now)
     document.refresh_from_db()
     return document
+
+
+def _delete_editing_rows(document):
+    """문서의 편집 임대와 모든 사용자의 임시 저장(충돌 사본 포함)을 지운다. 호출하는 쪽이 Document 행을 잠근 상태다."""
+    EditLease.objects.filter(document_id=document.id).delete()
+    EditorDraft.objects.filter(document_id=document.id).delete()
+
+
+@transaction.atomic
+def discard_document(authority, document_id):
+    """저장 전(DRAFT) 문서 버리기(확장 D51). 만든 사람 또는 ORG_ALL이 한다(남의 저장 전 문서는 get_visible_document가 이미 404로 가린다).
+
+    문서와 그 임대·임시 저장(충돌 사본 포함)·열람 부서를 같은 트랜잭션에서 물리 삭제한다. 내용은 읽지 않고 알림·감사 기록도 없다.
+    DRAFT가 아니면 409다(버전이 생긴 문서는 삭제, 파일 대기 문서는 묶음 취소).
+    """
+    require_manage(authority)
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.DRAFT:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    _delete_editing_rows(document)
+    DocumentDepartment.objects.filter(org_id=document.org_id, document_id=document.id).delete()
+    Document.objects.filter(pk=document.pk).delete()
+    return document.id

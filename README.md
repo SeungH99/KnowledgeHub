@@ -6,7 +6,7 @@
 - 프런트엔드: Next.js, TypeScript, Tailwind CSS, shadcn/ui, Lucide
 - 실행: Docker Compose
 
-구현은 GitHub 이슈 순서로 진행합니다. 지금은 색인 워커와 임베딩(이슈 6)까지 구현했습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`), 인증(`/api/v1/auth/`), 폴더·형식·문서·업로드·작업(`/api/v1/organizations/{org_id}/`)입니다.
+구현은 GitHub 이슈 순서로 진행합니다. 지금은 편집 서비스(이슈 10)까지 구현했습니다. 화면은 첫 화면 한 장이고, API는 상태 확인(`/api/v1/health/`), 인증(`/api/v1/auth/`), 폴더·형식·문서·업로드·작업(`/api/v1/organizations/{org_id}/`)입니다.
 
 ## 로컬에서 실행하기
 
@@ -221,6 +221,26 @@ docker compose exec -T backend python manage.py smoke_query                     
 `smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 배포 스모크(아키텍처 8.1 "시드 질의 1건")도 이 명령이고, 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 정리 명령의 질의 몫은 `manage.py cleanup_answers`(만료된 진행 중 표시, 고아 지출 예약)입니다. 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
 
 시험(이 이슈에서 282개 더함, 모두 네트워크 없음): `tests/test_generation_fake.py`·`test_generation_anthropic.py`(httpx2 MockTransport로 SDK 전체 경로: 요청 모양, 429·시간 초과·4xx·5xx 분류, `stop_reason`, 인용 해석, `retry-after` 상한, 로그에 질문 없음)·`test_generation_backend.py`, `test_answers_models.py`(복합 FK, 부분 유일 제약), `test_answers_verify.py`(인용 대조), `test_answers_spend.py`(예약, 정산, 회수, 상한 동시성, 정산과 회수의 경합), `test_answers_inprogress.py`(429 순서, advisory lock 동시성), `test_answers_pipeline.py`·`test_answers_pipeline_followup.py`(결과 상태 표, 후속 질문, 철회된 저장 청크 응답 동일성, 응답 커밋 재판정, 폴더 범위 응답 동일), `test_query_api.py`(SSE 이벤트 순서, 스트림 전 problem+json, 끊김, 생성 중 삭제·철회, 상한 뒤 송신 0회, DB 연결 수 불변, 폴더 범위 응답 바이트 동일, 시연 방문), `test_query_stream.py`, `test_query_limits.py`(값 사이 관계, Dockerfile CMD), `test_smoke_query.py`(실제 HTTP 서버에 대한 스모크 명령), `test_conversation_turn_lifecycle.py`. 동시성·경합 시험은 코드를 잠시 망가뜨려(`DailySpend` 잠금 제거, 정산의 이중 해제, 시연 advisory lock 제거, 큐 상한, `retry-after` 훅 제거, 연결 반납 제거, 재판정 폐기 제거) 실패하는 것을 확인했습니다.
+
+### 편집 서비스
+
+`backend/library/editing`이 편집 임대, 임시 저장, 저장, 충돌 사본을 맡습니다(이슈 10). 모두 `ADMIN` 전용이고 쓰기는 `Idempotency-Key`가 필수입니다. 내용을 읽는 경로(편집 시작, 임시 저장 읽기·쓰기, 저장, 충돌 사본)는 요청마다 **관리 범위 AND 열람 ACL**을 판정하고 실패하면 없는 문서와 같은 404입니다. 열람 ACL은 `search.editable_documents`(`allowed_documents`와 같은 SQL 한 곳에서 활성 색인 요구만 뺀 판정, 저장 전 문서와 아직 색인되지 않은 첫 버전을 열려고)입니다. 저장 전 문서를 만든 사람은 부서 소속을 묻지 않습니다(`ORG_ALL` 관리자가 자기 부서가 아닌 부서 폴더에 만든 문서를 첫 저장까지 하려고. 저장해 `READY`가 되면 일반 규칙). 편집 시작·충돌 사본 전환은 편집기가 담을 수 없는 원문(NUL 글자, UTF-8로 쓰면 크기 상한 초과)을 임대 전에 422·413으로 거절하고, 자동 저장은 같은 사용자의 다른 탭이 임대를 쥐고 있으면 쓰지 않고 409 `EDIT_LEASE_LOST`입니다.
+
+| 경로 | 동작 |
+| --- | --- |
+| `POST folders/{id}/documents/` | 새 문서 만들기(저장 전 `DRAFT`, 버전 없음). `title`(확장자 포함)과 `format`을 형식 표로 대조하고 편집기를 구현한 형식(지금은 켜진 마크다운·텍스트·HTML)만 받습니다. 같은 키 두 번에 문서 하나. 임시 열람 범위는 폴더 기본 범위이고 `DEPARTMENT` 관리자는 `ORG` 폴더에서도 자기 부서입니다 |
+| `POST documents/{id}/edit-lease/` | 편집 시작. `Document FOR UPDATE` 뒤 `INSERT ... ON CONFLICT`로 10분 임대를 잡고(같은 사용자의 재시작도 새 토큰), 남이 쥐고 있으면 `read_only: true`로 엽니다. 업로드 PDF·파일 대기 문서는 409 |
+| `PUT documents/{id}/draft/` | 자동 저장. `draft_id`·`base_version_id`가 맞을 때만 내 임시 저장을 고치고(옛 탭은 409 `VERSION_CONFLICT`) 토큰이 같을 때만 임대를 연장합니다(0행이면 쓴 내용은 남기고 409 `EDIT_LEASE_LOST`). 새 버전도 색인도 없습니다 |
+| `GET documents/{id}/draft/`, `GET documents/{id}/conflict-copy/` | 내 임시 저장·충돌 사본(없으면 404) |
+| `POST documents/{id}/save/` | [저장]. `Document FOR UPDATE` 뒤 임대와 "기준 버전 = 최신 버전(활성 아님)"을 비교해 `source = EDITOR` 새 버전과 `QUEUED` 색인 작업(업로드와 같은 길)을 만듭니다. 첫 저장은 `scope` 필수이고 범위 갱신·첫 버전·작업이 한 트랜잭션입니다. 저장 뒤 `draft_id`가 새로 매겨져 같은 임시 저장의 두 번째 [저장]은 409입니다 |
+| `POST documents/{id}/draft/conflict-copy/` | 한 트랜잭션에서 내 임시 저장을 `CONFLICT_COPY`로 보존하고 최신 버전 기준의 새 임시 저장을 만듭니다. 이전 사본은 `replace_existing`으로 덮기를 확인한 요청에서만 덮고, 남이 임대를 쥐고 있으면 사본만 보존하고 읽기 전용으로 엽니다 |
+| `POST documents/{id}/discard/` | 저장 전 문서 버리기(만든 사람 또는 `ORG_ALL`). 문서와 임대·임시 저장·열람 부서를 한 트랜잭션에서 물리 삭제합니다 |
+
+문서를 지우면(`DELETE documents/{id}/`) 임대와 모든 사용자의 임시 저장(충돌 사본 포함)도 같은 트랜잭션에서 지웁니다. 문서 이름 바꾸기의 확장자 변경은 저장 전이고 버전이 없고 임시 저장에 내용이 없을 때만 됩니다. 마크다운·텍스트는 원문 문자열을 UTF-8 파일 그대로 저장하므로 UTF-8 파일을 열고 저장하면 바이트가 같습니다(CP949 원본만 UTF-8로 바뀝니다). 잠금 순서는 `Document` -> `EditLease` -> `EditorDraft`이고, 폴더 옮기기·지우기는 `Document` 행을 잡지 않아 [저장]과 서로 기다리지 않습니다.
+
+잠정값: 임대 10분(`EDIT_LEASE_SECONDS`, 설계 값), 원문 평문 `schema_version` 1(`EDITOR_SOURCE_SCHEMA_VERSION`), 크기 상한 `min(EDITOR_JSON_MAX_BYTES 2 MiB, 형식별 업로드 상한)`(`config/limits.py`). 원문 평문 편집기만 구현했고 서식·표·슬라이드 편집기는 `converters` 뒤 이슈가 더합니다. 30일 지난 충돌 사본과 저장 전 문서 정리는 이슈 11입니다.
+
+시험(이 이슈에서 더함): `test_editing_models.py`(복합 FK, 유일 제약, 문서 물리 삭제 연쇄), `test_search_editable_acl.py`, `test_document_create_api.py`, `test_edit_lease_api.py`, `test_editor_draft_api.py`, `test_edit_save_api.py`, `test_edit_conflict_copy_api.py`, `test_document_discard_api.py`(버리기, 삭제 때 사본 0, 남의 저장 전 이름 0회, 확장자 변경 규칙), `test_edit_concurrency.py`(동시 [저장] 하나만 성공, 편집 시작·충돌 사본 전환 경합, 삭제와 자동 저장·전환 경합, 폴더 옮기기·지우기와 [저장] 경합, 실제 DB 연결 여러 개), `test_edit_flow_e2e.py`(만들기부터 색인 워커까지). PR #31 리뷰 6건은 같은 파일들에 시험을 더했습니다. 경합 시험은 코드를 잠시 망가뜨려(`draft_id` 갱신 제거, [저장]의 `Document` 잠금 제거, 삭제 때 편집 상태 지우기 제거, 임대 가로채기 조건 제거, 확장자 변경의 임시 저장 행 잠금 제거) 실패하는 것을 확인했습니다.
 
 ### 형식 API와 형식 모듈
 

@@ -127,6 +127,24 @@ PROBLEMS = {
         "문서의 현재 상태에서는 이 요청을 처리할 수 없습니다.",
         "문서의 최신 상태를 확인한 뒤 다시 시도하세요.",
     ),
+    "VERSION_CONFLICT": (
+        409,
+        "다른 버전이 먼저 저장되었습니다",
+        "편집을 시작한 뒤 이 문서의 최신 버전이 바뀌었거나, 이 임시 저장은 더 이상 현재 임시 저장이 아닙니다.",
+        "내 내용을 충돌 사본으로 보존하고 최신 버전을 여세요.",
+    ),
+    "EDIT_LEASE_LOST": (
+        409,
+        "편집 잠금이 풀렸습니다",
+        "다른 사람이 편집 중이거나 편집 잠금이 만료되어 이 편집 세션은 쓸 수 없습니다. 임시 저장은 남아 있습니다.",
+        "읽기 전용으로 열고, 편집이 끝나면 다시 편집을 시작하세요.",
+    ),
+    "EDITOR_SCHEMA_VIOLATION": (
+        422,
+        "편집기 내용을 저장할 수 없습니다",
+        "편집기 내용이 이 형식의 저장 규칙을 벗어났습니다.",
+        "내용을 확인해 다시 저장하고, 같은 문제가 계속되면 운영자에게 문의하세요.",
+    ),
     "JOB_NOT_RETRYABLE": (
         409,
         "다시 시도할 수 없는 작업입니다",
@@ -170,9 +188,12 @@ PROBLEMS = {
 UNAUTHORIZED_CHALLENGE = "Session"
 
 
-def problem_body(request, code, *, errors=None, extra=None, status=None):
-    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다."""
-    default_status, title, detail, recovery = PROBLEMS[code]
+def problem_body(request, code, *, errors=None, extra=None, status=None, recovery=None):
+    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다.
+
+    recovery는 표의 복구 안내를 이 요청에서만 바꿀 때 준다(예: 같은 LIMIT_EXCEEDED라도 편집기 상한은 "내용을 줄여 다시 저장하세요")."""
+    default_status, title, detail, default_recovery = PROBLEMS[code]
+    recovery = recovery or default_recovery
     status = status or default_status
     body = {
         "type": "urn:knowledgehub:problem:" + code.lower().replace("_", "-"),
@@ -194,13 +215,13 @@ def problem_body(request, code, *, errors=None, extra=None, status=None):
     return status, body
 
 
-def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None, recovery=None):
     """RFC 9457 문제 응답을 만든다.
 
     extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
     status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
     """
-    status, body = problem_body(request, code, errors=errors, extra=extra, status=status)
+    status, body = problem_body(request, code, errors=errors, extra=extra, status=status, recovery=recovery)
     headers = dict(headers or {})
     if status == 401:
         headers["WWW-Authenticate"] = UNAUTHORIZED_CHALLENGE

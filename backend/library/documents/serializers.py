@@ -1,15 +1,21 @@
 """문서·작업 응답 모양(API 명세서 3절 "문서 상세의 모양"). 목록은 한 번에 관련 행을 읽어 문서마다 쿼리를 보내지 않는다."""
 
 from datetime import timedelta
+from pathlib import PurePath
 
+from django.db.models import Max
 from rest_framework import serializers
 
 from config.timeformat import iso
 from library.documents.failures import failure_body
 from library.documents.models import DocumentDepartment, DocumentVersion, IndexJob, Lifecycle
 from library.documents.titles import clean_title
+from library.editing import capabilities, leases
+from library.editing.models import EditorDraft
 from library.folders.models import Folder
 from library.folders.serializers import StrictSerializer, StrictUUIDField
+from library.formats import registry
+from organizations.models import User
 from organizations.serializers import StringField
 
 # 24시간 안에 안 올라온 파일 대기 문서는 "업로드 안 됨"으로 보인다(확장 D31).
@@ -63,6 +69,15 @@ def document_bodies(documents):
             "version"
         )
     }
+    holders = leases.live_holders(d.id for d in documents)
+    unsaved = [document for document in documents if document.lifecycle == Lifecycle.DRAFT]
+    creators = {user.id: user for user in User.objects.filter(id__in={document.created_by_user_id for document in unsaved})}
+    last_saved = dict(
+        EditorDraft.objects.filter(document_id__in=[document.id for document in unsaved])
+        .values("document_id")
+        .annotate(last=Max("updated_at"))
+        .values_list("document_id", "last")
+    )
     bodies = []
     for document in documents:
         version = active.get(document.active_version_id)
@@ -79,7 +94,7 @@ def document_bodies(documents):
                     "type": document.visibility,
                     "departments": sorted(departments.get(document.id, []), key=lambda item: (item["name"], item["id"])),
                 },
-                "editing_by": None,  # 편집 임대는 이슈 10
+                "editing_by": {"display_name": leases.display_name(holders[document.id])} if document.id in holders else None,
                 "active_version": (
                     {"id": str(version.id), "version_no": version.version_no, "activated_at": _time(version.activated_at)}
                     if version
@@ -89,6 +104,10 @@ def document_bodies(documents):
                 "updated_at": _time(document.updated_at),
             }
         )
+        if document.lifecycle == Lifecycle.DRAFT:
+            # 저장 전 문서는 만든 사람과 ORG_ALL만 본다(확장 D63). ORG_ALL이 남의 것을 버릴 때 보는 것은 이름, 만든 사람, 마지막 저장 시각뿐이다(확장 D51).
+            bodies[-1]["created_by"] = {"display_name": leases.display_name(creators[document.created_by_user_id])}
+            bodies[-1]["last_saved_at"] = _time(last_saved.get(document.id, document.created_at))
     return bodies
 
 
@@ -105,6 +124,22 @@ class TitleField(StringField):
             return clean_title(value)
         except ValueError as error:
             raise serializers.ValidationError(str(error)) from None
+
+
+class CreateDocumentSerializer(StrictSerializer):
+    """POST folders/{id}/documents/: title(확장자 포함)과 format. 확장자와 format을 형식 표로 대조하고 편집기로 만들 수 있는 형식만 받는다(확장 D59)."""
+
+    title = TitleField()
+    format = serializers.CharField()
+
+    def validate(self, attrs):
+        suffix = PurePath(attrs["title"]).suffix.lower()
+        definition = next((item for item in registry.ALL_FORMATS.values() if suffix in item.extensions), None)
+        if definition is None or definition.name != attrs["format"]:
+            raise serializers.ValidationError({"title": "이름의 확장자가 format과 맞아야 합니다."})
+        if not capabilities.is_editable(definition):
+            raise serializers.ValidationError({"format": "이 배포에서 새로 만들 수 없는 형식입니다."})
+        return attrs
 
 
 class UpdateDocumentSerializer(StrictSerializer):

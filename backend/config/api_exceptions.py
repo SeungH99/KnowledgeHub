@@ -29,14 +29,17 @@ class InvalidInput(exceptions.APIException):
 
 
 class ProblemError(exceptions.APIException):
-    """업무 규칙 위반을 문제 코드(API 명세서 9절)로 낸다. 상태는 코드 표의 값이고 extra는 코드별 확장 필드, headers는 응답 헤더(Retry-After 등)다."""
+    """업무 규칙 위반을 문제 코드(API 명세서 9절)로 낸다. 상태는 코드 표의 값이고 extra는 코드별 확장 필드, headers는 응답 헤더(Retry-After 등)다.
 
-    def __init__(self, code, extra=None, headers=None):
+    recovery는 표의 복구 안내를 이 오류에서만 바꾼다."""
+
+    def __init__(self, code, extra=None, headers=None, recovery=None):
         super().__init__()
         PROBLEMS[code]  # 표에 없는 코드는 만들 때 KeyError로 드러낸다.
         self.problem_code = code
         self.extra = extra
         self.headers = headers
+        self.recovery = recovery
 
 
 def validation_errors(detail, pointer=""):
@@ -67,7 +70,7 @@ def handle_exception(exc, context):
     if isinstance(exc, InvalidInput):
         return problem_response(request, "INVALID_INPUT", errors=exc.errors)
     if isinstance(exc, ProblemError):
-        return problem_response(request, exc.problem_code, extra=exc.extra, headers=exc.headers)
+        return problem_response(request, exc.problem_code, extra=exc.extra, headers=exc.headers, recovery=exc.recovery)
     if isinstance(exc, CsrfFailed):
         return problem_response(request, "CSRF_FAILED")
     if isinstance(exc, (exceptions.NotAuthenticated, exceptions.AuthenticationFailed)):

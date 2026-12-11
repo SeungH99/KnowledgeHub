@@ -84,6 +84,10 @@ def test_extra_fields_cannot_overwrite_base_fields():
         ("FORMAT_MISMATCH", 422),
         ("DOCUMENT_STATE_CONFLICT", 409),
         ("JOB_NOT_RETRYABLE", 409),
+        # 이슈 10: 편집 거절 코드(API 명세서 9절 표)
+        ("VERSION_CONFLICT", 409),
+        ("EDIT_LEASE_LOST", 409),
+        ("EDITOR_SCHEMA_VIOLATION", 422),
     ],
 )
 def test_problem_codes_use_the_status_from_the_api_spec(code, status):
@@ -120,7 +124,16 @@ def test_disallowed_host_is_a_problem_json_400():
     assert body_of(response)["code"] == "INVALID_INPUT"
 
 
-UPLOAD_REJECTION_CODES = ("LIMIT_EXCEEDED", "FILE_TOO_LARGE", "PDF_TOO_LARGE", "PDF_ENCRYPTED", "FORMAT_MISMATCH")
+UPLOAD_REJECTION_CODES = (
+    "LIMIT_EXCEEDED",
+    "FILE_TOO_LARGE",
+    "PDF_TOO_LARGE",
+    "PDF_ENCRYPTED",
+    "FORMAT_MISMATCH",
+    "VERSION_CONFLICT",
+    "EDIT_LEASE_LOST",
+    "EDITOR_SCHEMA_VIOLATION",
+)
 
 
 @pytest.mark.parametrize("code", UPLOAD_REJECTION_CODES)
