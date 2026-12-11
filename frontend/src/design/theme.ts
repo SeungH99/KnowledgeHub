@@ -54,7 +54,7 @@ const BLACK = "#000000";
 
 const ALIAS =/^\{([^}]+)\}$/;
 
-function resolveColors(tokens: NamedValue[]): Map<string, string> {
+export function resolveColors(tokens: NamedValue[]): Map<string, string> {
   const byName = new Map(tokens.map((token) => [token.name, token.value]));
   const resolved = new Map<string, string>();
   const resolve = (name: string, trail: string[]): string => {
