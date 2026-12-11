@@ -292,3 +292,27 @@ def test_the_extension_cannot_change_once_a_version_exists(org, boss):
     response = rename(client, org, document, "가상 규칙.txt")
 
     assert response.status_code == 409 and body(response)["code"] == "DOCUMENT_STATE_CONFLICT"
+
+
+def test_an_unsaved_document_cannot_be_renamed_into_a_format_the_editor_cannot_open(org, boss):
+    # plan.md(DRAFT)를 plan.pdf로 바꾸면 그 뒤 편집 시작·자동 저장·저장이 모두 409라 문서가 갇힌다.
+    client, user = boss
+    document = make_new_document(org, user, title="가상 계획.md", format="md")
+
+    response = rename(client, org, document, "가상 계획.pdf")
+
+    assert response.status_code == 400 and body(response)["code"] == "INVALID_INPUT"
+    assert body(response)["errors"][0]["field"] == "/title"
+    document.refresh_from_db()
+    assert (document.title, document.format) == ("가상 계획.md", "md")
+    assert rename(client, org, document, "가상 계획.txt").status_code == 200
+
+
+def test_a_format_that_is_not_enabled_is_also_refused_for_an_unsaved_document(org, boss, settings):
+    client, user = boss
+    document = make_new_document(org, user, title="가상 계획.md", format="md")
+    settings.ENABLED_FORMATS = ["pdf", "md"]
+
+    response = rename(client, org, document, "가상 계획.txt")
+
+    assert response.status_code == 400 and body(response)["errors"][0]["field"] == "/title"

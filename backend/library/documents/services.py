@@ -25,6 +25,7 @@ from library.documents.models import (
     VersionSource,
     VersionStatus,
 )
+from library.editing import capabilities
 from library.editing.models import EditLease, EditorDraft
 from library.folders import services as folder_services
 from library.folders.scope import effective_default_scope
@@ -227,13 +228,14 @@ def _format_of_title(title, current_format):
 def _may_change_format(document):
     """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없고 임시 저장(충돌 사본 포함)에 내용이 없을 때만 된다(DR38, 시스템 아키텍처 5.5).
 
-    임시 저장 행이 있어도 내용이 빈 문자열이면 비어 있는 것이다(새 문서를 열면 빈 임시 저장이 생긴다).
+    임시 저장 행이 있어도 내용이 빈 문자열이면 비어 있는 것이다(새 문서를 열면 빈 임시 저장이 생긴다). 호출하는 쪽이 Document 행을 잠근 상태이고,
+    이 문서의 EditorDraft 행을 FOR UPDATE로 잠근 뒤에 확인한다(잠금 순서 4 -> 6). 진행 중인 자동 저장의 첫 내용을 기다렸다가 보므로
+    "비어 있다"고 보고 확장자를 바꾼 뒤 내용이 새 형식 아래 들어가지 않는다.
     """
-    return (
-        document.lifecycle == Lifecycle.DRAFT
-        and not DocumentVersion.objects.filter(document_id=document.id).exists()
-        and not EditorDraft.objects.filter(document_id=document.id).exclude(content="").exists()
-    )
+    if document.lifecycle != Lifecycle.DRAFT or DocumentVersion.objects.filter(document_id=document.id).exists():
+        return False
+    list(EditorDraft.objects.select_for_update().filter(document_id=document.id).values_list("pk", flat=True))
+    return not EditorDraft.objects.filter(document_id=document.id).exclude(content="").exists()
 
 
 @transaction.atomic
@@ -276,6 +278,9 @@ def update_document(authority, document_id, *, title=None, folder_id=None):
     if title is not None and title != document.title:
         new_format = _format_of_title(title, document.format)
         if new_format != document.format:
+            if document.lifecycle == Lifecycle.DRAFT and not capabilities.is_editable_format(new_format):
+                # 편집기가 없는 형식(PDF 등)으로 바꾸면 그 문서는 편집 시작·자동 저장·저장이 모두 409라 갇힌다.
+                raise InvalidInput([{"field": "/title", "message": "이 배포의 편집기로 열 수 있는 형식의 확장자여야 합니다."}])
             if not _may_change_format(document):
                 raise ProblemError("DOCUMENT_STATE_CONFLICT")
             changes["format"] = new_format

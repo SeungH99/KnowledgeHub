@@ -326,3 +326,25 @@ def test_a_save_racing_with_moving_the_document_or_its_folder_ends_consistent(or
         document.refresh_from_db()
         assert document.folder_id == target.id and version_count(document) == 2
         assert Folder.objects.get(pk=folder.pk).parent_id == target.id
+
+
+# --- 확장자 변경과 자동 저장: 빈 임시 저장 확인이 자동 저장의 쓰기를 기다린다 ---
+
+
+def test_a_format_change_waits_for_an_autosave_in_flight_and_then_sees_the_content(org, admin):
+    document = make_new_document(org, admin.membership.user, title="가상 계획.md")
+    draft_id, token = start(admin, document)
+    results = []
+
+    with transaction.atomic():
+        services.autosave(
+            admin, document.id, draft_id=draft_id, base_version_id=None, lease_token=token, schema_version=1, content="쓰기 시작한 내용"
+        )  # 내용을 쓴 임시 저장 행을 쥔 채 아직 커밋하지 않았다
+        thread = in_thread(lambda: document_services.update_document(admin, document.id, title="가상 계획.txt"), results)
+        time.sleep(0.6)
+        assert thread.is_alive(), "확장자 변경이 진행 중인 자동 저장을 기다리지 않았다(임시 저장 행을 잠그지 않고 비어 있다고 봤다)"
+    thread.join(timeout=30)
+
+    assert [code for code, _ in results] == ["DOCUMENT_STATE_CONFLICT"]
+    document.refresh_from_db()
+    assert (document.title, document.format) == ("가상 계획.md", "md")
