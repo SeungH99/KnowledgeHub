@@ -61,3 +61,14 @@ describe("prefers-reduced-motion: reduce makes every transition and animation in
     expect(out).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{[^}]*\.motion-safe\\:animate-spin/);
   });
 });
+
+describe("dialog motion (DESIGN.md: enter 300ms, exit 250ms, both ease-out; exit is its own keyframes, never the reversed enter)", () => {
+  it("has separate enter and exit animations", () => {
+    const css = build("animate-dialog-in", "animate-dialog-out");
+
+    expect(css).toContain("--animate-dialog-in: dialog-rise 300ms cubic-bezier(0.16, 1, 0.3, 1)");
+    expect(css).toContain("--animate-dialog-out: dialog-sink 250ms cubic-bezier(0.16, 1, 0.3, 1) forwards");
+    expect(css).toContain("@keyframes dialog-rise");
+    expect(css).toContain("@keyframes dialog-sink");
+  });
+});
