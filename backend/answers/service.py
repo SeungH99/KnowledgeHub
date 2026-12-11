@@ -32,7 +32,7 @@ from config.problems import problem_body
 from conversations.models import Conversation, Turn, TurnStatus
 from conversations.services import TurnResult, settle_turn, start_turn
 from organizations.models import DemoVisit
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotAuthenticated, NotFound
 from search.api import candidates
 from search.scope import AccessScope
 from search.sufficiency import judge
@@ -56,6 +56,21 @@ class QueryJob:
     slot: object = None  # 처리 스레드 자리(`stream.Slot`). 스레드가 끝나거나 `abort_query`가 돌려준다
 
 
+def _lock_visit(subject):
+    """체험 계정의 방문 행을 잠그고 아직 있는지 확인한다(질의 시작 트랜잭션의 첫 단계). 없으면 만료된 시연 세션과 같은 401이다.
+
+    매일 정리의 방문 정리(`conversations/cleanup.py`)가 같은 행을 FOR UPDATE로 잠그고 지운다. 이 잠금이 없으면 지우는 중에 들어온 진행 중 표시 삽입이
+    잠금을 기다렸다가 방문이 사라진 뒤 외래 키 위반이 된다. 잠금이 있으면 정리가 먼저 지웠을 때 여기서 401이고, 질의 시작이 먼저면 정리가 기다렸다가 새 활동을 보고 지우지 않는다.
+    """
+    exists = (
+        DemoVisit.objects.select_for_update(no_key=True)
+        .filter(pk=subject.visit_id, org_id=subject.org_id, user_id=subject.user_id)
+        .exists()
+    )
+    if not exists:
+        raise NotAuthenticated()
+
+
 def start_query(subject, *, question, conversation, scope_folder_id, client_ip, request_id, acquire_slot=None):
     """스트림 전 단계. 대화가 없으면 NotFound, 진행 중 생성이나 앱 한도면 ProblemError(429)다. 아무것도 커밋하지 않은 채 오류가 나고 얻은 자리도 돌려준다.
 
@@ -72,6 +87,8 @@ def start_query(subject, *, question, conversation, scope_folder_id, client_ip, 
 
     try:
         with transaction.atomic():
+            if subject.visit_id is not None:
+                _lock_visit(subject)
             if conversation is not None and not Conversation.objects.for_subject(subject).filter(pk=conversation.pk).exists():
                 raise NotFound()
             in_progress = inprogress.begin(subject, client_ip, gate=gate if acquire_slot else None)

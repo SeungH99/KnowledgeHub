@@ -42,3 +42,5 @@ class IdempotencyRecord(models.Model):
                 name="idempotency_response_together",
             ),
         ]
+        # 보존 기간이 지난 기록의 매일 정리(이슈 11)가 쓴다.
+        indexes = [models.Index(fields=["created_at"], name="idempotency_created_at_idx")]

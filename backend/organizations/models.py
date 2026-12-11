@@ -57,6 +57,12 @@ class Membership(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(role__in=Role.values), name="valid_membership_role")
         ]
+        # 철회 30일 대화 정리(D21, 매일 정리 명령)가 쓴다.
+        indexes = [
+            models.Index(
+                fields=["revoked_at"], condition=models.Q(revoked_at__isnull=False), name="membership_revoked_at_idx"
+            )
+        ]
 
 
 class DepartmentMembership(models.Model):
@@ -106,3 +112,5 @@ class DemoVisit(models.Model):
             # (org_id, id)는 이후 Conversation과 InProgressQuery의 복합 FK가 가리키는 유일 키다(ERD 3.1).
             models.UniqueConstraint(fields=["org", "id"], name="demovisit_org_id_uniq"),
         ]
+        # 시연 방문 24시간 정리(D16)가 쓴다.
+        indexes = [models.Index(fields=["last_active_at"], name="demovisit_last_active_idx")]

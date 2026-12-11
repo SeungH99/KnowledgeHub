@@ -130,3 +130,17 @@ SPEND_RESERVATION_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 이 시간이 
 DEMO_SESSION_GENERATION_LIMIT = 10  # 방문 세션당 생성 호출 수
 DEMO_MAX_CONCURRENT_GENERATIONS = 3  # 시연 전체 동시 생성 N건(IP당 1건과 별개, 값 측정 뒤)
 QUERY_RETRY_AFTER_SECONDS = 10  # 429 GENERATION_IN_PROGRESS·APP_RATE_LIMITED의 Retry-After 헤더(초, 잠정값)
+
+# 매일 정리 명령(manage.py cleanup_daily, 시스템 아키텍처 8.1, 이슈 11). 만료 기준은 문서가 정한 값(D16·D21·확장 D26·D31·D58)과 이 이슈가 정한 잠정 값으로 나뉜다.
+# 정리는 데이터를 지우므로 기준 값을 줄이는 것은 사용자 확인 뒤에 한다. 시험은 기준의 안쪽과 바깥쪽(23시간 대 25시간, 29일 대 31일)을 과거로 돌린 행으로 확인한다.
+CLEANUP_DEMO_VISIT_IDLE_HOURS = 24  # D16: 마지막 활동 뒤 이 시간이 지나고 진행 중 표시가 없는 시연 방문을 방문 행째 지운다(대화·턴은 연쇄 삭제)
+CLEANUP_REVOKED_CONVERSATION_DAYS = 30  # D11·D21: 멤버십 철회(revoked_at) 뒤 이 기간이 지난 (조직, 사용자)의 대화·턴을 지운다
+CLEANUP_DRAFT_DOCUMENT_DAYS = 30  # 확장 D26: 저장·자동 저장이 이 기간 없는 저장 전(DRAFT) 문서(버전 없음)를 지운다
+CLEANUP_CONFLICT_COPY_DAYS = 30  # 확장 D58: 만든 시각부터 이 기간이 지난 충돌 사본을 지운다
+CLEANUP_UPLOAD_PENDING_HOURS = 24  # 확장 D31: 이 시간 안에 안 올라온 파일 대기(UPLOAD_PENDING) 문서를 지운다
+# 아래 셋은 문서가 값을 정하지 않아 이 이슈가 정한 잠정 값이다(사용자 확인 전).
+CLEANUP_BATCH_SIZE = 200  # 한 번에 고르고 지우는 행 수. 트랜잭션 하나가 오래 잠금을 쥐지 않게 끊는다
+CLEANUP_SOFT_DELETED_DOCUMENT_GRACE_HOURS = 24  # 소프트 삭제 문서를 물리 정리하기 전 유예. 이미 문서를 읽은 질의·색인 작업이 끝날 시간을 준다
+CLEANUP_ORPHAN_ORIGINAL_MIN_AGE_HOURS = 24  # 참조 없는 원본 파일을 지우기 전 최소 나이(수정 시각). 파일을 쓴 뒤 행이 커밋되기 전의 파일을 지우지 않는다
+# 멱등 기록 보존(시스템 아키텍처·ERD·API 명세서가 "TBD"로 둔 값, 이슈 10이 이 이슈로 미뤘다). 응답 유실 뒤 재시도는 분 단위라 24시간이면 충분하지만 여유를 둔다.
+IDEMPOTENCY_RECORD_RETENTION_DAYS = 7

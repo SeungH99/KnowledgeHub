@@ -218,7 +218,7 @@ docker compose exec -T backend python manage.py seed_questions                  
 docker compose exec -T backend python manage.py smoke_query                           # 문서 하나를 올려 색인되면 질문하고 SSE를 result까지 읽는다
 ```
 
-`smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 배포 스모크(아키텍처 8.1 "시드 질의 1건")도 이 명령이고, 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 정리 명령의 질의 몫은 `manage.py cleanup_answers`(만료된 진행 중 표시, 고아 지출 예약)입니다. 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
+`smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 배포 스모크(아키텍처 8.1 "시드 질의 1건")도 이 명령이고, 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 정리 명령은 `manage.py cleanup_daily`입니다(아래 "매일 정리", 질의 몫인 만료된 진행 중 표시와 고아 지출 예약은 그 첫째·넷째 단계). 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
 
 시험(이 이슈에서 282개 더함, 모두 네트워크 없음): `tests/test_generation_fake.py`·`test_generation_anthropic.py`(httpx2 MockTransport로 SDK 전체 경로: 요청 모양, 429·시간 초과·4xx·5xx 분류, `stop_reason`, 인용 해석, `retry-after` 상한, 로그에 질문 없음)·`test_generation_backend.py`, `test_answers_models.py`(복합 FK, 부분 유일 제약), `test_answers_verify.py`(인용 대조), `test_answers_spend.py`(예약, 정산, 회수, 상한 동시성, 정산과 회수의 경합), `test_answers_inprogress.py`(429 순서, advisory lock 동시성), `test_answers_pipeline.py`·`test_answers_pipeline_followup.py`(결과 상태 표, 후속 질문, 철회된 저장 청크 응답 동일성, 응답 커밋 재판정, 폴더 범위 응답 동일), `test_query_api.py`(SSE 이벤트 순서, 스트림 전 problem+json, 끊김, 생성 중 삭제·철회, 상한 뒤 송신 0회, DB 연결 수 불변, 폴더 범위 응답 바이트 동일, 시연 방문), `test_query_stream.py`, `test_query_limits.py`(값 사이 관계, Dockerfile CMD), `test_smoke_query.py`(실제 HTTP 서버에 대한 스모크 명령), `test_conversation_turn_lifecycle.py`. 동시성·경합 시험은 코드를 잠시 망가뜨려(`DailySpend` 잠금 제거, 정산의 이중 해제, 시연 advisory lock 제거, 큐 상한, `retry-after` 훅 제거, 연결 반납 제거, 재판정 폐기 제거) 실패하는 것을 확인했습니다.
 
@@ -238,9 +238,42 @@ docker compose exec -T backend python manage.py smoke_query                     
 
 문서를 지우면(`DELETE documents/{id}/`) 임대와 모든 사용자의 임시 저장(충돌 사본 포함)도 같은 트랜잭션에서 지웁니다. 문서 이름 바꾸기의 확장자 변경은 저장 전이고 버전이 없고 임시 저장에 내용이 없을 때만 됩니다. 마크다운·텍스트는 원문 문자열을 UTF-8 파일 그대로 저장하므로 UTF-8 파일을 열고 저장하면 바이트가 같습니다(CP949 원본만 UTF-8로 바뀝니다). 잠금 순서는 `Document` -> `EditLease` -> `EditorDraft`이고, 폴더 옮기기·지우기는 `Document` 행을 잡지 않아 [저장]과 서로 기다리지 않습니다.
 
-잠정값: 임대 10분(`EDIT_LEASE_SECONDS`, 설계 값), 원문 평문 `schema_version` 1(`EDITOR_SOURCE_SCHEMA_VERSION`), 크기 상한 `min(EDITOR_JSON_MAX_BYTES 2 MiB, 형식별 업로드 상한)`(`config/limits.py`). 원문 평문 편집기만 구현했고 서식·표·슬라이드 편집기는 `converters` 뒤 이슈가 더합니다. 30일 지난 충돌 사본과 저장 전 문서 정리는 이슈 11입니다.
+잠정값: 임대 10분(`EDIT_LEASE_SECONDS`, 설계 값), 원문 평문 `schema_version` 1(`EDITOR_SOURCE_SCHEMA_VERSION`), 크기 상한 `min(EDITOR_JSON_MAX_BYTES 2 MiB, 형식별 업로드 상한)`(`config/limits.py`). 원문 평문 편집기만 구현했고 서식·표·슬라이드 편집기는 `converters` 뒤 이슈가 더합니다. 30일 지난 충돌 사본과 저장 전 문서 정리는 이슈 11의 `cleanup_daily`가 합니다(아래 "매일 정리").
 
 시험(이 이슈에서 더함): `test_editing_models.py`(복합 FK, 유일 제약, 문서 물리 삭제 연쇄), `test_search_editable_acl.py`, `test_document_create_api.py`, `test_edit_lease_api.py`, `test_editor_draft_api.py`, `test_edit_save_api.py`, `test_edit_conflict_copy_api.py`, `test_document_discard_api.py`(버리기, 삭제 때 사본 0, 남의 저장 전 이름 0회, 확장자 변경 규칙), `test_edit_concurrency.py`(동시 [저장] 하나만 성공, 편집 시작·충돌 사본 전환 경합, 삭제와 자동 저장·전환 경합, 폴더 옮기기·지우기와 [저장] 경합, 실제 DB 연결 여러 개), `test_edit_flow_e2e.py`(만들기부터 색인 워커까지). PR #31 리뷰 6건은 같은 파일들에 시험을 더했습니다. 경합 시험은 코드를 잠시 망가뜨려(`draft_id` 갱신 제거, [저장]의 `Document` 잠금 제거, 삭제 때 편집 상태 지우기 제거, 임대 가로채기 조건 제거, 확장자 변경의 임시 저장 행 잠금 제거) 실패하는 것을 확인했습니다.
+
+### 매일 정리
+
+`manage.py cleanup_daily` 하나가 만료된 행과 파일을 정해진 순서로 지웁니다(이슈 11, 시스템 아키텍처 8.1). 호스트에서 하루 한 번 부르는 일정(cron이나 systemd 타이머)은 배포 작업이라 이 저장소에 두지 않습니다. 부르는 방법은 아래와 같습니다. 출력은 단계마다 `이름: 지운 개수` 한 줄이고, 한 단계라도 실패하면 뒤 단계를 돌린 뒤 0이 아닌 코드로 끝나며, 다른 실행이 일하는 중이면 아무것도 안 하고 0으로 끝납니다. 이전의 `cleanup_answers`는 이 명령의 첫째·넷째 단계로 합쳤습니다.
+
+```bash
+# 예: 호스트 crontab(매일 03:15). 경로와 로그 위치는 배포에서 정합니다.
+15 3 * * * cd /srv/kh && docker compose exec -T backend python manage.py cleanup_daily >> /var/log/kh-cleanup.log 2>&1
+```
+
+| 순서 | 단계 | 지우는 것 | 기준 | 값의 출처 |
+| --- | --- | --- | --- | --- |
+| 1 | `in_progress_queries` | 만료된 진행 중 표시 행 | `expires_at` 지남 | 이슈 9 |
+| 2 | `demo_visits` | 시연 방문(대화·턴은 연쇄 삭제) | 마지막 활동 24시간 이상이고 진행 중 표시 없음 | D16 |
+| 3 | `revoked_conversations` | 철회한 멤버의 대화·턴 | `revoked_at` 30일 이상 | D21 |
+| 4 | `spend_reservations` | 고아 지출 예약 | `reserved_at`이 `SPEND_RESERVATION_EXPIRY_SECONDS` 이상 | 이슈 9, D19 |
+| 5 | `unsaved_documents` | 저장 전 문서(임시 저장·임대·열람 부서 포함) | 문서 행과 임시 저장이 모두 30일 이상 지났고 버전·살아 있는 임대 없음 | 확장 D26 |
+| 6 | `conflict_copies` | 충돌 사본 | 만든 지 30일 이상 | 확장 D58 |
+| 7 | `waiting_documents` | 파일 대기 문서(그 문서의 멱등 기록 포함) | 만든 지 24시간 이상 | 확장 D31 |
+| 8 | `deleted_documents` | 소프트 삭제 문서(청크·임베딩·버전·작업·임시 저장) | 삭제 24시간 이상, 임대가 살아 있는 `RUNNING` 작업 없음 | 유예는 잠정 |
+| 9 | `deleted_folders` | 소프트 삭제 폴더 | 하위 폴더와 문서(소프트 삭제 포함)가 모두 없음 | 5.6절 |
+| 10 | `orphan_originals` | 원본·정화 HTML·`tmp/` 파일 | 참조하는 버전이 없고 파일이 24시간 이상 | T25, 나이는 잠정 |
+| 11 | `idempotency_records` | 멱등 기록 | 만든 지 7일 이상 | 보존 기간은 잠정 |
+
+8번이 9번보다 먼저(문서 -> 폴더), 10번이 8번 뒤(방금 참조를 잃은 파일을 한 번에)입니다. 값은 모두 `backend/config/limits.py`의 `CLEANUP_*`·`IDEMPOTENCY_RECORD_RETENTION_DAYS`입니다. 문서가 정한 값은 24시간·30일이고, 배치 크기 200·소프트 삭제 유예 24시간·고아 원문 최소 나이 24시간·멱등 보존 7일은 이 이슈가 정한 잠정 값입니다.
+
+안전 규칙: 후보를 읽는 문장과 지우는 일은 따로이므로 모든 삭제는 6.1절의 잠금 순서대로 행을 잠근 뒤 자격 조건을 새 문장으로 다시 읽거나 DELETE 문 안에서 다시 확인합니다(철회 멤버가 선택과 삭제 사이에 재가입하면 대화가 남고, 저장된 초안·덮어쓴 충돌 사본·파일이 도착한 대기 문서·새 하위가 생긴 폴더는 지우지 않습니다). 파일은 `storage.lock_original` 아래에서 참조와 나이를 다시 확인하고, 다른 조직의 버전이 가리켜도 남깁니다. 배치마다 별도 트랜잭션이라 한 트랜잭션이 오래 잠금을 쥐지 않습니다. 두 번 돌려도 같은 실행끼리 겹쳐도 안전합니다(세션 advisory lock으로 한 번에 한 실행만 일합니다).
+
+시험(이 이슈에서 더함): `test_cleanup_limits.py`(기준 값, 인덱스), `test_cleanup_conversations.py`(방문 23시간 대 25시간, 철회 29일 대 31일, 진행 중 행, 재가입 경합), `test_cleanup_drafts.py`(저장 전 30일, 충돌 사본 30일, 파일 대기 24시간, 자동 저장·저장·덮어쓰기·파일 도착 경합), `test_cleanup_documents.py`(FK 순서, 워커 임대, 동시 정리), `test_cleanup_folders.py`(문서 -> 폴더, 선택 뒤 생긴 문서·하위), `test_cleanup_originals.py`(참조·나이·공유 파일·접수 경합), `test_cleanup_idempotency.py`, `test_cleanup_daily.py`(순서, 단계마다 지울 행 하나와 남을 행 하나, 두 번 실행, 겹친 실행, 단계 실패, 정산과 겹친 예약 회수). 재확인과 잠금 시험은 코드를 잠시 망가뜨려(DELETE 문의 재확인 제거, 행 잠금 제거, 참조 확인 제거, 순서 뒤집기, 실행 잠금 제거) 실패하는 것을 확인했습니다.
+
+실패 보고: 단계 안 항목 하나의 DB 오류(무결성 위반, 교착, 잠금 시간 초과)는 그 항목만 건너뛰고 로그(`kh.cleanup`)에 남기며 센다. 출력은 `deleted_documents: 3 (failed items: 2)`처럼 개수를 그대로 쓰고 뒤에 건너뛴 수를 붙이며, 명령은 모든 단계를 돈 뒤 0이 아닌 코드로 끝납니다. 후보는 `(정렬 시각, id)` 키셋으로 읽고, 고아 원문은 걷기 전에 참조 키 집합을 한 번 읽어 거기 없는 파일만 잠금 아래 DB로 다시 확인합니다. 시연 방문 정리와 질의 시작이 겹치면 질의 시작이 방문 행을 잠그고 확인해 정리가 먼저 지웠다면 401(만료된 시연 세션과 같음)입니다.
+
+알려진 한계: `UploadBatch` 행은 지우지 않습니다(문서가 모두 정리돼도 묶음 요약 행이 남고, 늘어나는 속도가 느리다). 저장소 디렉터리는 비워도 지우지 않습니다. `ViewAsAudit` 365일 정리는 2단계 표가 생길 때 더합니다. 원본 파일 훑기는 파일마다 DB 한 번을 쓰므로 파일이 수십만 개가 되면 단계를 나눠야 합니다.
 
 ### 형식 API와 형식 모듈
 

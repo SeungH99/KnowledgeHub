@@ -7,7 +7,7 @@ from config.timeformat import iso
 from library.documents import access
 from library.documents.failures import failure_body
 from library.documents.models import Document, IndexJob, Lifecycle
-from library.documents.serializers import PENDING_TTL
+from library.documents.serializers import pending_ttl
 from library.folders.models import Folder
 from library.folders.serializers import ScopeSerializer, StrictSerializer, StrictUUIDField
 from organizations.serializers import StringField
@@ -54,7 +54,7 @@ def created_body(created):
 def _stage(document, job, now):
     """파일 단계: 파일 대기, 업로드 안 됨(24시간 안에 안 올라옴), 또는 그 문서 목표 작업의 상태."""
     if document.lifecycle == Lifecycle.UPLOAD_PENDING:
-        return "UPLOAD_EXPIRED" if now > document.created_at + PENDING_TTL else "UPLOAD_PENDING"
+        return "UPLOAD_EXPIRED" if now > document.created_at + pending_ttl() else "UPLOAD_PENDING"
     return job.status if job is not None else "READY"
 
 
