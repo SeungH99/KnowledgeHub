@@ -86,6 +86,8 @@ class Document(models.Model):
             models.Index(
                 fields=["upload_batch"], condition=models.Q(upload_batch__isnull=False), name="document_upload_batch_idx"
             ),
+            # 소프트 삭제 문서의 물리 정리(이슈 11)가 쓴다.
+            models.Index(fields=["deleted_at"], condition=models.Q(deleted_at__isnull=False), name="document_deleted_at_idx"),
         ]
 
 
