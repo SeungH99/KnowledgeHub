@@ -56,7 +56,8 @@ export const DEMO_ACCOUNTS: readonly DemoAccount[] = [
   { account: "demo-hanbit", label: "한빛유통", displayName: "체험 한빛유통", visible: "한빛유통 공통 규정을 볼 수 있습니다." },
 ];
 
-/** 세션이 체험 계정이면 어느 계정인지(세션 응답에는 username이 없어 표시 이름으로 알아본다). */
+/** 세션이 체험 계정이면 어느 계정인지(세션 응답에는 username이 없어 표시 이름으로 알아보되, DEMO 멤버십이 있을 때만 맞춘다). */
 export function demoAccountOf(session: Session): DemoAccount | null {
+  if (!session.organizations.some((organization) => organization.role === "DEMO")) return null;
   return DEMO_ACCOUNTS.find((account) => account.displayName === session.user.display_name) ?? null;
 }

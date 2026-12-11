@@ -111,7 +111,29 @@ describe("demo accounts (fictional, backend seed_demo)", () => {
   });
 
   it("recognises the signed-in demo account from the session's display name", () => {
-    expect(demoAccountOf({ ...session, user: { display_name: "체험 영업팀" } })?.account).toBe("demo-sales");
+    expect(
+      demoAccountOf({ ...session, user: { display_name: "체험 영업팀" }, organizations: [{ ...session.organizations[0], role: "DEMO" }] })?.account,
+    ).toBe("demo-sales");
     expect(demoAccountOf(session)).toBeNull();
+  });
+
+  it("does not treat a regular user as a demo account just because the display name matches", () => {
+    const lookalike: Session = {
+      user_id: "9",
+      user: { display_name: "체험 구매팀" },
+      organizations: [{ id: "11111111-1111-4111-8111-111111111111", name: "새봄유통", role: "MEMBER" }],
+    };
+
+    expect(demoAccountOf(lookalike)).toBeNull();
+  });
+
+  it("recognises a demo account only when the session holds a DEMO membership", () => {
+    const demo: Session = {
+      user_id: "9",
+      user: { display_name: "체험 구매팀" },
+      organizations: [{ id: "11111111-1111-4111-8111-111111111111", name: "새봄유통", role: "DEMO" }],
+    };
+
+    expect(demoAccountOf(demo)?.account).toBe("demo-purchasing");
   });
 });
