@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Organization, Session } from "@/lib/api/auth";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { SkipLink } from "@/components/ui/skip-link";
 import { cn } from "@/lib/utils";
 import { Overlay } from "./overlay";
 import { Rail } from "./rail";
@@ -46,12 +47,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
 
   return (
     <>
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-space-sm focus:left-space-sm focus:z-70 focus:inline-flex focus:min-h-touch-target focus:items-center focus:rounded-md focus:border focus:border-border-control focus:bg-surface focus:px-space-base focus:font-medium focus:text-text focus:no-underline focus:shadow-raised"
-      >
-        본문으로 건너뛰기
-      </a>
+      <SkipLink />
       <div ref={root} className="flex h-dvh flex-col md:flex-row">
         <Topbar orgId={org.id} title={topbarTitle} drawerOpen={drawerOpen} onOpenMenu={() => setDrawerOpen(true)} />
         {variant === "chat" ? (

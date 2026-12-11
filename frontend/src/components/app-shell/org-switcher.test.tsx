@@ -24,11 +24,11 @@ describe("OrgSwitcher: 사이드바 아래 조직 전환 (DR1)", () => {
     expect(screen.getByText("ADMIN")).toBeTruthy();
   });
 
-  it("with several organizations it is a link into organization selection that remembers it came from the sidebar", () => {
+  it("with several organizations it is a link into organization selection that remembers it came from the sidebar and which organization is current", () => {
     render(<OrgSwitcher session={session([saebom, hanbit])} org={saebom} onSwitchDemo={async () => undefined} />);
 
     const link = screen.getByRole("link", { name: "새봄유통 ADMIN, 조직 전환" });
-    expect(link.getAttribute("href")).toBe("/organizations?from=switch");
+    expect(link.getAttribute("href")).toBe(`/organizations?from=switch&current=${A}`);
   });
 
   it("keeps the role words readable on the hover surface (text-secondary, not text-muted)", () => {

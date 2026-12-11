@@ -35,7 +35,7 @@ export function OrgSwitcher({ session, org, onSwitchDemo }: Props) {
 
   if (session.organizations.length > 1) {
     return (
-      <Link href="/organizations?from=switch" aria-label={`${org.name} ${org.role}, 조직 전환`} className={cn(SWITCHER, SWITCHER_INTERACTIVE)}>
+      <Link href={`/organizations?from=switch&current=${org.id}`} aria-label={`${org.name} ${org.role}, 조직 전환`} className={cn(SWITCHER, SWITCHER_INTERACTIVE)}>
         <Identity org={org} chevron />
       </Link>
     );
