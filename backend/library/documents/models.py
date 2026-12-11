@@ -266,7 +266,11 @@ class Chunk(models.Model):
             models.CheckConstraint(condition=models.Q(ordinal__gte=0), name="chunk_ordinal_nonneg"),
             models.CheckConstraint(condition=~models.Q(text=""), name="chunk_text_nonempty"),
         ]
-        indexes = [models.Index(fields=["org", "index_job"], name="chunk_org_job_idx")]
+        indexes = [
+            models.Index(fields=["org", "index_job"], name="chunk_org_job_idx"),
+            # 키워드 검색 색인 chunk_text_bigm_idx(pg_bigm 2-gram, lower(text), 2음절도 씀)는 Django가 표현식 + 연산자 클래스를 못 써서
+            # 마이그레이션 library/0006의 RunSQL이 만든다. 질의는 lower(text) LIKE lower(패턴)이라 대소문자를 가리지 않는다(OPEN-03).
+        ]
 
 
 class ChunkBlock(models.Model):

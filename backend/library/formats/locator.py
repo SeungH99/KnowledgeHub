@@ -128,3 +128,19 @@ def parse_anchor(text):
         raise InvalidLocator("data-loc을 JSON으로 읽을 수 없습니다.") from error
     validate_locator(value)
     return value
+
+
+def label(value):
+    """위치를 사람이 읽는 한 줄로(인용 패널의 위치 표시). 모양은 validate_locator가 보장한 값이어야 한다."""
+    kind = value["kind"]
+    if kind == "page":
+        return f"{value['page']}쪽"
+    if kind == "heading":
+        return " > ".join(value["path"])
+    if kind == "sheet_range":
+        return f"{value['sheet']} {value['range']}"
+    if kind == "slide":
+        return f"슬라이드 {value['slide']}"
+    if kind == "line":
+        return f"{value['start']}줄" if value["start"] == value["end"] else f"{value['start']}~{value['end']}줄"
+    raise InvalidLocator(f"알 수 없는 위치 종류입니다: {kind!r}")

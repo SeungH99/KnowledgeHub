@@ -474,22 +474,22 @@ def test_delete_needs_an_idempotency_key_and_replays(org, root, boss):
 
 
 @pytest.mark.parametrize("role", [Role.MEMBER, Role.DEMO])
-def test_member_and_demo_cannot_use_the_admin_only_endpoints_yet(org, root, role):
-    # MEMBER·DEMO의 읽기 가시성(visible_folders)은 이슈 7이다. 그때까지 폴더 API는 ADMIN 전용이라 403이다.
+def test_member_and_demo_read_the_tree_but_every_write_is_403(org, root, role):
+    # 읽기(GET folders/)는 모든 역할이고 가시성은 search.visible_folders다(이슈 7). 쓰기는 ADMIN만이라 403이다.
     user = make_user(f"reader-{role}")
     make_membership(org, user, role)
     client = logged_in_client(user.username)
     folder = make_folder(org, name="대상")
 
+    assert client.get(folders_url(org)).status_code == 200
     responses = [
-        client.get(folders_url(org)),
         send(client, "post", folders_url(org), {"parent_id": str(root.id), "name": "쓰기"}),
         send(client, "patch", folders_url(org, f"{folder.id}/"), {"name": "쓰기"}),
         send(client, "post", folders_url(org, f"{folder.id}/move/"), {"new_parent_id": str(root.id)}),
         send(client, "delete", folders_url(org, f"{folder.id}/")),
     ]
 
-    assert [r.status_code for r in responses] == [403] * 5
+    assert [r.status_code for r in responses] == [403] * 4
     assert {body(r)["code"] for r in responses} == {"ROLE_REQUIRED"}
 
 

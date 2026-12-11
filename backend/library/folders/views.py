@@ -1,4 +1,4 @@
-"""폴더 API(API 명세서 3절). 읽기와 쓰기 모두 ADMIN만이다(MEMBER·DEMO 가시성 `visible_folders`는 이슈 7).
+"""폴더 API(API 명세서 3절). 읽기(GET folders/)는 모든 역할이고 가시성은 `search.visible_folders` 한 곳이다. 쓰기는 ADMIN만이다.
 
 쓰기는 모두 Idempotency-Key가 필수이고 run_idempotent 안에서 서비스를 부른다. 역할 판정은 요청마다 AdminScope로 다시 계산해
 멱등 재생 앞에서 한다(API 명세서 8절 3항). 서비스 안에서도 같은 판정을 한 번 더 한다.
@@ -26,8 +26,10 @@ from library.folders.serializers import (
     scope_json,
     scope_of,
 )
-from organizations.access import OrganizationScopedMixin
+from organizations.access import ANY_ROLE, OrganizationScopedMixin
 from organizations.models import Role
+from search.api import visible_folders
+from search.scope import AccessScope
 
 
 def serialize_folder(folder):
@@ -51,6 +53,9 @@ class FolderApiView(OrganizationScopedMixin, APIView):
 
 
 class FolderCollection(FolderApiView):
+    allowed_roles = ANY_ROLE
+    method_roles = {"POST": (Role.ADMIN,)}
+
     def get(self, request, org_id):
         raw_parent = request.query_params.get("parent_id")
         if raw_parent is None:
@@ -60,14 +65,27 @@ class FolderCollection(FolderApiView):
             if parent_id is None:
                 raise InvalidInput([{"field": "/parent_id", "message": "UUID 형식이어야 합니다."}])
             parent_filter = {"parent_id": parent_id}
-        children = Folder.objects.filter(parent_id=OuterRef("id"), deleted_at__isnull=True)
+        # 보이는 폴더(관리자는 모두, 그 밖은 열람할 수 있는 문서가 하위에 있는 폴더)만이다. 숨은·없는·다른 조직 parent_id는 빈 결과와 같다.
+        visible = visible_folders(AccessScope(org_id=self.organization_id, user_id=request.user.id))
         queryset = (
-            Folder.objects.filter(org_id=self.organization_id, deleted_at__isnull=True, **parent_filter)
-            .annotate(has_children=Exists(children))
+            visible.filter(**parent_filter)
+            .annotate(has_children=Exists(visible.filter(parent_id=OuterRef("id"))))
             .order_by("name", "id")
         )
         paginator = PagePagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
+        if self.membership.role != Role.ADMIN:
+            return paginator.get_paginated_response(
+                [
+                    {
+                        "id": str(folder.id),
+                        "parent_id": str(folder.parent_id) if folder.parent_id else None,
+                        "name": folder.name,
+                        "has_children": folder.has_children,
+                    }
+                    for folder in page
+                ]
+            )
         departments = department_ids_by_folder(page)
         return paginator.get_paginated_response(
             [folder_body(folder, has_children=folder.has_children, department_ids=departments[folder.id]) for folder in page]

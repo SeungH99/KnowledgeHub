@@ -51,7 +51,7 @@ docker compose up --build --detach --wait --wait-timeout 300
 
 ### 폴더 API
 
-조직 업무 경로 `/api/v1/organizations/{org_id}/folders/` 아래입니다. 읽기와 쓰기 모두 `ADMIN`만 쓸 수 있고(`MEMBER`·`DEMO`의 폴더 가시성은 이슈 7에서 추가됩니다) 쓰기는 `Idempotency-Key`(UUIDv4) 헤더가 필수입니다.
+조직 업무 경로 `/api/v1/organizations/{org_id}/folders/` 아래입니다. 읽기(`GET folders/`)는 모든 역할이 쓰고(`ADMIN`은 모든 폴더, `MEMBER`·`DEMO`는 열람할 수 있는 문서가 하위에 있는 폴더만, 항목은 `id`, `parent_id`, `name`, `has_children`뿐) 쓰기는 `ADMIN`만이며 `Idempotency-Key`(UUIDv4) 헤더가 필수입니다.
 
 | 경로 | 내용 |
 | --- | --- |
@@ -87,14 +87,14 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 ### 문서·업로드 API
 
-조직 업무 경로 `/api/v1/organizations/{org_id}/` 아래입니다. 모두 `ADMIN`만 쓰고(`MEMBER`·`DEMO`의 읽기 전용 목록은 열람 ACL이 생기는 이슈 7에서 추가됩니다) 쓰기는 `Idempotency-Key`(UUIDv4)가 필수입니다. 문서는 `AdminScope` 안에서만 보입니다(`ORG_ALL`은 조직 전체, `DEPARTMENT`는 자기 부서에만 열람이 제한된 문서). 저장 전·파일 대기 문서의 이름은 만든 사람과 `ORG_ALL`만 봅니다. 그 밖은 없는 문서와 같은 404입니다.
+조직 업무 경로 `/api/v1/organizations/{org_id}/` 아래입니다. 쓰기와 상세는 `ADMIN`만 쓰고(목록 `GET documents/`는 모든 역할이 읽습니다) 쓰기는 `Idempotency-Key`(UUIDv4)가 필수입니다. 문서는 `AdminScope` 안에서만 보입니다(`ORG_ALL`은 조직 전체, `DEPARTMENT`는 자기 부서에만 열람이 제한된 문서). 저장 전·파일 대기 문서의 이름은 만든 사람과 `ORG_ALL`만 봅니다. 그 밖은 없는 문서와 같은 404입니다.
 
 | 경로 | 내용 |
 | --- | --- |
 | `POST upload-batches/` | `target_folder_id`, `scope`(필수), `items[]`(`relative_path`, `size`). 한 트랜잭션으로 상한 검사, 폴더 만들기(위에서 아래, 이미 있는 이름은 합침), 파일마다 `UPLOAD_PENDING` 문서를 만들고 201. 확장자가 맞지 않거나 형식별 상한을 넘은 파일은 `skipped[]`. 묶음 상한(50개, 200 MiB, `config/limits.py`)을 넘으면 413 `LIMIT_EXCEEDED`(`limit_kind`) |
 | `POST documents/{id}/file/` | `multipart/form-data` `file`. 확장자+매직 바이트, 형식별 크기, 암호 PDF를 동기 검증하고 원본을 내용 주소로 저장한 뒤 버전(`VALIDATED`)과 작업(`QUEUED`, `INITIAL`)을 만들고 202. 파일 대기 문서만 되고 다른 상태는 409 `DOCUMENT_STATE_CONFLICT`. 같은 키 재전송은 202를 재생하고 작업이 늘지 않습니다 |
 | `GET upload-batches/{id}/`, `POST upload-batches/{id}/cancel/` | 요약(폴더별 완료·진행·실패, 파일별 단계, `skipped[]`)과 취소. 만든 사람과 `ORG_ALL`만이고 그 밖은 404. 취소는 묶음 -> 문서(id 순) 잠금 뒤 대기 문서만 물리 삭제하고(도착과 겹치면 `READY` 보존) 그 문서를 대상으로 가진 멱등 기록을 지웁니다 |
-| `GET documents/`, `GET documents/{id}/` | `updated_at DESC, id DESC`, 선택 `folder_id`·`format`·`job_status` |
+| `GET documents/`, `GET documents/{id}/` | `updated_at DESC, id DESC`, 선택 `folder_id`·`format`·`job_status`(`ADMIN`만, 관리 범위 안 문서에만 걸림). 목록은 `ADMIN`이 관리 범위 안 문서(상세와 같은 모양 + `can_manage: true`)와 열람할 수 있는 `READY` 문서의 합집합(관리 범위 밖 문서는 `MEMBER`와 같은 5개 필드 + `can_manage: false`뿐이고 상세는 404), `MEMBER`·`DEMO`가 열람할 수 있는 `READY` 문서만(`id`, `title`, `format`, `folder_id`, `updated_at`). 상세는 `ADMIN`만 |
 | `PATCH documents/{id}/`, `DELETE documents/{id}/` | `title`·`folder_id`만(열람 범위는 바뀌지 않음), 소프트 삭제 |
 | `POST documents/{id}/versions/`, `POST documents/{id}/reindex/` | 새 버전은 문서와 같은 형식만(다르면 422 `FORMAT_MISMATCH`), 작업 `REPLACE`·`REINDEX` 접수 |
 | `GET documents/{id}/jobs/`, `GET jobs/{id}/`, `GET jobs/?idempotency_key=`, `POST jobs/{id}/retry/` | 작업 조회와 재시도(현재 목표의 실패만, 입력 자체 실패는 409 `JOB_NOT_RETRYABLE`) |
@@ -136,6 +136,35 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | 사용자별 동시 작업 | `INDEX_JOBS_PER_USER_CONCURRENT = 2` | OPEN-23 잠정값. 임대가 만료된 작업은 세지 않는다 |
 
 측정(2026-12-10, 로컬 Docker(24 vCPU, 다른 컨테이너와 CPU 공유), 가상 문서, 값은 `docker compose exec backend python manage.py shell`로 잰 것이고 **t3.medium에서는 재지 않았다(OPEN-24)**): 파싱 자식 프로세스 시작(Django import) 약 0.95초. 파싱 시간·`VmHWM`: md 2 KiB 0.95초·57 MiB, md 2 MiB(블록 5,965개) 1.5초·88 MiB, txt 2 MiB 1.1초·72 MiB, PDF 10쪽 1.7초·77 MiB, PDF 100쪽 8.4초·83 MiB(`VmPeak` 113 MiB, 한도 512 MiB). 작업 하나(파싱, 가짜 임베딩, 청크 쓰기, 활성 전환) md 2 KiB 1.1초, md 2 MiB(청크 1,394개) 3.2초, PDF 100쪽 8.7초. 가져오기 9 ms, 임대 연장 1 ms. 한도 값(벽시계 60초, 512 MiB)에 7배 이상의 여유가 있어 임대 120초가 파싱 벽시계보다 길고, 처리 중 연장은 느린 임베딩 공급자 응답을 위한 것이다. 실제 임베딩 지연과 t3.medium 시간이 나오면 값을 다시 정한다.
+
+### 검색과 열람 API
+
+**열람 ACL은 한 곳**(`backend/search/acl.py`)에만 있습니다. 조건 6개(활성 멤버십, 같은 조직·지우지 않음, `READY`와 활성 색인, 조직 공개 또는 지정 부서 소속, 청크가 활성 색인·활성 버전에 속함, 선택적 폴더 범위 `path <@`)의 SQL 조각을 `search/api.py`의 공개 함수가 부분 질의로 씁니다: `allowed_documents(scope, ids=None)`, `allowed_chunks(scope, ids)`, `visible_folders(scope)`(모두 QuerySet), `candidates(scope, query)`(키워드 + 벡터 + RRF), `explain_access(scope, document_id)`(행을 하나씩 읽는 쌍별 설명 함수, 집합 SQL과 의도적으로 따로 구현). `scope`는 `AccessScope(org_id, user_id, folder_id=None)`입니다. 트리, 목록, 뷰어, 청크, 후보가 모두 이 조각을 지나고 `tests/test_search_single_acl_site.py`가 ACL 표지가 이 파일 밖에 나오면 실패합니다. 동치 시험(`tests/test_search_equivalence.py`)은 사용자 10명(관리자 2, 부서 없는 멤버, 구매팀·영업팀·양쪽 멤버, 체험 계정, 철회된 멤버, 멤버가 아닌 사용자, 다른 조직 멤버) x 문서 26개(상태 5종 x 열람 범위 5종 + 다른 조직 1개) 전 조합과 폴더 범위 조건에서 집합 SQL과 설명 함수의 허용·거절이 같은지, 폴더 가시성이 설명 함수로 계산한 기대와 같은지 확인합니다.
+
+| 경로(`/api/v1/organizations/{org_id}/` 아래) | 내용 |
+| --- | --- |
+| `GET chunks/{id}/` | 모든 역할. 문서·버전·첫 블록 위치(`locator`, `location_label`)·`blocks[]`·`file_url`. 열람 ACL과 활성 색인 소속을 요청마다 판정 |
+| `GET documents/{id}/versions/{vid}/file/` | 활성 버전 원본. PDF는 `Accept-Ranges: bytes`, 구간 하나는 206, 만족할 수 없으면 416(`Content-Range: bytes */크기`), 모양이 틀리거나 구간이 여럿이면 `Range`를 무시하고 200. 그 밖의 형식과 `?download=1`은 `attachment`. `Content-Type`은 문서 제목이 아니라 형식으로 정합니다. 조각마다 판정 |
+| `GET documents/{id}/view/` | 열람 전용 문서 화면: `viewer`(`pdfjs`, `html`, `table_html`), `content_url`, 선택 `?version_id=`가 활성이 아니면 현재 버전을 열고 `notice`(`cited_version_no`, `current_version_no`, `message`) |
+| `GET documents/{id}/view/content/` | 저장된 정화 HTML(`text/html`), `Content-Security-Policy: sandbox; default-src 'none'`와 `X-Frame-Options: DENY`(화면은 fetch로 읽어 iframe `srcdoc`에 넣습니다). PDF에는 없다(404) |
+| `GET access-check/users/`, `access-check/documents/`, `access-check/?user_id=&document_id=` | 접근 판정 확인. `ADMIN`만(`MEMBER`·`DEMO`는 403). 사용자는 현재 조직 유효 멤버, 문서는 이름이 보이는 관리 범위 안 문서. 범위 밖은 같은 404. 사유 4개(`MEMBERSHIP`, `DEPARTMENT`, `DELETED`, `ACTIVE_VERSION`) |
+
+위 열람 응답은 모두 `Cache-Control: no-store, private`이고(거절 404와 401에도) 없는·권한 없는·지운·저장 전·파일 대기·활성 색인 없는 문서는 같은 404 본문입니다. 철회(멤버십·부서·열람 범위·삭제·재색인)는 커밋 직후 첫 요청부터 반영됩니다(결과 캐시가 없고 요청마다 판정).
+
+**검색 후보**(`candidates`): 질의에서 글자·숫자 낱말(최대 8개)을 뽑아 `lower(c.text) LIKE lower('%낱말%')`로 후보를 고르고(대소문자를 가리지 않습니다. `lower(text)`에 건 pg_bigm `gin_bigm_ops` GIN 색인 `chunk_text_bigm_idx`, 2음절도 색인을 씁니다) 질의 낱말을 많이 가진 순으로 순위를 매기며, 벡터는 현재 임베딩 모델의 벡터만 코사인 거리 정확 검색(색인 없음)입니다. 두 갈래 모두 ACL 조인을 순위 계산 전에 적용하고 RRF(k=60)로 합칩니다. 후보 수(30, 30, 결과 20)·RRF 상수·`statement_timeout` 5초는 `config/limits.py`의 잠정값이고 검색 평가(이슈 18)에서 확정합니다. 질의 임베딩 실패와 DB 시간 초과는 503 `SEARCH_UNAVAILABLE`입니다. 근거 충분성 판정은 `search/sufficiency.py`의 자리만 있고 τ(`EVIDENCE_TAU`)는 이슈 18이 정합니다. 시험과 CI는 가짜 임베딩만 씁니다.
+
+**측정**(OPEN-03·04, 2026-12-10, 로컬 Docker(24 vCPU, 다른 컨테이너와 CPU 공유), 합성 가상 한글 코퍼스, `docker compose exec backend python manage.py measure_search --chunks N --queries Q`가 한 트랜잭션에서 만들고 되돌립니다. **t3.medium에서는 재지 않았고(OPEN-24) 임베딩 호출은 가짜라 네트워크 시간이 없습니다**). 문서의 70%는 조직 공개, 20%는 사용자의 부서, 10%는 다른 부서(ACL이 거름). 질의 8종(2음절 한 낱말부터 4낱말까지)을 돌려가며 `candidates()` 한 번(키워드 + 벡터 + RRF)의 벽시계를 쟀습니다.
+
+| 청크 수 | p50 | p95 | max | 키워드 갈래 단독(`EXPLAIN ANALYZE`) | 벡터 갈래 단독(정확 검색) |
+| --- | --- | --- | --- | --- | --- |
+| 20,000 | 284 ms | 347 ms | 372 ms | 71 ms | 190 ms |
+| 50,000 | 858 ms | 1,066 ms | 1,117 ms | 128 ms | 693 ms |
+| 100,000 | 1,955 ms | 2,247 ms | 2,362 ms | 296 ms | 1,496 ms |
+
+- **2음절 `lower(text) LIKE lower('%구매%')` 계획**(10만 청크, 22,478행이 걸리는 흔한 낱말): 기본 플래너가 `Bitmap Heap Scan on library_chunk` 아래 **`Bitmap Index Scan on chunk_text_bigm_idx`**(색인 1.4 ms, 전체 14.4 ms)를 고릅니다. 키워드 갈래 전체 계획(ACL 조인 포함)도 같은 색인을 씁니다. 색인이 `lower(text)` 표현식이라 대소문자를 가리지 않습니다.
+- **측정의 흔들림**: 위 표는 PR 리뷰 반영(키워드 갈래 `lower()`) 뒤 다시 잰 값이고 같은 PC에서 다른 컨테이너가 시험을 돌리던 때라 흔들립니다. 벡터 SQL은 그대로인데 벡터 갈래만 잰 값이 리뷰 전 159, 487, 862 ms에서 190, 693, 1,496 ms로 늘었으므로 부하만으로 최대 70% 흔들립니다(리뷰 전 `candidates()` p95는 295, 851, 1,509 ms). 키워드 갈래는 `lower()`를 청크마다 계산해 리뷰 전 31, 64, 112 ms에서 71, 128, 296 ms로 늘었으며 부하를 빼도 약 2배(대소문자 무시의 값)로 봅니다.
+- **p95 예산 800 ms**(OPEN-03): 합성 코퍼스에서 청크 2만 개(p95 347 ms)는 안, 5만 개(1,066 ms)는 밖이고 사이 어디서 넘는지는 이 측정만으로 정하지 못합니다(조용한 호스트의 리뷰 전 측정은 약 4만 5천 근처). 시간의 대부분은 벡터 정확 검색(청크마다 1024차원 거리 계산과 `chunkembedding` 조회)이고 합성 낱말 40개라 키워드 낱말마다 청크의 약 22%가 걸리는 최악에 가깝습니다. 실제 코퍼스는 낱말이 더 흩어져 키워드 갈래가 더 쌉니다.
+- **OPEN-04 판정**: MVP 가상 코퍼스(수백~수천 청크)는 정확 검색으로 예산 안입니다. 청크가 2만~4만 개를 넘기기 전에 다시 재고 HNSW와 반복 스캔(pgvector 1.0 기본 켜짐)으로 갈지 정합니다(지금은 인덱스를 두지 않았습니다).
 
 ### 형식 API와 형식 모듈
 
@@ -189,7 +218,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 ```text
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
-            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). 자리만 있는 패키지: viewer, converters
+            library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). viewer(청크·문서 화면·원문 열람 API), 자리만 있는 패키지: converters. search 앱: 열람 ACL 집합 SQL 한 곳(`acl.py`), 공개 함수(`api.py`), 쌍별 설명 함수(`explain.py`), 하이브리드 후보(`hybrid.py`), 접근 판정 API
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
 compose.yaml, .github/workflows/ci.yml

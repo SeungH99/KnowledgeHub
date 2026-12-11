@@ -1,6 +1,7 @@
 """문서 API(API 명세서 3절). 쓰기는 모두 ADMIN이고 Idempotency-Key가 필수다. 역할 판정은 요청마다 AdminScope로 다시 계산해 멱등 재생 앞에서 한다."""
 
-from rest_framework.exceptions import NotFound
+from django.db.models import Q
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,13 +12,15 @@ from config.query_params import parse_uuid
 from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
 from library.documents import access, intake, services, storage
-from library.documents.models import JobStatus
+from library.documents.models import Document, JobStatus
 from library.documents.serializers import UpdateDocumentSerializer, document_bodies, document_body, job_body
 from library.folders import services as folder_services
 from library.folders.authority import admin_authority
 from library.formats.names import FORMAT_NAMES
-from organizations.access import OrganizationScopedMixin
+from organizations.access import ANY_ROLE, OrganizationScopedMixin
 from organizations.models import Role
+from search.api import allowed_documents
+from search.scope import AccessScope
 
 
 class DocumentApiView(OrganizationScopedMixin, APIView):
@@ -133,8 +136,10 @@ class DocumentReindex(DocumentApiView):
         )
 
 
-def _filter_documents(queryset, params):
-    """목록의 선택 필터. 모양이 틀린 값은 400이고, 없는·숨은·다른 조직 folder_id는 빈 범위와 같은 응답(빈 목록)이다."""
+def _filter_documents(queryset, params, managed=None):
+    """목록의 선택 필터. 모양이 틀린 값은 400이고, 없는·숨은·다른 조직 folder_id는 빈 범위와 같은 응답(빈 목록)이다.
+
+    job_status는 ADMIN만이고 관리 범위 안 문서에만 걸린다(managed가 그 QuerySet). 열람할 수 있을 뿐인 문서의 작업 상태를 거르기로 드러내지 않는다."""
     raw_folder = params.get("folder_id")
     if raw_folder is not None:
         folder_id = parse_uuid(raw_folder)
@@ -150,16 +155,48 @@ def _filter_documents(queryset, params):
     if raw_status is not None:
         if raw_status not in JobStatus.values:
             raise InvalidInput([{"field": "/job_status", "message": f"{', '.join(JobStatus.values)} 중 하나여야 합니다."}])
-        queryset = queryset.filter(target_index_job__status=raw_status)
+        queryset = queryset.filter(pk__in=managed.values("pk"), target_index_job__status=raw_status)
     return queryset
 
 
+def _reader_item(document):
+    return {
+        "id": str(document.id),
+        "title": document.title,
+        "format": document.format,
+        "folder_id": str(document.folder_id),
+        "updated_at": iso(document.updated_at),
+    }
+
+
 class DocumentCollection(DocumentApiView):
+    """GET documents/. ADMIN: 관리 범위 안 문서(저장 전·파일 대기는 만든 사람과 ORG_ALL) 합집합 열람할 수 있는 READY 문서.
+    MEMBER·DEMO: 열람할 수 있는 READY 문서만(`search.allowed_documents`), 항목은 id, title, format, folder_id, updated_at뿐이다."""
+
+    allowed_roles = ANY_ROLE
+
     def get(self, request, org_id):
-        queryset = _filter_documents(access.visible_documents(self.authority()), request.query_params)
+        readable = allowed_documents(AccessScope(org_id=self.organization_id, user_id=request.user.id))
+        params = request.query_params
         paginator = PagePagination()
-        page = paginator.paginate_queryset(queryset.order_by("-updated_at", "-id"), request, view=self)
-        return paginator.get_paginated_response(document_bodies(page))
+        if self.membership.role != Role.ADMIN:
+            if "job_status" in params:
+                raise PermissionDenied()
+            page = paginator.paginate_queryset(_filter_documents(readable, params).order_by("-updated_at", "-id"), request, view=self)
+            return paginator.get_paginated_response([_reader_item(document) for document in page])
+        managed = access.visible_documents(self.authority())
+        union = Document.objects.filter(Q(pk__in=managed.values("pk")) | Q(pk__in=readable.values("pk")))
+        page = paginator.paginate_queryset(_filter_documents(union, params, managed).order_by("-updated_at", "-id"), request, view=self)
+        managed_ids = set(managed.filter(pk__in=[document.id for document in page]).values_list("pk", flat=True))
+        bodies = []
+        for document, item in zip(page, document_bodies(page), strict=True):
+            if document.id in managed_ids:
+                bodies.append({**item, "can_manage": True})
+            else:
+                # 관리 범위 밖이지만 열람할 수 있는 문서는 MEMBER와 같은 5개 필드뿐이다(열람 부서, 상태, 작업 같은 관리 정보를 싣지 않는다).
+                # can_manage가 false면 GET documents/{id}/(관리 범위 안만)가 404라 화면이 상세로 잇지 않는다.
+                bodies.append(_reader_item(document) | {"can_manage": False})
+        return paginator.get_paginated_response(bodies)
 
 
 class DocumentDetail(DocumentApiView):

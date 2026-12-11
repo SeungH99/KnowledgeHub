@@ -72,3 +72,13 @@ INDEX_LEASE_SECONDS = 120  # 가져갈 때와 연장할 때 lease_expires_at = �
 INDEX_LEASE_RENEW_SECONDS = 30  # 처리 중 이 간격마다 임대를 연장한다. 임대 길이보다 충분히 짧아야 한다
 INDEX_POLL_SECONDS = 2  # 가져갈 작업이 없을 때 다음 폴링까지 기다리는 시간
 INDEX_MAX_ATTEMPTS = 3  # 가져가기(attempt)가 이 값에 닿은 작업은 다시 가져가지 않고 WORKER_LOST로 닫는다
+
+# 검색(시스템 아키텍처 3.3, OPEN-04·12·18). 후보 수와 RRF 상수는 잠정이고 검색 평가(이슈 18)에서 확정한다.
+SEARCH_KEYWORD_LIMIT = 30  # 키워드 갈래가 RRF에 넘기는 후보 수
+SEARCH_VECTOR_LIMIT = 30  # 벡터 갈래(정확 검색)가 RRF에 넘기는 후보 수
+SEARCH_RESULT_LIMIT = 20  # 합친 뒤 돌려주는 후보 수
+SEARCH_RRF_K = 60  # RRF 상수. 원 논문 관례값(Cormack 외 2009)에서 시작한다
+SEARCH_MAX_KEYWORDS = 8  # 질의에서 뽑아 LIKE로 거는 낱말 수 상한(낱말마다 GIN 색인을 한 번 훑는다)
+SEARCH_STATEMENT_TIMEOUT_MS = 5_000  # 검색 질의 하나의 DB 시간 상한(SET LOCAL statement_timeout). 넘으면 503 SEARCH_UNAVAILABLE
+# 근거 충분성 판정의 벡터 유사도 하한 τ. 평가셋으로 정하는 값이라 이슈 18 전까지 비어 있다(OPEN-15).
+EVIDENCE_TAU = None
