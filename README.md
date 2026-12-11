@@ -224,7 +224,7 @@ docker compose exec -T backend python manage.py smoke_query                     
 
 ### 편집 서비스
 
-`backend/library/editing`이 편집 임대, 임시 저장, 저장, 충돌 사본을 맡습니다(이슈 10). 모두 `ADMIN` 전용이고 쓰기는 `Idempotency-Key`가 필수입니다. 내용을 읽는 경로(편집 시작, 임시 저장 읽기·쓰기, 저장, 충돌 사본)는 요청마다 **관리 범위 AND 열람 ACL**을 판정하고 실패하면 없는 문서와 같은 404입니다. 열람 ACL은 `search.editable_documents`(`allowed_documents`와 같은 SQL 한 곳에서 활성 색인 요구만 뺀 판정, 저장 전 문서와 아직 색인되지 않은 첫 버전을 열려고)입니다.
+`backend/library/editing`이 편집 임대, 임시 저장, 저장, 충돌 사본을 맡습니다(이슈 10). 모두 `ADMIN` 전용이고 쓰기는 `Idempotency-Key`가 필수입니다. 내용을 읽는 경로(편집 시작, 임시 저장 읽기·쓰기, 저장, 충돌 사본)는 요청마다 **관리 범위 AND 열람 ACL**을 판정하고 실패하면 없는 문서와 같은 404입니다. 열람 ACL은 `search.editable_documents`(`allowed_documents`와 같은 SQL 한 곳에서 활성 색인 요구만 뺀 판정, 저장 전 문서와 아직 색인되지 않은 첫 버전을 열려고)입니다. 저장 전 문서를 만든 사람은 부서 소속을 묻지 않습니다(`ORG_ALL` 관리자가 자기 부서가 아닌 부서 폴더에 만든 문서를 첫 저장까지 하려고. 저장해 `READY`가 되면 일반 규칙). 편집 시작·충돌 사본 전환은 편집기가 담을 수 없는 원문(NUL 글자, UTF-8로 쓰면 크기 상한 초과)을 임대 전에 422·413으로 거절하고, 자동 저장은 같은 사용자의 다른 탭이 임대를 쥐고 있으면 쓰지 않고 409 `EDIT_LEASE_LOST`입니다.
 
 | 경로 | 동작 |
 | --- | --- |
@@ -240,7 +240,7 @@ docker compose exec -T backend python manage.py smoke_query                     
 
 잠정값: 임대 10분(`EDIT_LEASE_SECONDS`, 설계 값), 원문 평문 `schema_version` 1(`EDITOR_SOURCE_SCHEMA_VERSION`), 크기 상한 `min(EDITOR_JSON_MAX_BYTES 2 MiB, 형식별 업로드 상한)`(`config/limits.py`). 원문 평문 편집기만 구현했고 서식·표·슬라이드 편집기는 `converters` 뒤 이슈가 더합니다. 30일 지난 충돌 사본과 저장 전 문서 정리는 이슈 11입니다.
 
-시험(이 이슈에서 더함): `test_editing_models.py`(복합 FK, 유일 제약, 문서 물리 삭제 연쇄), `test_search_editable_acl.py`, `test_document_create_api.py`, `test_edit_lease_api.py`, `test_editor_draft_api.py`, `test_edit_save_api.py`, `test_edit_conflict_copy_api.py`, `test_document_discard_api.py`(버리기, 삭제 때 사본 0, 남의 저장 전 이름 0회, 확장자 변경 규칙), `test_edit_concurrency.py`(동시 [저장] 하나만 성공, 편집 시작·충돌 사본 전환 경합, 삭제와 자동 저장·전환 경합, 폴더 옮기기·지우기와 [저장] 경합, 실제 DB 연결 여러 개), `test_edit_flow_e2e.py`(만들기부터 색인 워커까지). 경합 시험은 코드를 잠시 망가뜨려(`draft_id` 갱신 제거, [저장]의 `Document` 잠금 제거, 삭제 때 편집 상태 지우기 제거, 임대 가로채기 조건 제거) 실패하는 것을 확인했습니다.
+시험(이 이슈에서 더함): `test_editing_models.py`(복합 FK, 유일 제약, 문서 물리 삭제 연쇄), `test_search_editable_acl.py`, `test_document_create_api.py`, `test_edit_lease_api.py`, `test_editor_draft_api.py`, `test_edit_save_api.py`, `test_edit_conflict_copy_api.py`, `test_document_discard_api.py`(버리기, 삭제 때 사본 0, 남의 저장 전 이름 0회, 확장자 변경 규칙), `test_edit_concurrency.py`(동시 [저장] 하나만 성공, 편집 시작·충돌 사본 전환 경합, 삭제와 자동 저장·전환 경합, 폴더 옮기기·지우기와 [저장] 경합, 실제 DB 연결 여러 개), `test_edit_flow_e2e.py`(만들기부터 색인 워커까지). PR #31 리뷰 6건은 같은 파일들에 시험을 더했습니다. 경합 시험은 코드를 잠시 망가뜨려(`draft_id` 갱신 제거, [저장]의 `Document` 잠금 제거, 삭제 때 편집 상태 지우기 제거, 임대 가로채기 조건 제거, 확장자 변경의 임시 저장 행 잠금 제거) 실패하는 것을 확인했습니다.
 
 ### 형식 API와 형식 모듈
 
