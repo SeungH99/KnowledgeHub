@@ -11,6 +11,7 @@ urlpatterns = [
     path("<str:document_id>/file/", views.DocumentFile.as_view()),
     path("<str:document_id>/versions/", views.DocumentVersions.as_view()),
     path("<str:document_id>/reindex/", views.DocumentReindex.as_view()),
+    path("<str:document_id>/discard/", views.DocumentDiscard.as_view()),
     path("<str:document_id>/edit-lease/", editing_views.EditLease.as_view()),
     path("<str:document_id>/draft/", editing_views.Draft.as_view()),
     path("<str:document_id>/draft/conflict-copy/", editing_views.ConflictCopy.as_view()),

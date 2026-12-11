@@ -25,6 +25,7 @@ from library.documents.models import (
     VersionSource,
     VersionStatus,
 )
+from library.editing.models import EditLease, EditorDraft
 from library.folders import services as folder_services
 from library.folders.scope import effective_default_scope
 from library.folders.services import require_manage
@@ -224,8 +225,15 @@ def _format_of_title(title, current_format):
 
 
 def _may_change_format(document):
-    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없을 때만 된다(임시 저장이 비어 있어야 한다는 조건은 편집 이슈 10이 더한다)."""
-    return document.lifecycle == Lifecycle.DRAFT and not DocumentVersion.objects.filter(document_id=document.id).exists()
+    """확장자(= format) 바꾸기는 저장 전 문서이고 버전이 없고 임시 저장(충돌 사본 포함)에 내용이 없을 때만 된다(DR38, 시스템 아키텍처 5.5).
+
+    임시 저장 행이 있어도 내용이 빈 문자열이면 비어 있는 것이다(새 문서를 열면 빈 임시 저장이 생긴다).
+    """
+    return (
+        document.lifecycle == Lifecycle.DRAFT
+        and not DocumentVersion.objects.filter(document_id=document.id).exists()
+        and not EditorDraft.objects.filter(document_id=document.id).exclude(content="").exists()
+    )
 
 
 @transaction.atomic
@@ -285,13 +293,37 @@ def delete_document(authority, document_id):
     """문서를 소프트 삭제한다. 커밋 즉시 목록·검색·인용·원문에서 빠지고, 청크와 원본 정리는 매일 정리가 나중에 한다.
 
     저장 전·파일 대기 문서는 지우지 않는다(409. 저장 전은 버리기, 파일 대기는 묶음 취소). 목표 작업을 비워 진행 중인 작업이
-    끝나도 활성화하지 못하게 한다. 편집 임대·임시 저장 삭제는 편집 이슈(이슈 10)가 같은 트랜잭션에 더한다.
+    끝나도 활성화하지 못하게 한다. 그 문서의 편집 임대와 임시 저장(충돌 사본 포함)도 같은 트랜잭션에서 지운다(시스템 아키텍처 5.5, 잠금 순서 4 -> 5 -> 6).
     """
     require_manage(authority)
     document = access.get_visible_document(authority, document_id, lock=True)
     if document.lifecycle != Lifecycle.READY:
         raise ProblemError("DOCUMENT_STATE_CONFLICT")
     now = timezone.now()
+    _delete_editing_rows(document)
     Document.objects.filter(pk=document.pk).update(deleted_at=now, target_index_job_id=None, updated_at=now)
     document.refresh_from_db()
     return document
+
+
+def _delete_editing_rows(document):
+    """문서의 편집 임대와 모든 사용자의 임시 저장(충돌 사본 포함)을 지운다. 호출하는 쪽이 Document 행을 잠근 상태다."""
+    EditLease.objects.filter(document_id=document.id).delete()
+    EditorDraft.objects.filter(document_id=document.id).delete()
+
+
+@transaction.atomic
+def discard_document(authority, document_id):
+    """저장 전(DRAFT) 문서 버리기(확장 D51). 만든 사람 또는 ORG_ALL이 한다(남의 저장 전 문서는 get_visible_document가 이미 404로 가린다).
+
+    문서와 그 임대·임시 저장(충돌 사본 포함)·열람 부서를 같은 트랜잭션에서 물리 삭제한다. 내용은 읽지 않고 알림·감사 기록도 없다.
+    DRAFT가 아니면 409다(버전이 생긴 문서는 삭제, 파일 대기 문서는 묶음 취소).
+    """
+    require_manage(authority)
+    document = access.get_visible_document(authority, document_id, lock=True)
+    if document.lifecycle != Lifecycle.DRAFT:
+        raise ProblemError("DOCUMENT_STATE_CONFLICT")
+    _delete_editing_rows(document)
+    DocumentDepartment.objects.filter(org_id=document.org_id, document_id=document.id).delete()
+    Document.objects.filter(pk=document.pk).delete()
+    return document.id

@@ -1,6 +1,7 @@
 """문서 API(API 명세서 3절). 쓰기는 모두 ADMIN이고 Idempotency-Key가 필수다. 역할 판정은 요청마다 AdminScope로 다시 계산해 멱등 재생 앞에서 한다."""
 
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -228,6 +229,30 @@ class FolderDocuments(DocumentApiView):
             operation="folders.documents.create",
             target_key=str(folder_id),
             canonical={"title": data["title"], "format": data["format"]},
+            work=work,
+        )
+
+
+class DocumentDiscard(DocumentApiView):
+    """POST documents/{id}/discard/: 저장 전 문서 버리기(만든 사람 또는 ORG_ALL, 확장 D51). 알림·감사 기록은 없다."""
+
+    def post(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+
+        def work():
+            discarded_id = services.discard_document(authority, document_id)
+            return 200, {"id": str(discarded_id), "discarded_at": iso(timezone.now())}
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.discard",
+            target_key=str(document_id),
+            canonical={},
             work=work,
         )
 
