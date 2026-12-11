@@ -125,7 +125,9 @@ def _release(job, state):
 
 def _prior_turns(job):
     """이 턴 앞의 완료한 턴 최근 T개(오래된 것부터). 저장된 턴에서 읽고 요청에서 받지 않는다(D2)."""
-    position = Turn.objects.filter(pk=job.turn_id).values_list("position", flat=True).get()
+    position = Turn.objects.filter(pk=job.turn_id).values_list("position", flat=True).first()
+    if position is None:
+        return []  # 시작과 검색 사이에 대화가 지워졌다. 이전 턴 없이 끝까지 가고 응답 커밋이 턴 없이 질의 기록만 남긴다(D10)
     rows = Turn.objects.filter(
         org_id=job.subject.org_id, conversation_id=job.conversation_id, position__lt=position, status=TurnStatus.DONE
     ).order_by("-position")[: settings.QUERY_PRIOR_TURNS]

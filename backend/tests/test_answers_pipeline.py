@@ -344,3 +344,20 @@ def test_deleting_the_conversation_during_generation_keeps_the_record_and_the_re
     day = DailySpend.objects.get()
     assert day.reserved_amount == 0 and day.settled_amount > 0
     assert not InProgressQuery.objects.exists()
+
+
+def test_a_conversation_deleted_before_the_search_still_ends_with_a_result_and_a_record(subject, corpus):
+    from answers.service import process_query, start_query
+    from conversations.services import delete_conversation
+
+    job = start_query(subject, question=QUESTION, conversation=None, scope_folder_id=None, client_ip="10.0.0.1", request_id="req-test")
+    assert delete_conversation(subject, job.conversation_id)  # start_query와 검색 사이에 대화가 지워졌다
+    events = []
+
+    process_query(job, lambda name, data: events.append((name, data)), provider=FakeProvider())
+
+    name, result = result_of(events)
+    assert name == "result" and result["status"] == "answered"
+    assert Turn.objects.count() == 0 and QueryRecord.objects.count() == 1
+    assert not InProgressQuery.objects.exists()
+    assert DailySpend.objects.get().reserved_amount == 0
