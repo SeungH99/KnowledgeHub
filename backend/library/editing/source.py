@@ -4,7 +4,11 @@
 UTF-8이 아닌 파일(CP949 등)은 읽기용 해석(`blocks.decode_text`)으로 글자를 얻고 저장할 때 UTF-8로 쓴다. 이 경우만 바이트가 바뀐다.
 """
 
+from django.conf import settings
+
+from config.api_exceptions import ProblemError
 from library.documents import storage
+from library.formats import registry
 from library.formats.blocks import decode_text
 
 
@@ -23,3 +27,25 @@ def read_version_text(version):
 
 def encode(text):
     return text.encode("utf-8")
+
+
+_SCHEMA_VIOLATION = {"next_action": "CONTACT_OPERATOR"}
+_TOO_LARGE_RECOVERY = "내용을 줄여 다시 저장하세요."
+
+
+def validate_content(document, schema_version, content):
+    """원문 평문 임시 저장의 검증(확장 D62, D66). 통과하면 UTF-8 바이트를 돌려준다.
+
+    스키마: `schema_version`이 지금 버전(EDITOR_SOURCE_SCHEMA_VERSION)이고 `content`가 문자열이다. PostgreSQL jsonb는 NUL 글자를 저장하지 못하고
+    파일은 짝 없는 서로게이트를 UTF-8로 쓰지 못하므로 둘도 스키마 위반이다(422 EDITOR_SCHEMA_VIOLATION). 크기: UTF-8 바이트가
+    min(편집기 JSON 상한, 형식별 업로드 상한)을 넘으면 413 LIMIT_EXCEEDED(limit_kind EDITOR_BYTES, next_action 없음)다.
+    """
+    if schema_version != settings.EDITOR_SOURCE_SCHEMA_VERSION or not isinstance(content, str) or "\x00" in content:
+        raise ProblemError("EDITOR_SCHEMA_VIOLATION", extra=_SCHEMA_VIOLATION)
+    try:
+        data = encode(content)
+    except UnicodeEncodeError:
+        raise ProblemError("EDITOR_SCHEMA_VIOLATION", extra=_SCHEMA_VIOLATION) from None
+    if len(data) > min(settings.EDITOR_JSON_MAX_BYTES, registry.max_bytes(document.format)):
+        raise ProblemError("LIMIT_EXCEEDED", extra={"limit_kind": "EDITOR_BYTES"}, recovery=_TOO_LARGE_RECOVERY)
+    return data

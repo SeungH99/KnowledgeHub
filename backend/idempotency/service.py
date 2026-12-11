@@ -127,7 +127,7 @@ def run_idempotent(request, *, key, membership, operation, target_key, canonical
         except ProblemError as exc:
             if PROBLEMS[exc.problem_code][0] != 409:
                 raise
-            status, body = problem_body(request, exc.problem_code, extra=exc.extra)
+            status, body = problem_body(request, exc.problem_code, extra=exc.extra, recovery=exc.recovery)
 
         if status not in STORED_STATUSES:
             raise ValueError(f"저장할 수 없는 응답 상태입니다: {status}")

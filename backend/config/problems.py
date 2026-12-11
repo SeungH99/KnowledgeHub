@@ -188,9 +188,12 @@ PROBLEMS = {
 UNAUTHORIZED_CHALLENGE = "Session"
 
 
-def problem_body(request, code, *, errors=None, extra=None, status=None):
-    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다."""
-    default_status, title, detail, recovery = PROBLEMS[code]
+def problem_body(request, code, *, errors=None, extra=None, status=None, recovery=None):
+    """RFC 9457 문제 본문(dict)과 상태를 만든다. 멱등 서비스가 업무 409를 저장할 때도 쓴다.
+
+    recovery는 표의 복구 안내를 이 요청에서만 바꿀 때 준다(예: 같은 LIMIT_EXCEEDED라도 편집기 상한은 "내용을 줄여 다시 저장하세요")."""
+    default_status, title, detail, default_recovery = PROBLEMS[code]
+    recovery = recovery or default_recovery
     status = status or default_status
     body = {
         "type": "urn:knowledgehub:problem:" + code.lower().replace("_", "-"),
@@ -212,13 +215,13 @@ def problem_body(request, code, *, errors=None, extra=None, status=None):
     return status, body
 
 
-def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None):
+def problem_response(request, code, *, errors=None, extra=None, headers=None, status=None, recovery=None):
     """RFC 9457 문제 응답을 만든다.
 
     extra는 코드별 확장 필드(next_action 등)다. 기본 필드와 겹치는 이름은 거부한다.
     status는 표에 정한 상태를 바꿀 때만 준다(REQUEST_FAILED가 원래 예외의 상태를 지킬 때).
     """
-    status, body = problem_body(request, code, errors=errors, extra=extra, status=status)
+    status, body = problem_body(request, code, errors=errors, extra=extra, status=status, recovery=recovery)
     headers = dict(headers or {})
     if status == 401:
         headers["WWW-Authenticate"] = UNAUTHORIZED_CHALLENGE

@@ -7,6 +7,30 @@ from library.editing import leases
 from library.folders.serializers import ScopeSerializer, StrictSerializer, StrictUUIDField
 
 
+class StrictIntegerField(serializers.Field):
+    """JSON 정수만 받는다(문자열 "1"과 불리언은 받지 않는다). 값의 범위는 서비스가 판정한다."""
+
+    default_error_messages = {"invalid": "정수여야 합니다."}
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("invalid")
+        return data
+
+    def to_representation(self, value):
+        return value
+
+
+class PutDraftSerializer(StrictSerializer):
+    """PUT draft/: 자동 저장 본문의 모양만 본다. content의 스키마·크기는 서비스가 판정한다(없는 문서와 같은 404가 먼저여야 한다)."""
+
+    draft_id = StrictUUIDField()
+    base_version_id = StrictUUIDField(allow_null=True)
+    lease_token = StrictUUIDField()
+    schema_version = StrictIntegerField()
+    content = serializers.JSONField(allow_null=True)
+
+
 def draft_body(draft):
     """임시 저장 한 건의 모양(`draft`와 `conflict-copy`가 같다). 없으면 None."""
     if draft is None:

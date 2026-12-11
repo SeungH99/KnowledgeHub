@@ -4,9 +4,15 @@
 서비스가 한다(library/editing/access.py).
 """
 
-from library.documents.views import DocumentApiView
+from rest_framework.response import Response
+
+from config.problems import problem_body
+from config.timeformat import iso
 from idempotency.service import read_idempotency_key, run_idempotent
+from library.documents.views import DocumentApiView
 from library.editing import services
+from library.editing.models import DraftKind
+from library.editing.serializers import PutDraftSerializer, draft_body
 from library.folders import services as folder_services
 
 
@@ -31,3 +37,53 @@ class EditLease(DocumentApiView):
             canonical={},
             work=work,
         )
+
+
+class Draft(DocumentApiView):
+    """GET documents/{id}/draft/: 내 임시 저장 읽기. PUT: 자동 저장(draft_id·base_version_id 대조, 토큰이 같을 때만 임대 연장)."""
+
+    def get(self, request, org_id, document_id):
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        return Response(draft_body(services.read_draft(authority, self.path_id(document_id))))
+
+    def put(self, request, org_id, document_id):
+        document_id = self.path_id(document_id)
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        key = read_idempotency_key(request)
+        serializer = PutDraftSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        def work():
+            draft, expires_at = services.autosave(authority, document_id, **data)
+            if expires_at is None:
+                # 임시 저장은 쓴 그대로 남기고 임대 연장만 실패했다. 예외로 올리면 쓰기까지 되돌려지므로 409 본문을 직접 돌려준다.
+                return problem_body(request, "EDIT_LEASE_LOST")
+            return 200, {"updated_at": iso(draft.updated_at), "lease": {"expires_at": iso(expires_at)}}
+
+        return run_idempotent(
+            request,
+            key=key,
+            membership=self.membership,
+            operation="documents.draft_put",
+            target_key=str(document_id),
+            canonical={
+                "draft_id": str(data["draft_id"]),
+                "base_version_id": str(data["base_version_id"]) if data["base_version_id"] else None,
+                "lease_token": str(data["lease_token"]),
+                "schema_version": data["schema_version"],
+                "content": data["content"],
+            },
+            work=work,
+        )
+
+
+class ConflictCopyRead(DocumentApiView):
+    """GET documents/{id}/conflict-copy/: 내 충돌 사본 읽기(없으면 404)."""
+
+    def get(self, request, org_id, document_id):
+        authority = self.authority()
+        folder_services.require_manage(authority)
+        return Response(draft_body(services.read_draft(authority, self.path_id(document_id), DraftKind.CONFLICT_COPY)))

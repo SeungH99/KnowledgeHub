@@ -6,7 +6,10 @@
 """
 
 from django.conf import settings
-from django.db.models import Max
+from django.utils import timezone
+from rest_framework.exceptions import NotFound
+
+from config.api_exceptions import ProblemError
 
 from library.documents.models import DocumentVersion
 from library.editing import access, leases, source
@@ -42,6 +45,36 @@ def new_draft(document, user_id, latest, content):
         kind=DraftKind.DRAFT,
         schema_version=settings.EDITOR_SOURCE_SCHEMA_VERSION,
     )
+
+
+def autosave(authority, document_id, *, draft_id, base_version_id, lease_token, schema_version, content):
+    """자동 저장(`PUT draft/`). 내 일반 임시 저장만 고치고 새 버전은 만들지 않는다. 돌려주는 값은 (임시 저장, 연장된 만료 시각 또는 None)이다.
+
+    순서: 접근 판정(404)과 상태(409) -> 내용 검증(422, 413) -> 임대 연장 UPDATE(5번) -> 내 임시 저장 FOR UPDATE(6번) ->
+    `draft_id`와 `base_version_id` 대조(다르면 늦게 온 옛 탭이라 VERSION_CONFLICT) -> 쓰기. Document는 잠그지 않는다.
+    임대 연장이 0행이면(다른 사람이 편집 중이거나 임대를 잃음) 만료 시각은 None이고, 임시 저장본은 쓴 그대로 남긴다(호출하는 쪽이 EDIT_LEASE_LOST로 답한다).
+    """
+    document = access.get_editable_document(authority, document_id)
+    access.require_editable_state(document)
+    source.validate_content(document, schema_version, content)
+    expires_at = leases.extend(document.id, authority.user_id, lease_token)
+    draft = my_draft(document.id, authority.user_id, lock=True)
+    if draft is None or draft.id != draft_id or draft.base_version_id != base_version_id:
+        raise ProblemError("VERSION_CONFLICT")
+    draft.content = content
+    draft.schema_version = schema_version
+    draft.updated_at = timezone.now()
+    draft.save(update_fields=["content", "schema_version", "updated_at"])
+    return draft, expires_at
+
+
+def read_draft(authority, document_id, kind=DraftKind.DRAFT):
+    """내 임시 저장 또는 충돌 사본을 읽는다. 읽을 때마다 관리 범위 AND 열람 ACL을 판정한다. 없으면 404다."""
+    document = access.get_editable_document(authority, document_id)
+    draft = my_draft(document.id, authority.user_id, kind)
+    if draft is None:
+        raise NotFound()
+    return draft
 
 
 def start_editing(authority, document_id):
