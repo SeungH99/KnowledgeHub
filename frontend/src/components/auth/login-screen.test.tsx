@@ -230,6 +230,17 @@ describe("KH-S01 failures (화면정의서 KH-S01 문구)", () => {
     expect(screen.queryByText("로그인하지 못했습니다.")).toBeNull();
   });
 
+  it("a CSRF rejection is not blamed on the password either", async () => {
+    loginAnswer = () => problem(403, "CSRF_FAILED");
+    const user = userEvent.setup();
+    await renderLogin();
+
+    await submit(user);
+
+    expect(await screen.findByText("서버에 연결하지 못했습니다.")).toBeTruthy();
+    expect(screen.queryByText("로그인하지 못했습니다.")).toBeNull();
+  });
+
   it("too many attempts: asks to wait", async () => {
     loginAnswer = () => problem(429, "RATE_LIMITED");
     const user = userEvent.setup();
