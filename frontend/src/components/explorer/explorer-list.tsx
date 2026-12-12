@@ -153,7 +153,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
             <li key={`${row.kind}:${row.id}`} data-row-id={row.id} tabIndex={-1} className="flex min-h-touch-target items-start gap-space-sm border-b border-border py-space-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
               <div className="flex min-w-0 flex-1 items-start gap-space-sm">
                 <span className="flex min-h-touch-target items-center">{folder ? <Icon name="folder" /> : <FormatIcon format={iconKey(document?.format ?? "txt")} />}</span>
-                <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-space-xs">
+                <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                   {nameBlock(row, folder, document, "flex min-h-touch-target flex-1 items-center py-0")}
                   {document?.editing_by ? <span className="text-caption text-text-muted">{`${document.editing_by.display_name} 편집 중`}</span> : null}
                   {document && admin ? <StatusLines document={document} /> : null}
