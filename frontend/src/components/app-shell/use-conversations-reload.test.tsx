@@ -59,6 +59,42 @@ describe("useConversations reload, remove, enabled (질의 화면이 목록을 �
     expect(result.current.items.map((entry) => entry.id)).toEqual(["c2"]);
   });
 
+  it("ignores an older response that arrives after a newer reload (the new conversation must not vanish)", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((resolve) => {
+      calls.push(url);
+      resolvers.push(resolve);
+    })));
+    const { result } = renderHook(() => useConversations(A, "7"));
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+
+    act(() => result.current.reload());
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+    await act(async () => resolvers[1](json({ results: [item("c2", "새 대화"), item("c1", "첫 대화")], next: null })));
+    await act(async () => resolvers[0](json({ results: [item("c1", "첫 대화")], next: null })));
+
+    expect(result.current.items.map((entry) => entry.id)).toEqual(["c2", "c1"]);
+  });
+
+  it("ignores a late reload response after a retry has started a newer read", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((resolve) => {
+      calls.push(url);
+      resolvers.push(resolve);
+    })));
+    const { result } = renderHook(() => useConversations(A, "7"));
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    act(() => result.current.reload());
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+
+    act(() => result.current.retry());
+    await waitFor(() => expect(resolvers).toHaveLength(3));
+    await act(async () => resolvers[2](json({ results: [item("c3", "최신")], next: null })));
+    await act(async () => resolvers[1](json({ results: [item("c1", "낡은 것")], next: null })));
+
+    expect(result.current.items.map((entry) => entry.id)).toEqual(["c3"]);
+  });
+
   it("does not read the list when it is turned off (another owner already reads it)", async () => {
     renderHook(() => useConversations(A, "7", { enabled: false }));
     await act(async () => undefined);

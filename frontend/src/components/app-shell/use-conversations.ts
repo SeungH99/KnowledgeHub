@@ -27,39 +27,39 @@ export function useConversations(orgId: string, userId: string, options: { enabl
   const enabled = options.enabled ?? true;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const reloadController = useRef<AbortController | null>(null);
+  // 읽기는 처음 읽기, 다시 시도, reload 모두 이 하나의 요청만 살아 있다. 새 읽기가 시작되면 앞의 것을 중단하고 그 응답은 버린다
+  // (느린 앞 응답이 새 대화를 빠뜨린 목록으로 덮어쓰지 못하게).
+  const current = useRef<AbortController | null>(null);
+
+  const load = useCallback(
+    (silent: boolean) => {
+      current.current?.abort();
+      const controller = new AbortController();
+      current.current = controller;
+      fetchConversations(orgId, controller.signal)
+        .then((page) => {
+          if (!controller.signal.aborted) setLoaded({ orgId, userId, status: "ready", items: page.results });
+        })
+        .catch(() => {
+          // 중단은 오류가 아니다. 조용한 갱신(reload)이 실패하면 지금 목록을 그대로 둔다.
+          if (!controller.signal.aborted && !silent) setLoaded({ orgId, userId, status: "error", items: [] });
+        });
+    },
+    [orgId, userId],
+  );
 
   useEffect(() => {
     if (!enabled) return;
-    const controller = new AbortController();
-    fetchConversations(orgId, controller.signal)
-      .then((page) => {
-        if (!controller.signal.aborted) setLoaded({ orgId, userId, status: "ready", items: page.results });
-      })
-      .catch(() => {
-        // 중단은 오류가 아니다. 새 조직이나 다시 시도가 이미 새 요청을 냈다.
-        if (!controller.signal.aborted) setLoaded({ orgId, userId, status: "error", items: [] });
-      });
-    return () => controller.abort();
-  }, [orgId, userId, attempt, enabled]);
+    load(false);
+    return () => current.current?.abort();
+  }, [load, attempt, enabled]);
 
   const retry = useCallback(() => {
     setLoaded(null);
     setAttempt((value) => value + 1);
   }, []);
 
-  const reload = useCallback(() => {
-    reloadController.current?.abort();
-    const controller = new AbortController();
-    reloadController.current = controller;
-    fetchConversations(orgId, controller.signal)
-      .then((page) => {
-        if (!controller.signal.aborted) setLoaded({ orgId, userId, status: "ready", items: page.results });
-      })
-      .catch(() => undefined);
-  }, [orgId, userId]);
-
-  useEffect(() => () => reloadController.current?.abort(), [orgId, userId]);
+  const reload = useCallback(() => load(true), [load]);
 
   const remove = useCallback((id: string) => {
     setLoaded((previous) => (previous ? { ...previous, items: previous.items.filter((item) => item.id !== id) } : previous));
