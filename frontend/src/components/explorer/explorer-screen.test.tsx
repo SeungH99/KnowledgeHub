@@ -424,13 +424,13 @@ describe("roles (KH01 on screen)", () => {
     expect(screen.queryByRole("button", { name: "새로 만들기" })).toBeNull();
   });
 
-  it("an admin does not get a detail link or actions on a document outside their management scope", async () => {
+  it("an admin gets no detail link (KH-S05) or actions on a document outside their management scope, only the read-only document screen", async () => {
     server.documents = [{ id: "x", title: "남의 문서.md", format: "md", folder_id: "root", updated_at: "2026-12-01T00:00:00Z", can_manage: false } as never];
     server.role = "ADMIN";
     mount("ADMIN", "DEPARTMENT");
     await ready();
     const row = await screen.findByRole("row", { name: /남의 문서/ });
-    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).getByRole("link").getAttribute("href")).toBe(`/o/${ORG}/view/x`);
     expect(within(row).queryByRole("button")).toBeNull();
   });
 });

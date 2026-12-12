@@ -45,3 +45,24 @@ export function locatorsFromParams(params: URLSearchParams | null): Locator[] {
   }
   return found;
 }
+
+/** 위치 한 줄(백엔드 `label()`과 같다). 모르는 모양이면 null. 열람 화면 머리의 "v3 · 2쪽"에 쓴다. */
+export function locatorLabel(locator: unknown): string | null {
+  if (!isLocator(locator)) return null;
+  if (locator.kind === "page") {
+    const page = locatorPage(locator);
+    return page === null ? null : `${page}쪽`;
+  }
+  if (locator.kind === "heading") {
+    const path = locator.path;
+    return Array.isArray(path) && path.length > 0 && path.every((item) => typeof item === "string" && item) ? path.join(" > ") : null;
+  }
+  if (locator.kind === "sheet_range") return typeof locator.sheet === "string" && typeof locator.range === "string" ? `${locator.sheet} ${locator.range}` : null;
+  if (locator.kind === "slide") return typeof locator.slide === "number" ? `슬라이드 ${locator.slide}` : null;
+  if (locator.kind === "line") {
+    const { start, end } = locator;
+    if (typeof start !== "number" || typeof end !== "number") return null;
+    return start === end ? `${start}줄` : `${start}~${end}줄`;
+  }
+  return null;
+}

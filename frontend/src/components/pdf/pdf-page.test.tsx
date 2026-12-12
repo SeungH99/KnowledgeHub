@@ -45,6 +45,13 @@ describe("PdfPage (pdf.js 한 쪽 + 근거 강조)", () => {
     expect(mark.style.width).toBe("122px");
   });
 
+  it("announces a finished page only after the highlight is in the DOM, so the caller can scroll to it", async () => {
+    let seen: number | null = null;
+    render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} highlights={[{ x0: 56, y0: 100, x1: 300, y1: 140 }]} onRendered={() => (seen = document.querySelectorAll("[data-testid='pdf-highlight']").length)} />);
+
+    await waitFor(() => expect(seen).toBe(1));
+  });
+
   it("reports a refused range request (404) as a refusal and anything else as a failure", async () => {
     const onRefused = vi.fn();
     const onFailed = vi.fn();

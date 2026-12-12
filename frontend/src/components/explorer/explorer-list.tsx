@@ -10,7 +10,7 @@ import { FORMAT_ICON_NAMES, FormatIcon, Icon, type FormatIconKey } from "@/compo
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DocumentItem, FolderItem } from "@/lib/api/library";
 import { FillButton } from "@/components/upload/fill-button";
-import { documentPath } from "@/lib/routes";
+import { documentPath, viewPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { copy } from "./copy";
 import { useFolderMenu } from "./folder-menu";
@@ -196,6 +196,14 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
     if (document?.can_manage === true) {
       return (
         <Link href={documentPath(explorer.orgId, document.id)} className={cn("break-words text-left text-body text-primary underline underline-offset-2", openClass)}>
+          <span data-name>{row.name}</span>
+        </Link>
+      );
+    }
+    // 관리할 수 없는 문서(MEMBER·DEMO, 관리 범위 밖 문서)는 열람 전용 문서 화면(KH-S10)으로 연다. 판정은 서버가 요청마다 한다.
+    if (document) {
+      return (
+        <Link href={viewPath(explorer.orgId, document.id)} className={cn("break-words text-left text-body text-primary underline underline-offset-2", openClass)}>
           <span data-name>{row.name}</span>
         </Link>
       );

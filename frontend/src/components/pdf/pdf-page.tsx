@@ -57,7 +57,6 @@ export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabe
       (result) => {
         if (controller.signal.aborted) return;
         setRendered(result);
-        latest.current.onRendered?.(result);
       },
       (error: unknown) => {
         // 쪽을 바꾸거나 닫아 취소한 그리기는 실패가 아니다.
@@ -68,6 +67,11 @@ export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabe
     );
     return () => controller.abort();
   }, [doc, pageNumber, width]);
+
+  // 강조가 DOM에 들어간 뒤에 알린다(받는 쪽이 강조로 스크롤한다).
+  useEffect(() => {
+    if (rendered) latest.current.onRendered?.(rendered);
+  }, [rendered]);
 
   return (
     <div ref={box} role="group" aria-label={label} className="w-full overflow-hidden rounded-sm border border-border bg-white">

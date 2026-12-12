@@ -10,9 +10,10 @@ import ConversationPage from "./ask/[conversationId]/page";
 import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { UploadProvider } from "@/components/upload/use-uploads";
 import DocumentsPage from "./documents/page";
+import ViewPage from "./view/[documentId]/page";
 
 let pathname = "";
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => pathname }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => pathname, useParams: () => ({ documentId: "d-9" }) }));
 afterEach(() => vi.unstubAllGlobals());
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => <a href={href} {...props}>{children}</a>,
@@ -104,5 +105,22 @@ describe("KH-S07 자리와 공통 상태(역할 제한, 시연 차단)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "체험 계정에서는 관리 화면을 사용할 수 없습니다." })).toBeTruthy();
     expect(screen.getByText("질의 화면에서 질문해 보세요. 문서 권한 판정 결과는 평가 리포트에서 볼 수 있습니다.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "질의로 돌아가기" })).toBeTruthy();
+  });
+});
+
+describe("KH-S10 열람 전용 문서 화면 주소", () => {
+  it.each(["ADMIN", "MEMBER", "DEMO"] as const)("opens /view/{documentId} for a %s and asks the view endpoint for that document", async (role) => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        asked.push(url);
+        return new Response(JSON.stringify({ code: "NOT_FOUND", status: 404 }), { status: 404, headers: { "Content-Type": "application/problem+json" } });
+      }),
+    );
+    inOrg(role, <ViewPage />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "요청한 문서를 열 수 없습니다." })).toBeTruthy();
+    expect(asked).toEqual([`/api/v1/organizations/${ORG}/documents/d-9/view/`]);
   });
 });

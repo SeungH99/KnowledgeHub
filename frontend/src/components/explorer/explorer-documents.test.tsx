@@ -73,22 +73,22 @@ describe("document rows for an admin (DR32, DR48)", () => {
     expect(push).toHaveBeenCalledWith(`/o/${ORG}/documents/d1`);
   });
 
-  it("gives a document the admin cannot manage no link and no menu, and shows only its name and date", async () => {
+  it("opens a document the admin cannot manage in the read-only document screen (KH-S10), with no actions menu", async () => {
     server.documents.push({ id: "ro", title: "공유 안내.md", format: "md", folder_id: "purchase", updated_at: "2026-12-09T00:00:00Z", can_manage: false });
     mount();
     await openPurchase();
 
     const row = rowOf("공유 안내.md");
-    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).getByRole("link", { name: "공유 안내.md" }).getAttribute("href")).toBe(`/o/${ORG}/view/ro`);
     expect(within(row).queryByRole("button")).toBeNull();
   });
 
-  it("gives a MEMBER bare document rows: no link, no menu, no fill button", async () => {
+  it("gives a MEMBER rows that open the read-only document screen: a link, no menu, no fill button", async () => {
     mount("MEMBER");
     await openFolder();
     await screen.findByText("구매 승인 절차.pdf");
     const row = rowOf("구매 승인 절차.pdf");
-    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).getByRole("link", { name: "구매 승인 절차.pdf" }).getAttribute("href")).toBe(`/o/${ORG}/view/d1`);
     expect(within(row).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /파일 채우기/ })).toBeNull();
   });
