@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Role, Session } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
+import { clearFolderCache } from "@/lib/api/folder-cache";
 import { findFolderChain } from "@/lib/api/folder-path";
 import { fetchFolders, type FolderItem } from "@/lib/api/library";
 import { fetchConversation, fetchSeedQuestions, streamQuery, type QueryEvent, type QueryRequest, type QueryResult, type SeedQuestion, type StageKey } from "@/lib/api/queries";
@@ -33,6 +34,8 @@ type Opening = "idle" | "loading" | "error" | "missing";
 
 export type AskApi = {
   orgId: string;
+  /** 지금 로그인한 사용자. 바뀌면(체험 계정 전환, 다른 사용자로 로그인) 앞 계정의 대화·초안·범위·폴더를 모두 버린다. */
+  userId: string;
   isAdmin: boolean;
   /** 공개 시연 계정(체험 계정)이면 안내 띠를 보인다(DR14). */
   isDemo: boolean;
@@ -267,7 +270,16 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
       if (!ctl.signal.aborted) setFolders(top);
     })().catch(() => undefined);
     return () => ctl.abort();
-  }, [orgId, isAskRoute]);
+  }, [orgId, userId, isAskRoute]);
+
+  // 같은 조직 안에서 계정이 바뀌면 앞 계정의 대화, 초안, 범위와 폴더 기억을 버린다(앞 계정이 본 폴더 이름이 새 계정에게 보이지 않게).
+  const lastUser = useRef(userId);
+  useEffect(() => {
+    if (lastUser.current === userId) return;
+    lastUser.current = userId;
+    clearFolderCache(orgId);
+    resetAll();
+  }, [userId, orgId, resetAll]);
 
   // 탐색기의 [이 폴더에 질문]이 `?folder=`로 보낸다. 이름은 폴더 사슬에서 읽고, 지금 볼 수 없는 폴더면 무시한다(ID를 보이지 않는다).
   const appliedFolder = useRef<string | null>(null);
@@ -500,6 +512,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
   const api = useMemo<AskApi>(
     () => ({
       orgId,
+      userId,
       isAdmin: role === "ADMIN",
       isDemo: role === "DEMO",
       turns,
@@ -549,7 +562,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
       headingFocus,
       composerFocus,
     }),
-    [orgId, role, turns, title, opening, locked, draft, inputError, scope, pickerOpen, seeds, seedsFailed, folders, noDocuments, polite, alertText, submit, chooseSeed, chooseFolder, retry, widen, refreshConversation, routeId, resetAll, openConversation, onOpenCitation, sessionDialogOpen, signedIn, headingFocus, composerFocus],
+    [orgId, userId, role, turns, title, opening, locked, draft, inputError, scope, pickerOpen, seeds, seedsFailed, folders, noDocuments, polite, alertText, submit, chooseSeed, chooseFolder, retry, widen, refreshConversation, routeId, resetAll, openConversation, onOpenCitation, sessionDialogOpen, signedIn, headingFocus, composerFocus],
   );
 
   return <AskContext.Provider value={api}>{children}</AskContext.Provider>;

@@ -702,6 +702,60 @@ describe("다시 연 대화 (DR1-2, DR42, 세부 확정 4)", () => {
   });
 });
 
+describe("계정이 바뀔 때 (체험 계정 전환, 다른 사용자로 로그인)", () => {
+  const NEW_FOLDERS = [
+    { id: "root", parent_id: null, name: "한빛유통", has_children: true },
+    { id: "f-hanbit", parent_id: "root", name: "한빛 공통 규정", has_children: false },
+  ];
+
+  it("drops the previous account's folder chips, example questions, draft and scope and reads the new account's", async () => {
+    const { rerenderAsk } = mountAsk({ userId: "7" });
+    await userEvent.click(within(await screen.findByRole("group", { name: "볼 수 있는 폴더" })).getByRole("button", { name: "경비" }));
+    await userEvent.type(field(), "쓰다 만 질문");
+    expect(screen.getByRole("button", { name: "범위: 경비" })).toBeTruthy();
+
+    server.folders = NEW_FOLDERS;
+    server.seeds = [{ id: "n1", text: "한빛 새 예시 질문" }];
+    rerenderAsk({ userId: "8" });
+
+    const chips = await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+    expect(within(chips).getAllByRole("button").map((button) => button.textContent)).toEqual(["한빛 공통 규정"]);
+    expect(await screen.findByRole("button", { name: "한빛 새 예시 질문" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("구매 규정");
+    expect(document.body.textContent).not.toContain("경비");
+    expect(field().value).toBe("");
+    expect(screen.getByRole("button", { name: "범위: 볼 수 있는 모든 문서" })).toBeTruthy();
+  });
+
+  it("does not show the previous account's folders in the scope picker either", async () => {
+    const { rerenderAsk } = mountAsk({ userId: "7" });
+    await userEvent.click(await screen.findByRole("button", { name: "범위: 볼 수 있는 모든 문서" }));
+    await screen.findByText("구매 규정", { selector: "[role=treeitem] span" });
+    await userEvent.click(screen.getByRole("button", { name: "취소" }));
+
+    server.folders = NEW_FOLDERS;
+    rerenderAsk({ userId: "8" });
+    await userEvent.click(await screen.findByRole("button", { name: "범위: 볼 수 있는 모든 문서" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "질문 범위 고르기" });
+    expect(await within(dialog).findByText("한빛 공통 규정")).toBeTruthy();
+    expect(within(dialog).queryByText("구매 규정")).toBeNull();
+  });
+
+  it("clears a conversation that belonged to the previous account", async () => {
+    server.query = () => completeStream(newTurn(), sse("result", ANSWERED));
+    const { rerenderAsk } = mountAsk({ userId: "7" });
+    await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+    await ask("첫 질문");
+    await screen.findByText("발주 전에 팀장 승인이 필요합니다.");
+
+    rerenderAsk({ userId: "8" });
+
+    await waitFor(() => expect(screen.queryByText("발주 전에 팀장 승인이 필요합니다.")).toBeNull());
+    expect(screen.queryByRole("heading", { name: "첫 질문" })).toBeNull();
+  });
+});
+
 describe("React StrictMode (next dev는 효과를 두 번 돌린다)", () => {
   it("opens /ask/{id} directly and leaves the skeleton", async () => {
     nav.pathname = `/o/${ORG}/ask/c1`;

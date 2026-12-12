@@ -23,7 +23,7 @@ export function AskScreen() {
   const search = useSearchParams()?.toString() ?? "";
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const picker = useFolderPickerStore(ask.orgId, ask.pickerOpen);
+  const picker = useFolderPickerStore(ask.orgId, ask.pickerOpen, ask.userId);
 
   // 대화를 열면 제목으로, [새 대화]로 돌아오거나 예시 질문·폴더 칩을 고르면 입력창으로 포커스를 옮긴다.
   useEffect(() => {

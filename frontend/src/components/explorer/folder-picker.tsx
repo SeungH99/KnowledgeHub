@@ -14,12 +14,14 @@ import { FolderTree } from "./folder-tree";
 // 창 자체는 폴더 저장소(folder-store.ts)를 받아 그리기만 하고, 질의 화면처럼 탐색기 밖에서는 useFolderPickerStore가 저장소를 채운다.
 
 /** 탐색기 밖에서 쓰는 폴더 저장소. 창이 처음 열릴 때 조직 루트 폴더와 그 자식을 읽고, 폴더를 펼칠 때 자식을 읽는다. 서버가 준 폴더만 담는다. */
-export function useFolderPickerStore(orgId: string, active: boolean) {
+export function useFolderPickerStore(orgId: string, active: boolean, account = "") {
+  // 폴더 가시성은 사용자마다 다르다. 같은 조직 안에서 계정이 바뀌면(체험 계정 전환, 다른 사용자로 로그인) 앞 계정의 폴더 이름을 버린다.
+  const cacheKey = `${orgId}:${account}`;
   const [store, dispatch] = useReducer(folderStoreReducer, emptyStore);
   const storeRef = useRef(store);
   storeRef.current = store;
   const generation = useRef(0);
-  const loadedOrg = useRef<string | null>(null);
+  const loadedKey = useRef<string | null>(null);
   const loading = useRef(new Set<string>());
 
   const ensureChildren = useCallback(
@@ -43,7 +45,7 @@ export function useFolderPickerStore(orgId: string, active: boolean) {
 
   const loadRoot = useCallback(async () => {
     const mine = (generation.current += 1);
-    loadedOrg.current = orgId;
+    loadedKey.current = cacheKey;
     loading.current.clear();
     dispatch({ type: "rootLoading" });
     try {
@@ -56,23 +58,24 @@ export function useFolderPickerStore(orgId: string, active: boolean) {
       }
     } catch {
       if (mine === generation.current) {
-        loadedOrg.current = null; // 다음에 열 때 다시 읽는다
+        loadedKey.current = null; // 다음에 열 때 다시 읽는다
         dispatch({ type: "rootFailed" });
       }
     }
-  }, [orgId, ensureChildren]);
+  }, [orgId, cacheKey, ensureChildren]);
 
   useEffect(() => {
-    if (active && loadedOrg.current !== orgId) void loadRoot();
-  }, [active, orgId, loadRoot]);
+    if (active && loadedKey.current !== cacheKey) void loadRoot();
+  }, [active, cacheKey, loadRoot]);
 
-  // 조직이 바뀌면 이전 조직의 폴더를 모두 버리고 늦게 도착한 응답을 무시한다.
+  // 조직이나 계정이 바뀌면 이전 폴더를 모두 버리고 늦게 도착한 응답을 무시한다.
   useEffect(
     () => () => {
       generation.current += 1;
-      loadedOrg.current = null;
+      loadedKey.current = null;
+      dispatch({ type: "reset" });
     },
-    [orgId],
+    [cacheKey],
   );
 
   return { store, ensureChildren: (id: string) => void ensureChildren(id), retryChildren: (id: string) => void ensureChildren(id), retryRoot: () => void loadRoot() };
