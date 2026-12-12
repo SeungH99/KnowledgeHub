@@ -73,7 +73,8 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
     );
   }
 
-  const variant = pathname.startsWith(`/o/${orgId}/documents`) ? "explorer" : "chat";
+  // 탐색기 틀(레일 + 트리)은 문서 목록(/documents)만 쓴다. 문서 상세(/documents/{id})는 질의 화면과 같은 사이드바 배치다(SB-KH-S05).
+  const variant = pathname.replace(/\/+$/, "") === `/o/${orgId}/documents` ? "explorer" : "chat";
 
   const shellProps = {
     session,
