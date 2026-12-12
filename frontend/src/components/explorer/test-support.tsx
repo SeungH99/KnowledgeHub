@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { resetCsrfToken } from "@/lib/api/client";
 import { installFakeXhr } from "@/lib/api/fake-xhr";
+import { clearFolderCache } from "@/lib/api/folder-cache";
 import type { DocumentItem, FolderItem, FormatItem } from "@/lib/api/library";
 import { UploadState, handleUploadRoutes } from "./test-support-upload";
 
@@ -141,6 +142,7 @@ export class FakeServer {
 
   install() {
     resetCsrfToken();
+    clearFolderCache();
     installFakeXhr(async (call) => {
       const held = this.holds.find((item) => item.method === call.method && call.url.includes(item.includes));
       if (held) await held.gate;

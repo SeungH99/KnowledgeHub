@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Organization, Session } from "@/lib/api/auth";
@@ -22,8 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function mount(strict = false) {
-  server.install();
+function mount(strict = false, install = true) {
+  if (install) server.install();
   const org: Organization = { id: ORG, name: "새봄유통", role: "ADMIN", admin_scope: "ORG_ALL" };
   const session: Session = { user_id: "7", user: { display_name: "김서연" }, organizations: [org] };
   const tree = (
@@ -75,5 +76,21 @@ describe("opening a folder from the address (?folder=, used by the detail screen
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("opens a folder whose parents it has just read (answered from memory) with the parents expanded in a tree that has their children", async () => {
+    query = "";
+    const first = mount();
+    (await screen.findByRole("treeitem", { name: "구매 규정" })).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await screen.findByRole("treeitem", { name: "승인 절차" });
+    first.unmount();
+
+    query = "folder=approval";
+    mount(false, false);
+
+    await screen.findByRole("heading", { level: 1, name: "승인 절차" });
+    expect((await screen.findByRole("treeitem", { name: "승인 절차" })).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("treeitem", { name: "구매 규정" }).getAttribute("aria-expanded")).toBe("true");
   });
 });

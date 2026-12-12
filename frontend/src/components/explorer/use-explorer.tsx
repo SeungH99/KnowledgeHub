@@ -176,16 +176,24 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       // 문서 상세에서 돌아오거나 문서를 지운 뒤에는 포커스를 폴더 이름 제목에 둔다(DR28).
       focusRow("heading", "title");
     };
-    findFolderChain(orgId, folderParam, controller.signal).then((found) => {
+    (async () => {
+      const found = await findFolderChain(orgId, folderParam, controller.signal);
       // 취소된 찾기(효과 정리, StrictMode, 화면 이탈)는 끝난 것이 아니다. 파라미터를 지우지 않고 다음 실행에 맡긴다.
       if (controller.signal.aborted || mine !== generation.current) return;
       if (found) {
         for (const [parentId, folders] of found.childrenByParent) dispatch({ type: "childrenLoaded", parentId, folders });
+        // 기억에서 답한 사슬은 형제 목록을 들고 있지 않다. 사슬을 따라 위에서 아래로 자식 폴더만 읽는다(깊이만큼의 요청).
+        for (const ancestor of found.chain.slice(0, -1)) {
+          if (found.childrenByParent.has(ancestor.id)) continue;
+          const folders = await fetchFolders(orgId, ancestor.id, controller.signal);
+          if (controller.signal.aborted || mine !== generation.current) return;
+          dispatch({ type: "childrenLoaded", parentId: ancestor.id, folders });
+        }
         setExpanded((previous) => new Set([...previous, ...found.chain.map((folder) => folder.id)]));
         setCurrentId(found.chain[found.chain.length - 1].id);
       }
       done();
-    }, () => {
+    })().catch(() => {
       if (!controller.signal.aborted) done();
     });
     return () => controller.abort();
