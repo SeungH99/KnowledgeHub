@@ -40,6 +40,8 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
+  /** 추가 요청 머리(쓰기 요청의 Idempotency-Key). CSRF 재시도 때도 그대로 다시 보낸다. */
+  headers?: Record<string, string>;
   /** 이 요청의 401은 예상한 답이다(로그인 실패, 세션 확인). 세션 만료 알림을 내지 않는다. */
   expectUnauthorized?: boolean;
 };
@@ -91,7 +93,7 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
   const unsafe = method !== "GET";
 
   for (let attempt = 0; ; attempt += 1) {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", ...options.headers };
     if (unsafe) headers["X-CSRFToken"] = await ensureCsrfToken();
     let body: string | undefined;
     if (options.body !== undefined) {

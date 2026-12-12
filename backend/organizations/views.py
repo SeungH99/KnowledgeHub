@@ -14,8 +14,20 @@ from rest_framework.views import APIView
 
 from config.problems import problem_response
 from config.throttles import DemoLoginThrottle, LoginThrottle
-from organizations.models import DemoVisit, Membership, Role, User
+from organizations.models import AdminScope, DemoVisit, Membership, Role, ScopeType, User
 from organizations.serializers import DemoLoginSerializer, LoginSerializer
+
+
+def admin_scopes(user):
+    """ADMIN 멤버십별 관리 범위 한 줄. ORG_ALL이 하나라도 있으면 ORG_ALL, DEPARTMENT뿐이면 DEPARTMENT, 범위 행이 없으면 None이다.
+
+    화면이 서버가 거절할 폴더 동작(옮기기·지우기·남의 폴더 이름 바꾸기)을 보이지 않게 하려는 값이다. 판정은 서버가 요청마다 다시 한다.
+    """
+    result = {}
+    for org_id, scope_type in AdminScope.objects.filter(user=user).values_list("org_id", "scope_type"):
+        if result.get(org_id) != ScopeType.ORG_ALL:
+            result[org_id] = scope_type
+    return result
 
 
 def organization_projection(user):
@@ -25,11 +37,15 @@ def organization_projection(user):
         .order_by("org_id")
         .values_list("org_id", "org__name", "role")
     )
-    # user_id는 User.id(bigint)를 문자열로 직렬화한다(API 명세서 1절).
+    scopes = admin_scopes(user)
+    # user_id는 User.id(bigint)를 문자열로 직렬화한다(API 명세서 1절). admin_scope는 ADMIN에게만 값이 있다.
     return {
         "user_id": str(user.id),
         "user": {"display_name": user.get_full_name() or user.username},
-        "organizations": [{"id": org_id, "name": name, "role": role} for org_id, name, role in memberships],
+        "organizations": [
+            {"id": org_id, "name": name, "role": role, "admin_scope": scopes.get(org_id) if role == Role.ADMIN else None}
+            for org_id, name, role in memberships
+        ],
     }
 
 
