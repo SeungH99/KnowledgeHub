@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api/auth";
-import { accessCheckPath, askPath, documentsPath, landingPath, loginPath, safeNext } from "./routes";
+import { accessCheckPath, askPath, documentsPath, landingPath, loginPath, safeNext, viewPath } from "./routes";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -67,5 +67,19 @@ describe("askInFolderPath", () => {
   it("opens the ask screen with the folder id in the query", async () => {
     const { askInFolderPath } = await import("./routes");
     expect(askInFolderPath("o1", "f1")).toBe("/o/o1/ask?folder=f1");
+  });
+});
+
+describe("viewPath (KH-S10 열람 전용 문서 화면)", () => {
+  it("is /o/{orgId}/view/{documentId} without a query when nothing is cited", () => {
+    expect(viewPath(A, B)).toBe(`/o/${A}/view/${B}`);
+  });
+
+  it("carries the cited version and every cited location as the query", () => {
+    const url = viewPath(A, B, { versionId: "v-1", locators: [{ kind: "page", page: 2, para: 1 }, { kind: "line", start: 1, end: 2 }] });
+    const params = new URL(url, "http://x").searchParams;
+    expect(url.startsWith(`/o/${A}/view/${B}?`)).toBe(true);
+    expect(params.get("version_id")).toBe("v-1");
+    expect(params.getAll("loc").map((raw) => JSON.parse(raw))).toEqual([{ kind: "page", page: 2, para: 1 }, { kind: "line", start: 1, end: 2 }]);
   });
 });

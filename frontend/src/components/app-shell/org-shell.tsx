@@ -11,7 +11,9 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { ExplorerFrame } from "@/components/explorer/explorer-frame";
 import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { UploadSessionProvider } from "@/components/upload/upload-session";
-import { AskProvider, useAsk } from "@/components/ask/use-ask";
+import { useAsk } from "@/components/ask/use-ask";
+import { SourcePanelHost } from "@/components/source/source-host";
+import { SourceAskProvider } from "@/components/source/source-ask";
 import { AppShell, type AppShellProps } from "./app-shell";
 import { useConversations } from "./use-conversations";
 
@@ -25,11 +27,11 @@ function ChatFrame({ children, ...shellProps }: ShellProps & { children: ReactNo
   const { org, session } = shellProps;
   const conversations = useConversations(org.id, session.user_id);
   return (
-    <AskProvider orgId={org.id} userId={session.user_id} role={org.role} conversations={conversations}>
+    <SourceAskProvider orgId={org.id} userId={session.user_id} role={org.role} conversations={conversations}>
       <ChatShell {...shellProps} conversations={conversations}>
         {children}
       </ChatShell>
-    </AskProvider>
+    </SourceAskProvider>
   );
 }
 
@@ -42,6 +44,8 @@ function ChatShell({ children, conversations, ...shellProps }: ShellProps & { co
       variant="chat"
       topbarTitle={ask.title ?? undefined}
       conversations={conversations}
+      // 출처 패널(KH-S06): 질의 화면 주소의 `source`가 가리키는 인용을 본문 오른쪽에 연다. 그 밖의 화면에서는 아무것도 그리지 않는다.
+      aside={<SourcePanelHost />}
       // 열려 있던 대화를 지우면 새 대화로 옮긴다. 다른 대화를 지웠으면 화면은 그대로다.
       onConversationDeleted={(id) => {
         if (ask.conversationId === id) router.push(askPath(shellProps.org.id));

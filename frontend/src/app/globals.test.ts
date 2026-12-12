@@ -85,3 +85,12 @@ describe("self-hosted fonts (next/font) stay behind the DS family names", () => 
     expect(build("font-mono")).toContain('--font-mono: D2Coding, "Noto Sans KR", monospace');
   });
 });
+
+describe("evidence fade (DESIGN.md Motion: the one authored moment, 200ms)", () => {
+  it("fades the cited passage in over 200ms on the ease-out curve and respects reduced motion", () => {
+    const css = build("animate-evidence-in");
+
+    expect(css).toContain("--animate-evidence-in: evidence-fade 200ms cubic-bezier(0.16, 1, 0.3, 1)");
+    expect(css).toContain("@keyframes evidence-fade");
+  });
+});

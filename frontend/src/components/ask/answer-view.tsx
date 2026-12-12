@@ -4,11 +4,18 @@ import { useId, useState } from "react";
 import type { CitationItem, QueryResult } from "@/lib/api/queries";
 import { CitationMarker } from "@/components/ui/citation-marker";
 import { Icon } from "@/components/ui/icon";
+import { useSourceStatus } from "@/components/source/source-status";
 import { citationNumbers } from "./ask-model";
 import { askCopy } from "./copy";
 
 /** 번호 표식이나 출처 목록 항목을 눌렀다. 출처·원문 패널(KH-S06)은 이 한 곳에 붙는다(이슈 15에서는 아무 일도 하지 않는다). */
-export type CitationTarget = { citation: CitationItem; number: number; trigger: HTMLElement | null };
+export type CitationTarget = {
+  citation: CitationItem;
+  number: number;
+  /** 이 인용이 든 턴의 서버 ID(패널 주소 `source={turnId}.{citationId}`). 서버가 턴을 알리기 전이면 null. */
+  turnId: string | null;
+  trigger: HTMLElement | null;
+};
 export type OpenCitation = (target: CitationTarget) => void;
 
 const PREVIEW_CHARS = 90;
@@ -20,7 +27,7 @@ function formatDecidedAt(iso: string): string {
 }
 
 /** 표식 위에 마우스를 올리거나 키보드로 초점이 가면 뜨는 미리보기(DR2). 터치에서는 마우스 포인터가 아니라 뜨지 않고 바로 패널로 간다. 층 50. Esc로 닫힌다. */
-function MarkerWithPreview({ citation, number, onOpen }: { citation: CitationItem; number: number; onOpen: (trigger: HTMLElement) => void }) {
+function MarkerWithPreview({ citation, number, active, unavailable, onOpen }: { citation: CitationItem; number: number; active: boolean; unavailable: boolean; onOpen: (trigger: HTMLElement) => void }) {
   const [shown, setShown] = useState(false);
   const label = `${citation.document.title} ${citation.location_label}`;
   const passage = citation.paragraphs[0]?.text ?? "";
@@ -35,8 +42,8 @@ function MarkerWithPreview({ citation, number, onOpen }: { citation: CitationIte
         if (event.key === "Escape") setShown(false);
       }}
     >
-      <CitationMarker number={number} label={label} onOpen={onOpen} />
-      {shown ? (
+      <CitationMarker number={number} label={unavailable ? undefined : label} active={active} unavailable={unavailable} onOpen={onOpen} />
+      {shown && !unavailable ? (
         <span data-testid="citation-preview" className="pointer-events-none absolute top-full left-0 z-50 mt-1 flex w-64 flex-col gap-0.5 rounded-md border border-border bg-surface p-space-md text-left text-caption font-normal text-text shadow-raised">
           <span className="font-medium">{citation.document.title}</span>
           <span className="text-text-muted">{askCopy.sourceMeta(citation.version.version_no, citation.location_label)}</span>
@@ -48,13 +55,16 @@ function MarkerWithPreview({ citation, number, onOpen }: { citation: CitationIte
 }
 
 /** 답변 하나(answered). 말풍선 없이 본문 폭의 글이고 블록 끝에 번호 표식(DR19, DR2), 아래에 검증 표기와 출처 목록. */
-export function AnswerView({ result, live = false, onOpenCitation }: { result: QueryResult; live?: boolean; onOpenCitation: OpenCitation }) {
+export function AnswerView({ result, live = false, turnId = null, onOpenCitation }: { result: QueryResult; live?: boolean; turnId?: string | null; onOpenCitation: OpenCitation }) {
+  const status = useSourceStatus();
   const numbers = citationNumbers(result);
   const byId = new Map(result.citations.map((citation) => [citation.id, citation]));
   const sources = result.citations.slice().sort((a, b) => numbers[a.id] - numbers[b.id]);
   const [open, setOpen] = useState(false);
   const foldId = useId();
   const hasFold = live && Boolean(result.retrieval_path || result.decided_at);
+  // 확인 불가 출처가 하나라도 있으면 "모든 문장을 원문 인용으로 확인했습니다"를 보이지 않는다(DR28).
+  const anyUnavailable = result.citations.some((citation) => status.isUnavailable(turnId, citation.id));
 
   return (
     <div className="flex flex-col gap-space-base">
@@ -68,7 +78,13 @@ export function AnswerView({ result, live = false, onOpenCitation }: { result: Q
               return (
                 <span key={`${id}-${position}`}>
                   {" "}
-                  <MarkerWithPreview citation={citation} number={numbers[id]} onOpen={(trigger) => onOpenCitation({ citation, number: numbers[id], trigger })} />
+                  <MarkerWithPreview
+                    citation={citation}
+                    number={numbers[id]}
+                    active={status.isActive(turnId, id)}
+                    unavailable={status.isUnavailable(turnId, id)}
+                    onOpen={(trigger) => onOpenCitation({ citation, number: numbers[id], turnId, trigger })}
+                  />
                 </span>
               );
             })}
@@ -76,10 +92,12 @@ export function AnswerView({ result, live = false, onOpenCitation }: { result: Q
         ))}
       </div>
 
-      <p className="m-0 flex items-center gap-space-sm text-caption text-success">
-        <Icon name="check" />
-        {askCopy.verified}
-      </p>
+      {anyUnavailable ? null : (
+        <p className="m-0 flex items-center gap-space-sm text-caption text-success">
+          <Icon name="check" />
+          {askCopy.verified}
+        </p>
+      )}
 
       {hasFold ? (
         <div className="flex flex-col items-start">
@@ -107,21 +125,27 @@ export function AnswerView({ result, live = false, onOpenCitation }: { result: Q
           <h3 className="m-0 pb-1 text-label text-text-muted">{askCopy.sourcesLabel(sources.length)}</h3>
           {sources.map((citation) => {
             const number = numbers[citation.id];
+            const unavailable = status.isUnavailable(turnId, citation.id);
             return (
               <button
                 key={citation.id}
                 type="button"
-                aria-label={askCopy.sourceName(number, citation.document.title, askCopy.sourceMeta(citation.version.version_no, citation.location_label))}
-                onClick={(event) => onOpenCitation({ citation, number, trigger: event.currentTarget })}
+                aria-label={unavailable ? askCopy.sourceUnavailable(number) : askCopy.sourceName(number, citation.document.title, askCopy.sourceMeta(citation.version.version_no, citation.location_label))}
+                aria-current={status.isActive(turnId, citation.id) || undefined}
+                onClick={(event) => onOpenCitation({ citation, number, turnId, trigger: event.currentTarget })}
                 className="flex min-h-touch-target w-full cursor-pointer items-center gap-2.5 rounded-md bg-transparent px-1 text-left text-body text-text hover:bg-surface-muted"
               >
                 <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-slate font-head text-marker text-on-slate">
                   {number}
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{citation.document.title}</span>
-                  <span className="block text-caption text-text-muted">{askCopy.sourceMeta(citation.version.version_no, citation.location_label)}</span>
-                </span>
+                {unavailable ? (
+                  <span className="min-w-0 flex-1 text-text-muted">{askCopy.unavailableShort}</span>
+                ) : (
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{citation.document.title}</span>
+                    <span className="block text-caption text-text-muted">{askCopy.sourceMeta(citation.version.version_no, citation.location_label)}</span>
+                  </span>
+                )}
               </button>
             );
           })}

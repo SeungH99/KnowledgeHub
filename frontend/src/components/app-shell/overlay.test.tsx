@@ -104,3 +104,17 @@ describe("Overlay (kh-overlay: 서랍과 시트)", () => {
     expect(panel.className).toContain("motion-safe:data-[open=true]:duration-300");
   });
 });
+
+describe("Overlay 이름 연결", () => {
+  it("can be named by a heading inside it (aria-labelledby) instead of a fixed label", () => {
+    render(
+      <Overlay open onClose={() => undefined} side="right" labelledBy="ph" getInertTargets={() => []}>
+        <h2 id="ph">출처 1/2</h2>
+      </Overlay>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "출처 1/2" });
+    expect(dialog.getAttribute("aria-labelledby")).toBe("ph");
+    expect(dialog.hasAttribute("aria-label")).toBe(false);
+  });
+});

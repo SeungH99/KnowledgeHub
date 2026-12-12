@@ -22,3 +22,5 @@ node_modules/
 .next/
 coverage/
 *.tsbuildinfo
+# pdf.js 자원은 prebuild가 node_modules에서 복사한다(frontend/scripts/copy-pdfjs-assets.mjs)
+frontend/public/pdfjs/

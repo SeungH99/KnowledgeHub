@@ -291,3 +291,15 @@ describe("explorer layout (DR31): rail + 280 tree slot, not the sidebar", () => 
     expect(container.querySelector("[data-slot=explorer-tree]")).toBeNull();
   });
 });
+
+describe("AppShell 오른쪽 자리(출처 패널, DR21)", () => {
+  it("puts the side slot after main inside the shell row, so the panel sits beside the conversation and behind the skip link", () => {
+    shell({ aside: <aside aria-label="출처 패널">패널</aside> });
+
+    const main = screen.getByRole("main");
+    const side = screen.getByRole("complementary", { name: "출처 패널" });
+    expect(main.nextElementSibling).toBe(side);
+    expect(side.parentElement?.hasAttribute("data-shell-root")).toBe(true);
+    expect(main.parentElement).toBe(side.parentElement);
+  });
+});
