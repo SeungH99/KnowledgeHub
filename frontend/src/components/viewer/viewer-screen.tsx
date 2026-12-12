@@ -112,7 +112,8 @@ export function ViewerScreen({ documentId }: { documentId: string }) {
 
   const { view } = load;
   // 인용한 버전이 지금 활성이 아니면 서버가 현재 버전을 열고 notice를 준다. 위치는 옛 버전의 것이라 강조하지 않는다(D67).
-  const locators = view.notice ? [] : cited.locators;
+  // 위치는 인용한 버전을 서버에 보냈고(`version_id`) 그 버전이 지금도 활성일 때만 쓴다. 버전을 모르면 그 위치가 이 버전의 것인지 알 수 없어 강조하지 않는다.
+  const locators = view.notice || !cited.versionId ? [] : cited.locators;
   const location = locatorLabel(locators[0]);
   const Viewer = VIEWERS[view.viewer] ?? UnsupportedViewer;
 

@@ -133,6 +133,25 @@ describe("KH-S10 열람 전용 문서 화면", () => {
     expect(await screen.findByText("이 형식은 아직 문서 화면에서 볼 수 없습니다.")).toBeTruthy();
   });
 
+  it("opens without any highlight or location line when no version id was sent, even if the address carries a location", async () => {
+    search = loc({ kind: "page", page: 2, para: 1, bbox: BBOX });
+    mount();
+
+    expect(await screen.findByText("1 / 6쪽")).toBeTruthy();
+    expect(screen.queryByTestId("pdf-highlight")).toBeNull();
+    expect(screen.getByText("v3")).toBeTruthy();
+    expect(screen.queryByText(/v3 · /)).toBeNull();
+  });
+
+  it("does the same when the version id is not a UUID (it is dropped, so a location of an unknown version must not be drawn)", async () => {
+    search = `version_id=not-a-uuid&${loc({ kind: "page", page: 2, para: 1, bbox: BBOX })}`;
+    mount();
+
+    expect(await screen.findByText("1 / 6쪽")).toBeTruthy();
+    expect(screen.queryByTestId("pdf-highlight")).toBeNull();
+    expect(screen.queryByText(/v3 · /)).toBeNull();
+  });
+
   it("does not send a version id that is not a UUID", async () => {
     search = "version_id=not-a-uuid";
     mount();
