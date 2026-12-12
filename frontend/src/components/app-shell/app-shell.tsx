@@ -33,6 +33,8 @@ export type AppShellProps = {
   conversations?: ConversationsState;
   /** 사이드바에서 대화를 지웠다. */
   onConversationDeleted?: (id: string) => void;
+  /** 본문(main) 오른쪽 자리. 출처 패널(KH-S06): 1280px 이상은 옆 `aside`, 미만은 덮는 시트 층이다. 이 안의 층은 `data-shell-root`의 자식들을 inert로 막는다. */
+  aside?: ReactNode;
   onSignOut: () => Promise<void>;
   onSwitchDemo: (account: string) => Promise<void>;
   children: ReactNode;
@@ -42,7 +44,7 @@ const CONVERSATION_PATH = /^\/o\/[^/]+\/ask\/([^/?#]+)/;
 
 // 앱 셸(DS AppShell 카드, 화면정의서 DR21·DR31): 1280px 이상 사이드바 256, 768~1279 레일 64 + 펼치면 덮는 서랍, 768 미만 위 막대 + 서랍.
 // 구역은 사이드바 nav("주 메뉴"), 본문 main, 첫 Tab은 "본문으로 건너뛰기"(DR23).
-export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onMenuDrawerChange, conversations: providedConversations, onConversationDeleted, onSignOut, onSwitchDemo, children }: AppShellProps) {
+export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onMenuDrawerChange, conversations: providedConversations, onConversationDeleted, aside, onSignOut, onSwitchDemo, children }: AppShellProps) {
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -62,7 +64,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
   return (
     <>
       <SkipLink />
-      <div ref={root} className="flex h-dvh flex-col md:flex-row">
+      <div ref={root} data-shell-root className="flex h-dvh flex-col md:flex-row">
         <Topbar orgId={org.id} title={topbarTitle} back={topbarBack} drawerOpen={drawerOpen} onOpenMenu={() => setDrawerOpen(true)} />
         {variant === "chat" ? (
           <div data-shell="sidebar" className="z-10 hidden xl:flex">
@@ -85,6 +87,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
         <main data-shell="main" id="main" tabIndex={-1} className={cn("min-w-0 flex-1 overflow-y-auto outline-none")}>
           {children}
         </main>
+        {aside}
       </div>
       <Overlay
         open={drawerOpen}

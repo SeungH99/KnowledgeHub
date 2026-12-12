@@ -56,6 +56,9 @@ export const askCopy = {
   sourcesLabel: (count: number) => `출처 ${count}개`,
   sourceName: (number: number, title: string, label: string) => `출처 ${number}, ${title}, ${label}`,
   markerName: (number: number, title: string, label: string) => `출처 ${number}, ${title} ${label}`,
+  // 권한·버전이 바뀌어 근거를 확인할 수 없게 된 출처(DR9): 문서명을 지우고 이 표기만 남긴다.
+  sourceUnavailable: (number: number) => `출처 ${number}, 확인 불가`,
+  unavailableShort: "확인 불가",
   sourceMeta: (versionNo: number, label: string) => `v${versionNo} · ${label}`,
 
   // 결과 띠(DR5, DR26)

@@ -9,8 +9,10 @@ export type OverlayProps = {
   onClose: () => void;
   /** left는 서랍(256px, shadow-drawer), right는 시트(400px, shadow-sheet). */
   side: "left" | "right";
-  /** 대화상자 이름(서랍은 "메뉴"). */
-  label: string;
+  /** 대화상자 이름(서랍은 "메뉴"). 안의 제목으로 이름을 달 때는 labelledBy를 쓴다. */
+  label?: string;
+  /** 대화상자 이름이 될 안쪽 제목의 id(출처 패널 h2). */
+  labelledBy?: string;
   children: ReactNode;
   /** 열린 동안 inert로 막을 뒤 내용(header, nav, main). */
   getInertTargets: () => Element[];
@@ -23,7 +25,7 @@ export type OverlayProps = {
 
 // DS AppShell 카드의 kh-overlay + kh-scrim + kh-drawer/kh-sheet. 닫힌 층은 visibility를 250ms 뒤에 숨겨 퇴장 애니메이션을 보이되 Tab에는 걸리지 않게 inert를 건다.
 // 진입 300ms, 퇴장 250ms, 둘 다 ease-out. 동작 줄이기면 전역 규칙이 즉시로 만든다.
-export function Overlay({ open, onClose, side, label, children, getInertTargets, getInitialFocus, className, panelClassName }: OverlayProps) {
+export function Overlay({ open, onClose, side, label, labelledBy, children, getInertTargets, getInitialFocus, className, panelClassName }: OverlayProps) {
   const panel = useRef<HTMLDivElement>(null);
   useModalLayer({
     open,
@@ -53,7 +55,8 @@ export function Overlay({ open, onClose, side, label, children, getInertTargets,
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label={label}
+        aria-label={labelledBy ? undefined : label}
+        aria-labelledby={labelledBy}
         tabIndex={-1}
         data-open={open}
         className={cn(

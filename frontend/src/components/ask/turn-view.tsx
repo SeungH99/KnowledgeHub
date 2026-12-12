@@ -50,7 +50,7 @@ export function TurnView({ turn, ...handlers }: { turn: AskTurn } & TurnHandlers
     );
   } else {
     const { result } = body;
-    if (result.status === "answered") content = <AnswerView result={result} live={body.live} onOpenCitation={handlers.onOpenCitation} />;
+    if (result.status === "answered") content = <AnswerView result={result} live={body.live} turnId={turn.turnId} onOpenCitation={handlers.onOpenCitation} />;
     else if (result.status === "evidence_only") {
       content = (
         <div className="flex flex-col gap-space-md">

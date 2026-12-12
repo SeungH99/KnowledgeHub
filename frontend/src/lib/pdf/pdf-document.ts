@@ -85,7 +85,8 @@ class Handle implements PdfDocumentHandle {
   }
 
   async destroy() {
-    await this.document.destroy();
+    // 로딩 작업을 파괴하면 문서와 워커 쪽 메모리, 진행 중인 Range 요청이 모두 정리된다.
+    await this.document.loadingTask.destroy();
   }
 }
 
@@ -110,7 +111,7 @@ export async function openPdf(url: string, signal?: AbortSignal): Promise<PdfDoc
   try {
     const document = await task.promise;
     if (signal?.aborted) {
-      await document.destroy();
+      await document.loadingTask.destroy();
       throw new DOMException("Aborted", "AbortError");
     }
     return new Handle(pdfjs, document);
