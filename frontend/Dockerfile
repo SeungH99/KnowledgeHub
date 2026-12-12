@@ -18,6 +18,8 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/package.json /app/next.config.mjs ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
+# 자체 호스팅 pdf.js 자원(prebuild가 public/pdfjs로 복사한다, 화면정의서 DR22)
+COPY --from=build --chown=node:node /app/public ./public
 USER node
 EXPOSE 3000
 CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]

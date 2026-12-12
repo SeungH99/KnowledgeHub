@@ -33,3 +33,15 @@ export function safeNext(next: string | null | undefined, session: Session): str
 }
 /** KH-S05 문서 상세. */
 export const documentPath = (orgId: string, documentId: string) => `/o/${orgId}/documents/${documentId}`;
+
+/**
+ * KH-S10 열람 전용 문서 화면. 인용에서 올 때 인용한 버전(`version_id`)과 위치(`loc`, 위치 JSON, 여럿 가능)를 주소에 싣는다.
+ * 서버가 버전과 접근을 판정하고(활성 버전이 아니면 `notice`), 위치는 강조에만 쓴다.
+ */
+export function viewPath(orgId: string, documentId: string, cited: { versionId?: string | null; locators?: readonly unknown[] } = {}): string {
+  const query = new URLSearchParams();
+  if (cited.versionId) query.set("version_id", cited.versionId);
+  for (const locator of cited.locators ?? []) query.append("loc", JSON.stringify(locator));
+  const text = query.toString();
+  return `/o/${orgId}/view/${documentId}${text ? `?${text}` : ""}`;
+}

@@ -27,6 +27,13 @@
       transform: translateY(8px);
     }
   }
+  /* 출처 패널의 근거 문단: 200ms 페이드. 이 시스템에서 공들인 유일한 한 순간이다. 동작 줄이기는 전역 규칙이 즉시로 만든다. */
+  --animate-evidence-in: evidence-fade 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  @keyframes evidence-fade {
+    from {
+      opacity: 0;
+    }
+  }
   @keyframes dialog-sink {
     to {
       opacity: 0;
@@ -64,4 +71,47 @@
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* pdf.js 글자 층(화면정의서 DR22): 캔버스 위에 투명 글자를 겹쳐 원문을 선택하고 스크린리더가 읽게 한다. pdfjs-dist web/pdf_viewer.css(Apache-2.0)의 .textLayer 핵심 규칙만 옮겼다.
+   --total-scale-factor는 쪽을 그릴 때 pdf.js 래퍼가 정한다(CSS px / pt). */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  forced-color-adjust: none;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
 }

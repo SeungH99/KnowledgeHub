@@ -44,6 +44,8 @@ type RequestOptions = {
   headers?: Record<string, string>;
   /** 이 요청의 401은 예상한 답이다(로그인 실패, 세션 확인). 세션 만료 알림을 내지 않는다. */
   expectUnauthorized?: boolean;
+  /** 응답을 브라우저 캐시에 읽지도 쓰지도 않는다. 열람 응답(청크, 문서 화면, 원문)은 서버도 `no-store, private`이고 요청마다 판정한다(확장 D57). */
+  noStore?: boolean;
 };
 
 let csrfToken: string | null = null;
@@ -101,7 +103,7 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
       body = JSON.stringify(options.body);
     }
 
-    const response = await send(path, { method, headers, body, signal: options.signal });
+    const response = await send(path, { method, headers, body, signal: options.signal, ...(options.noStore ? { cache: "no-store" as const } : {}) });
     if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
 
     const error = await readProblem(response);
@@ -115,6 +117,17 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
     }
     throw error;
   }
+}
+
+/** GET 응답을 글자로 읽는다(열람 화면의 정화 HTML). 오류와 세션 만료 알림은 apiRequest와 같고 응답은 캐시하지 않는다. */
+export async function apiText(path: string, options: { signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<string> {
+  const response = await send(path, { method: "GET", headers: { Accept: "text/html", ...options.headers }, signal: options.signal, cache: "no-store" });
+  if (response.ok) return response.text();
+  const error = await readProblem(response);
+  if (error.status === 401 && error.code === "AUTH_REQUIRED") {
+    for (const listener of unauthorizedListeners) listener();
+  }
+  throw error;
 }
 
 type UploadOptions = {
