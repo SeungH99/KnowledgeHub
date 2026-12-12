@@ -151,7 +151,11 @@ export class FakeServer {
       vi.fn(async (url: string, init?: RequestInit) => {
         const method = init?.method ?? "GET";
         const held = this.holds.find((item) => item.method === method && url.includes(item.includes));
-        if (held) await held.gate;
+        if (held) {
+          // 보류 중에 요청이 취소되면(AbortSignal) 브라우저처럼 AbortError로 끝난다.
+          const aborted = new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+          await Promise.race([held.gate, aborted]);
+        }
         const answer = this.handle(url, init);
         if (answer === "network") throw new TypeError("network");
         return answer;

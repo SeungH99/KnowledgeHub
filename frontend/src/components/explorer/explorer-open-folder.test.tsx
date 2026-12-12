@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Organization, Session } from "@/lib/api/auth";
 import { OrgContext } from "@/components/app-shell/org-shell";
@@ -21,17 +22,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function mount() {
+function mount(strict = false) {
   server.install();
   const org: Organization = { id: ORG, name: "새봄유통", role: "ADMIN", admin_scope: "ORG_ALL" };
   const session: Session = { user_id: "7", user: { display_name: "김서연" }, organizations: [org] };
-  return render(
+  const tree = (
     <OrgContext.Provider value={{ org, session }}>
       <ExplorerProvider>
         <ExplorerScreen />
       </ExplorerProvider>
-    </OrgContext.Provider>,
+    </OrgContext.Provider>
   );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
 describe("opening a folder from the address (?folder=, used by the detail screen's back link)", () => {
@@ -52,5 +54,26 @@ describe("opening a folder from the address (?folder=, used by the detail screen
     mount();
     await screen.findByRole("heading", { level: 1, name: "새봄유통" });
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`/o/${ORG}/documents`));
+  });
+
+  it("drops the parameter only once the lookup really finished: an effect cleanup (StrictMode) must not count as finished", async () => {
+    query = "folder=approval";
+    mount(true);
+
+    await screen.findByRole("heading", { level: 1, name: "승인 절차" });
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not drop the parameter when the lookup was cancelled (the screen went away mid-lookup)", async () => {
+    query = "folder=approval";
+    server.hold("GET", "parent_id=root");
+    const view = mount();
+    await screen.findByRole("treeitem", { name: "새봄유통" });
+
+    view.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(replace).not.toHaveBeenCalled();
   });
 });

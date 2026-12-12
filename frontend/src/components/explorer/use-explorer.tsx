@@ -177,14 +177,17 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       focusRow("heading", "title");
     };
     findFolderChain(orgId, folderParam, controller.signal).then((found) => {
-      if (mine !== generation.current) return;
+      // 취소된 찾기(효과 정리, StrictMode, 화면 이탈)는 끝난 것이 아니다. 파라미터를 지우지 않고 다음 실행에 맡긴다.
+      if (controller.signal.aborted || mine !== generation.current) return;
       if (found) {
         for (const [parentId, folders] of found.childrenByParent) dispatch({ type: "childrenLoaded", parentId, folders });
         setExpanded((previous) => new Set([...previous, ...found.chain.map((folder) => folder.id)]));
         setCurrentId(found.chain[found.chain.length - 1].id);
       }
       done();
-    }, done);
+    }, () => {
+      if (!controller.signal.aborted) done();
+    });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderParam, store.rootStatus, store.rootId, orgId]);
