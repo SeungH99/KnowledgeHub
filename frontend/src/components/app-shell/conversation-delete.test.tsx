@@ -47,6 +47,24 @@ describe("ConversationList 삭제 (DR1-1, DR26, DR28)", () => {
     expect(screen.getAllByRole("button", { name: /^대화 삭제: / })).toHaveLength(2);
   });
 
+  it("draws the selected outline around the whole row (link and delete icon), as one row, while both stay separate controls", () => {
+    mount();
+
+    const link = screen.getByRole("link", { name: "발주 전에 어떤 승인이 필요한가요?" });
+    const row = link.closest("li")!;
+    expect(row.className).toContain("shadow-[inset_0_0_0_1px_var(--color-border-control)]");
+    expect(row.className).toContain("bg-surface-muted");
+    expect(within(row).getByRole("button", { name: "대화 삭제: 발주 전에 어떤 승인이 필요한가요?" })).toBeTruthy();
+    expect(link.getAttribute("aria-current")).toBe("true");
+    // 링크 안에 단추를 넣지 않는다(두 컨트롤이 따로 초점을 받는다).
+    expect(link.querySelector("button")).toBeNull();
+    // 테두리는 줄 하나에만 그려진다(링크가 또 그리지 않는다).
+    expect(link.className).toContain("shadow-none!");
+
+    const other = screen.getByRole("link", { name: "긴급 구매는 사후 승인이 되나요?" }).closest("li")!;
+    expect(other.className).not.toContain("shadow-[inset");
+  });
+
   it("asks first with the confirmed title, body with the conversation title, cancel and a danger button", async () => {
     mount();
 

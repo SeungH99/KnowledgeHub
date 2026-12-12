@@ -92,12 +92,13 @@ export function ConversationList({ orgId, state, currentConversationId, onNaviga
           {state.items.map((item) => {
             const current = item.id === currentConversationId;
             return (
-              <li key={item.id} className="flex items-center gap-0.5">
+              <li key={item.id} className={cn("flex items-center gap-0.5 rounded-md", current && NAV_ITEM_CURRENT)}>
                 <Link
                   href={`${askPath(orgId)}/${item.id}`}
                   onClick={onNavigate}
                   aria-current={current ? "true" : undefined}
-                  className={cn(NAV_ITEM, "min-w-0 flex-1", current && NAV_ITEM_CURRENT)}
+                  // 선택 표시(면, 굵기, 테두리)는 줄 전체(링크와 [삭제])가 한 번 그린다. 링크는 굵기와 면만 같이 두고 자기 테두리는 끈다.
+                  className={cn(NAV_ITEM, "min-w-0 flex-1", current && [NAV_ITEM_CURRENT, "shadow-none!"])}
                 >
                   <span className="min-w-0 flex-1 truncate">{item.title}</span>
                 </Link>
