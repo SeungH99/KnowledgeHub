@@ -60,7 +60,7 @@ describe("a healthy document (KH-S05)", () => {
     expect(document.activeElement).toBe(title);
     expect(await screen.findByText("구매 규정 / 승인 절차")).toBeTruthy();
     expect(screen.getByText(/열람 범위 구매팀/)).toBeTruthy();
-    const status = screen.getByRole("term", { name: "검색 중" }).closest("dl") as HTMLElement;
+    const status = screen.getByText("검색 중", { selector: "dt" }).closest("dl") as HTMLElement;
     expect(within(status).getByText("검색 중: v1")).toBeTruthy();
     expect(within(status).getByText("새 버전: v1 · 완료")).toBeTruthy();
     expect(screen.getByRole("button", { name: "원본 교체" })).toBeTruthy();
@@ -82,7 +82,7 @@ describe("a healthy document (KH-S05)", () => {
     mount("h2");
     await heading();
     expect(screen.queryByText(/새 버전:/)).toBeNull();
-    expect(screen.queryByRole("term", { name: "새 버전" })).toBeNull();
+    expect(screen.queryByText("새 버전", { selector: "dt" })).toBeNull();
   });
 });
 
