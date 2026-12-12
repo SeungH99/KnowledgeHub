@@ -72,9 +72,8 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
   });
 
   const draft = explorer.draft;
-  const draftRow = draft ? (
-    <DraftRow columns={columns} />
-  ) : null;
+  // 새로 만들기 항목을 바꾸면 이름 칸을 새로 그려 새 기본 이름과 선택 범위를 쓴다.
+  const draftRow = draft ? <DraftRow key={draft.kind === "document" ? `document:${draft.format.format}` : "folder"} columns={columns} /> : null;
 
   return (
     <div className="overflow-x-auto">

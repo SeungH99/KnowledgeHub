@@ -91,6 +91,11 @@ export function useExplorer(): ExplorerApi {
 }
 
 /** 서버 거절을 입력 칸 아래 한 줄로: 이름 충돌은 전용 문구, 그 밖은 작업 실패 줄 + 복구 줄. */
+/** 같은 대화상자(종류와 폴더)가 아직 열려 있는가. 늦게 온 답이 닫힌 대화상자를 되살리지 않게 한다. */
+function sameDialog(open: DialogState | null, started: DialogState): boolean {
+  return open !== null && open.kind === started.kind && open.folderId === started.folderId;
+}
+
 function fieldMessage(error: unknown, failedLine: string): string {
   if (error instanceof ApiError && error.code === "FOLDER_NAME_CONFLICT") return copy.nameConflict;
   if (error instanceof ApiError && (error.status === 403 || error.code === "ROLE_REQUIRED")) return copy.forbiddenAction;
@@ -114,6 +119,10 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
   const [renaming, setRenaming] = useState<{ id: string; area: "tree" | "list" } | null>(null);
   const nonce = useRef(0);
   const intents = useRef({ create: new WriteIntent(), rename: new WriteIntent(), move: new WriteIntent(), remove: new WriteIntent(), document: new WriteIntent() });
+  const currentRef = useRef<string | null>(null);
+  currentRef.current = currentId;
+  const renamingRef = useRef(renaming);
+  renamingRef.current = renaming;
   const storeRef = useRef(store);
   storeRef.current = store;
   const loading = useRef(new Set<string>());
@@ -257,9 +266,12 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       try {
         const folder = await intents.current.create.run(`${currentId}\n${check.value}`, (key) => createFolder(orgId, currentId, check.value, key));
         dispatch({ type: "created", folder });
-        setDraft(null);
         setAnnouncement(copy.announce.created(folder.name));
-        focusRow("list", folder.id);
+        // 답을 기다리는 사이 다른 폴더로 옮겨 갔으면 그 폴더의 화면과 포커스를 건드리지 않는다.
+        if (currentRef.current === currentId) {
+          setDraft(null);
+          focusRow("list", folder.id);
+        }
         return null;
       } catch (error) {
         return fieldMessage(error, copy.failed.createFolder);
@@ -271,10 +283,12 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       const document = await intents.current.document.run(`${currentId}\n${check.value}\n${check.format}`, (key) =>
         createDocument(orgId, currentId, check.value, check.format, key),
       );
-      setList((previous) => (previous.status === "ready" ? { status: "ready", documents: [...previous.documents, document] } : previous));
-      setDraft(null);
       setAnnouncement(copy.announce.documentCreated(document.title));
-      focusRow("list", document.id);
+      if (currentRef.current === currentId) {
+        setList((previous) => (previous.status === "ready" ? { status: "ready", documents: [...previous.documents, document] } : previous));
+        setDraft(null);
+        focusRow("list", document.id);
+      }
       return null;
     } catch (error) {
       return fieldMessage(error, copy.failed.createDocument);
@@ -287,10 +301,9 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     setRenaming({ id, area });
   }, []);
   const cancelRename = useCallback(() => {
-    setRenaming((previous) => {
-      if (previous) focusRow(previous.area, previous.id);
-      return null;
-    });
+    const previous = renamingRef.current;
+    setRenaming(null);
+    if (previous) focusRow(previous.area, previous.id);
   }, [focusRow]);
 
   async function submitRename(id: string, raw: string): Promise<FieldResult> {
@@ -320,18 +333,19 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     try {
       await intents.current.remove.run(folder.id, (key) => deleteFolder(orgId, folder.id, key));
     } catch (error) {
+      // 답이 오기 전에 사용자가 대화상자를 닫았으면 되살리지 않는다.
       if (error instanceof ApiError && error.code === "FOLDER_NOT_EMPTY") {
         const folders = Number(error.problem.child_folder_count) || 0;
         const documents = Number(error.problem.document_count) || 0;
-        setDialog({ kind: "refused", folderId: folder.id, folders, documents });
+        setDialog((open) => (sameDialog(open, dialog) ? { kind: "refused", folderId: folder.id, folders, documents } : open));
         return;
       }
-      setDialog({ ...dialog, failure: describe(error, copy.failed.remove) });
+      setDialog((open) => (sameDialog(open, dialog) ? { ...dialog, failure: describe(error, copy.failed.remove) } : open));
       return;
     }
     const parentId = folder.parent_id;
     dispatch({ type: "deleted", id: folder.id });
-    setDialog(null);
+    setDialog((open) => (sameDialog(open, dialog) ? null : open));
     setAnnouncement(copy.announce.removed(folder.name));
     if (currentId === folder.id && parentId) setCurrentId(parentId);
     else if (currentId) setListNonce((value) => value + 1);
@@ -347,10 +361,10 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       const moved = await intents.current.move.run(`${folder.id}\n${targetId}`, (key) => moveFolder(orgId, folder.id, targetId, key));
       dispatch({ type: "moved", folder: moved, oldParentId });
     } catch (error) {
-      setDialog({ ...dialog, failure: fieldMessage(error, copy.failed.move) });
+      setDialog((open) => (sameDialog(open, dialog) ? { ...dialog, failure: fieldMessage(error, copy.failed.move) } : open));
       return;
     }
-    setDialog(null);
+    setDialog((open) => (sameDialog(open, dialog) ? null : open));
     // 옮긴 폴더가 트리에서 보이도록 새 부모까지 펼친다(읽지 않은 부모는 펼치면서 읽는다).
     const chain: string[] = [];
     for (let at: string | null = targetId; at; at = folderOf(at)?.parent_id ?? null) chain.push(at);

@@ -89,7 +89,7 @@ export function ExplorerMain() {
       ) : rootFailed ? null : loading ? (
         <ListSkeleton />
       ) : empty ? (
-        explorer.isAdmin ? (
+        explorer.canCreate ? (
           <div className={cn("flex flex-col items-start gap-space-md rounded-md border border-border bg-surface p-space-lg")}>
             <strong className="font-medium text-text">{copy.emptyAdmin.title}</strong>
             <p className="m-0 text-text-secondary">{copy.emptyAdmin.body}</p>

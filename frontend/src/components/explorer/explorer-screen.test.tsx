@@ -471,3 +471,99 @@ describe("lazy loading", () => {
     expect(server.requests.filter((request) => request.path.includes("parent_id=purchase"))).toHaveLength(1);
   });
 });
+
+describe("review fixes: inline names, stale answers, closed dialogs", () => {
+  async function pickNew(user: ReturnType<typeof userEvent.setup>, item: string) {
+    await user.click(screen.getByRole("button", { name: "새로 만들기" }));
+    await user.click(within(screen.getByRole("menu", { name: "새로 만들기" })).getByRole("menuitem", { name: new RegExp(item) }));
+  }
+
+  it("switching the new-menu item while a name field is open starts a fresh field with the new default name", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    await pickNew(user, "폴더");
+    expect((screen.getByRole("textbox", { name: "새 폴더 이름" }) as HTMLInputElement).value).toBe("새 폴더");
+    await pickNew(user, "마크다운");
+    const input = screen.getByRole("textbox", { name: "새 문서 이름" }) as HTMLInputElement;
+    expect(input.value).toBe("새 문서.md");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({ path: `/organizations/${ORG}/folders/root/documents/`, body: { title: "새 문서.md", format: "md" } });
+  });
+
+  it("a document created in folder A does not appear in folder B when the user moved on before the answer came", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    const release = server.hold("POST", "/documents/");
+    await pickNew(user, "마크다운");
+    await user.keyboard("{Control>}a{/Control}늦은 문서.md{Enter}");
+    treeItem("구매 규정").focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("heading", { level: 1, name: "구매 규정" });
+    release();
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("row", { name: /늦은 문서/ })).toBeNull();
+    expect(active()).toBe(treeItem("구매 규정"));
+  });
+
+  it("a delete refusal that arrives after the user closed the confirm dialog does not pop a dialog back", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    const release = server.hold("DELETE", "/folders/");
+    treeItem("구매 규정").focus();
+    await user.keyboard("{ContextMenu}");
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "지우기" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "폴더 지우기" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("a move failure that arrives after the user closed the move dialog does not pop it back", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    treeItem("영업 매뉴얼").focus();
+    await user.keyboard("{ContextMenu}{ArrowDown}{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: /옮길 폴더 고르기/ });
+    const picker = within(dialog).getByRole("tree", { name: "옮길 폴더" });
+    within(picker).getByRole("treeitem", { name: "구매 규정" }).focus();
+    await user.keyboard("{Enter}");
+    const release = server.hold("POST", "/move/");
+    server.fail("POST", "/move/", () => new Response("{}", { status: 500 }));
+    await user.click(within(dialog).getByRole("button", { name: "여기로 옮기기" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Escape while a rename is being sent does not close the field, so the answer cannot land on a closed field", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    const release = server.hold("PATCH", "/folders/");
+    treeItem("빈 폴더").focus();
+    await user.keyboard("{F2}{Control>}a{/Control}보관함{Enter}");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("textbox", { name: "빈 폴더 이름 바꾸기" })).toBeTruthy();
+    release();
+    await waitFor(() => expect(treeItem("보관함")).toBeTruthy());
+    expect(active()).toBe(treeItem("보관함"));
+  });
+
+  it("an admin without a management scope gets the reader empty line, not the 'create something' line", async () => {
+    server.folders = [{ id: "root", parent: null, name: "새봄유통" }];
+    mount("ADMIN", null);
+    await screen.findByText("아직 볼 수 있는 문서가 없습니다.");
+    expect(screen.queryByText("이 폴더가 비어 있습니다.")).toBeNull();
+  });
+});

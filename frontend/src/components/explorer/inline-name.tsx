@@ -58,7 +58,8 @@ export function InlineName({ label, initial, selectLength, onSubmit, onCancel, o
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              onCancel();
+              // 보내는 중에는 닫지 않는다. 닫으면 늦게 온 답이 닫힌 칸에 반영되고 포커스를 가져간다.
+              if (!busy) onCancel();
             } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.stopPropagation();

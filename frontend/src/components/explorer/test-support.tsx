@@ -26,10 +26,19 @@ export class FakeServer {
   requests: { method: string; path: string; body: unknown; key: string | null }[] = [];
   /** 다음 요청 한 건을 이 응답으로 대신한다(실패 흉내). path에 이 문자열이 들어 있고 method가 맞을 때만. */
   overrides: { method: string; includes: string; respond: () => Response | "network"; once: boolean }[] = [];
+  /** 요청이 서버에 닿은 뒤 답이 늦게 오는 상황: 풀어 주기 전까지 해당 요청의 답을 보류한다. */
+  holds: { method: string; includes: string; gate: Promise<void> }[] = [];
   nextId = 1;
   role: "ADMIN" | "MEMBER" | "DEMO" = "ADMIN";
   adminScope: "ORG_ALL" | "DEPARTMENT" | null = "ORG_ALL";
   userId = "7";
+
+  hold(method: string, includes: string): () => void {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    this.holds.push({ method, includes, gate });
+    return release;
+  }
 
   fail(method: string, includes: string, respond: () => Response | "network", once = true) {
     this.overrides.push({ method, includes, respond, once });
@@ -128,6 +137,9 @@ export class FakeServer {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const held = this.holds.find((item) => item.method === method && url.includes(item.includes));
+        if (held) await held.gate;
         const answer = this.handle(url, init);
         if (answer === "network") throw new TypeError("network");
         return answer;
