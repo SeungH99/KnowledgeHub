@@ -171,7 +171,10 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     const mine = generation.current;
     const controller = new AbortController();
     const done = () => {
-      if (mine === generation.current) router.replace(documentsPath(orgId));
+      if (mine !== generation.current) return;
+      router.replace(documentsPath(orgId));
+      // 문서 상세에서 돌아오거나 문서를 지운 뒤에는 포커스를 폴더 이름 제목에 둔다(DR28).
+      focusRow("heading", "title");
     };
     findFolderChain(orgId, folderParam, controller.signal).then((found) => {
       if (mine !== generation.current) return;

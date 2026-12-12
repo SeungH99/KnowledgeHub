@@ -39,7 +39,8 @@ describe("opening a folder from the address (?folder=, used by the detail screen
     query = "folder=approval";
     mount();
 
-    await screen.findByRole("heading", { level: 1, name: "승인 절차" });
+    const title = await screen.findByRole("heading", { level: 1, name: "승인 절차" });
+    await waitFor(() => expect(document.activeElement).toBe(title));
     const tree = await screen.findByRole("treeitem", { name: "승인 절차" });
     expect(tree.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("treeitem", { name: "구매 규정" }).getAttribute("aria-expanded")).toBe("true");
