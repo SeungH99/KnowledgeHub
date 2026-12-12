@@ -60,6 +60,8 @@ describe("ConversationList 삭제 (DR1-1, DR26, DR28)", () => {
     expect(link.querySelector("button")).toBeNull();
     // 테두리는 줄 하나에만 그려진다(링크가 또 그리지 않는다).
     expect(link.className).toContain("shadow-none!");
+    // 링크의 불투명한 면이 줄의 안쪽 테두리를 가리지 않게 링크 면은 투명이다(실제 스택 스크린샷에서 테두리가 안 보여 더함).
+    expect(link.className).toContain("bg-transparent");
 
     const other = screen.getByRole("link", { name: "긴급 구매는 사후 승인이 되나요?" }).closest("li")!;
     expect(other.className).not.toContain("shadow-[inset");
