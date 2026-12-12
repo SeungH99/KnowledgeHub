@@ -71,15 +71,37 @@ describe("PdfPage (pdf.js 한 쪽 + 근거 강조)", () => {
     expect(screen.getByRole("group").className).toContain("max-h-[70dvh]");
   });
 
+  function withBoxWidth(width: number, run: () => Promise<void>) {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
+    return run().finally(() => {
+      if (original) Object.defineProperty(HTMLElement.prototype, "clientWidth", original);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+    });
+  }
+
   it("scrolls the first highlight to the centre of the box after the page is drawn", async () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} highlights={[{ x0: 56, y0: 100, x1: 300, y1: 140 }, { x0: 56, y0: 300, x1: 300, y1: 340 }]} />);
+    await withBoxWidth(1000, async () => {
+      render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} highlights={[{ x0: 56, y0: 100, x1: 300, y1: 140 }, { x0: 56, y0: 300, x1: 300, y1: 340 }]} />);
 
-    await screen.findAllByTestId("pdf-highlight");
-    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
-    expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "center" });
-    expect(scroll.mock.contexts[0]).toBe(screen.getAllByTestId("pdf-highlight")[0]);
+      await screen.findAllByTestId("pdf-highlight");
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "center" });
+      expect(scroll.mock.contexts[0]).toBe(screen.getAllByTestId("pdf-highlight")[0]);
+    });
+  });
+
+  it("aligns a highlight that is wider than the box to its left edge so its text starts in view instead of being cut on both sides", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await withBoxWidth(200, async () => {
+      render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} highlights={[{ x0: 56, y0: 100, x1: 300, y1: 140 }]} />);
+
+      await screen.findAllByTestId("pdf-highlight");
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "start" }));
+    });
   });
 
   it("does not scroll when there is nothing to highlight", async () => {

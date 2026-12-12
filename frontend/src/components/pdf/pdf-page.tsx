@@ -75,7 +75,10 @@ export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabe
   // 강조가 DOM에 들어간 뒤에 첫 강조를 상자 가운데로 스크롤하고 알린다(좁은 패널에서는 쪽이 상자보다 커서 스크롤이 필요하다).
   useEffect(() => {
     if (!rendered) return;
-    box.current?.querySelector<HTMLElement>("[data-testid='pdf-highlight']")?.scrollIntoView?.({ block: "center", inline: "center" });
+    const mark = box.current?.querySelector<HTMLElement>("[data-testid='pdf-highlight']");
+    // 상자보다 넓은 강조는 가운데에 맞추면 양쪽 글자가 잘리므로 왼쪽 끝에 맞춘다(좁은 패널에서 한 줄이 상자보다 길다).
+    const wide = (box.current?.clientWidth ?? 0) < (parseFloat(mark?.style.width ?? "0") || 0);
+    mark?.scrollIntoView?.({ block: "center", inline: wide ? "start" : "center" });
     latest.current.onRendered?.(rendered);
   }, [rendered]);
 
