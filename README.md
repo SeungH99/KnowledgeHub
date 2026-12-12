@@ -330,7 +330,7 @@ backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지�
             answers 앱: 질의 처리(`service.py`), 응답 커밋(`commit.py`), SSE·처리 스레드(`stream.py`), 인용 대조(`verify.py`), 모델 입력 조립(`assemble.py`), 지출(`spend.py`), 진행 중 표시(`inprogress.py`), 공급자(`providers/`: SDK 어댑터, 가짜, 백엔드 고르기)
             library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). viewer(청크·문서 화면·원문 열람 API), 자리만 있는 패키지: converters. search 앱: 열람 ACL 집합 SQL 한 곳(`acl.py`), 공개 함수(`api.py`), 쌍별 설명 함수(`explain.py`), 하이브리드 후보(`hybrid.py`), 접근 판정 API
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
-frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json
+frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json, 화면은 로그인(/login), 조직 선택(/organizations), 앱 셸(/o/{orgId}/)까지. 로그인 화면의 체험 계정 버튼은 프런트엔드 컨테이너의 KH_DEMO_LOGIN_ENABLED=1일 때만 보이고(백엔드와 같은 값), 브라우저는 같은 오리진 /api/v1/ 세션과 CSRF를 씁니다
 compose.yaml, .github/workflows/ci.yml
 ```
 

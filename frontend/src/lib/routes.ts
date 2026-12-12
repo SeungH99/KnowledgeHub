@@ -1,0 +1,31 @@
+import type { Session } from "./api/auth";
+
+export const askPath = (orgId: string) => `/o/${orgId}/ask`;
+export const documentsPath = (orgId: string) => `/o/${orgId}/documents`;
+export const accessCheckPath = (orgId: string) => `/o/${orgId}/access-check`;
+
+export function loginPath(options: { next?: string; expired?: boolean } = {}): string {
+  const query = new URLSearchParams();
+  if (options.expired) query.set("expired", "1");
+  if (options.next) query.set("next", options.next);
+  const text = query.toString();
+  return text ? `/login?${text}` : "/login";
+}
+
+/** 로그인 직후 갈 곳. 소속 1곳이면 질의, 여러 곳이면 조직 선택, 없으면 null(화면이 "조직 없음"을 보인다). */
+export function landingPath(session: Session): string | null {
+  if (session.organizations.length === 1) return askPath(session.organizations[0].id);
+  if (session.organizations.length > 1) return "/organizations";
+  return null;
+}
+
+const ORG_PATH = /^\/o\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/|$)/i;
+
+/** 복귀 위치(next)는 같은 오리진의 조직 안 경로이고 지금도 소속인 조직일 때만 쓴다. 그 밖은 null(열린 리다이렉트와 조직 존재 노출 방지). */
+export function safeNext(next: string | null | undefined, session: Session): string | null {
+  if (!next || next.startsWith("//") || next.includes("\\")) return null;
+  const match = ORG_PATH.exec(next);
+  if (!match) return null;
+  const orgId = match[1].toLowerCase();
+  return session.organizations.some((organization) => organization.id.toLowerCase() === orgId) ? next : null;
+}
