@@ -30,6 +30,16 @@ export function SessionExpiredDialog({ open, returnTo, onSignedIn }: Props) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ title: string; body: string; attempt: number } | null>(null);
 
+  // 다시 열릴 때마다 처음 모습으로: 앞 시도의 실패 알림과 입력을 남기지 않는다(비밀번호 칸은 대화상자와 함께 새로 그려진다).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setFailure(null);
+      setBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
