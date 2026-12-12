@@ -73,6 +73,7 @@ describe("loading and layout (DR31, DR32, DR40)", () => {
     expect(row("구매 승인 절차").textContent).toContain("새 버전: v2 · 실패");
     expect(row("구매 승인 절차").textContent).toContain("구매팀");
     expect(row("구매 용어집").textContent).toContain("김하늘 편집 중");
+    expect(within(table).getAllByRole("row")[1].textContent).toContain("조직 전체");
     expect(row("회의록 양식").textContent).toContain("저장 전");
     expect(row("발주 체크리스트").textContent).toContain("파일 대기");
     expect(active()).toBe(treeItem("구매 규정"));
@@ -376,6 +377,14 @@ describe("roles (KH01 on screen)", () => {
     server.folders = [{ id: "root", parent: null, name: "새봄유통" }];
     mount("DEMO", null);
     await screen.findByText("아직 볼 수 있는 문서가 없습니다.");
+  });
+
+  it("a reader who can see no folder at all (the API returns no root) sees the empty line, not a skeleton", async () => {
+    server.folders = [];
+    mount("MEMBER", null);
+    await screen.findByText("아직 볼 수 있는 문서가 없습니다.");
+    expect(screen.queryByTestId("tree-skeleton")).toBeNull();
+    expect(screen.queryByRole("tree")).toBeNull();
   });
 
   it("a DEPARTMENT admin renames only folders they created, cannot move or delete, and the root has no menu", async () => {

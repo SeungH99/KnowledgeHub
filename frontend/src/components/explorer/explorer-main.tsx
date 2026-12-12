@@ -30,9 +30,12 @@ export function ExplorerMain() {
   const childStatus = current ? store.nodes[current.id]?.status : undefined;
   const folders = sortFolders((children ?? []).map((id) => store.nodes[id].folder));
   const documents = list.status === "ready" ? list.documents : [];
-  const loading = !current || list.status === "loading" || children === null;
-  const failed = list.status === "error" || childStatus === "error";
-  const empty = !loading && !failed && folders.length === 0 && documents.length === 0 && !explorer.draft;
+  // 서버가 루트 폴더를 하나도 주지 않으면(MEMBER·DEMO에게 볼 수 있는 문서가 없는 조직) 읽을 것이 없다. 골격이 아니라 빈 상태다.
+  const noRoot = store.rootStatus === "ready" && store.rootId === null;
+  const rootFailed = store.rootStatus === "error"; // 트리 제자리에서 알린다(DR40). 본문은 비워 둔다.
+  const failed = !rootFailed && (list.status === "error" || childStatus === "error");
+  const loading = !noRoot && !failed && !rootFailed && (!current || list.status === "loading" || children === null);
+  const empty = !rootFailed && noRoot || (!loading && !failed && folders.length === 0 && documents.length === 0 && !explorer.draft);
 
   return (
     <div className="flex flex-col gap-space-base p-space-base md:p-space-lg">
@@ -83,7 +86,7 @@ export function ExplorerMain() {
             {copy.retry}
           </Button>
         </div>
-      ) : loading ? (
+      ) : rootFailed ? null : loading ? (
         <ListSkeleton />
       ) : empty ? (
         explorer.isAdmin ? (

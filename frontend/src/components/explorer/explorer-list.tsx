@@ -135,7 +135,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                     )}
                   </div>
                 </td>
-                {admin ? <StatusCells document={document} /> : null}
+                {admin ? <StatusCells document={document} folder={folder} /> : null}
                 <td className={cn(CELL, "whitespace-nowrap text-text-muted max-xl:hidden")}>{row.updatedAt ? modified(row.updatedAt) : copy.noValue}</td>
                 <td className={cn(CELL, "relative w-14")}>
                   {items.length > 0 && folder ? (
@@ -198,15 +198,17 @@ function DraftRow({ columns }: { columns: number }) {
   );
 }
 
-function StatusCells({ document }: { document: DocumentItem | undefined }) {
+function StatusCells({ document, folder }: { document: DocumentItem | undefined; folder: FolderItem | undefined }) {
   const none = <span className="text-text-muted">{copy.noValue}</span>;
   // 관리 범위 밖 문서(can_manage false)와 폴더는 상태 필드가 없다. 짐작해 채우지 않는다.
   if (!document || document.lifecycle === undefined) {
+    // 폴더는 서버가 준 기본 열람 범위만 보인다(부서 이름은 폴더 응답에 없다).
+    const folderScope = folder?.default_scope ? (folder.default_scope.visibility === "ORG" ? copy.scopeOrg : copy.scopeDepartments) : copy.noValue;
     return (
       <>
         <td className={CELL}>{none}</td>
         <td className={CELL}>{none}</td>
-        <td className={cn(CELL, "max-lg:hidden")}>{none}</td>
+        <td className={cn(CELL, "max-lg:hidden", !folder && "text-text-muted")}>{folder ? folderScope : none}</td>
       </>
     );
   }

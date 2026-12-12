@@ -122,7 +122,7 @@ export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose }: PanelP
               {copy.retry}
             </Button>
           </div>
-        ) : (
+        ) : store.rootId === null ? null : (
           <FolderTree
             label={copy.treeLabel}
             rows={rows}

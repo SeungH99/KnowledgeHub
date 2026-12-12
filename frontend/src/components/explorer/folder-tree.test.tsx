@@ -207,6 +207,17 @@ describe("FolderTree keyboard (APG treeview, DR48)", () => {
   });
 });
 
+describe("FolderTree motion (DR50)", () => {
+  it("rotates only the chevron, 150ms ease-out, and only when motion is allowed; the tree itself has no height animation", () => {
+    render(<Harness initialExpanded={["root", "a"]} />);
+    const chevron = within(item("가 규정")).getAllByTestId("tree-chevron")[0].querySelector("svg") as SVGElement;
+    expect(chevron.getAttribute("class")).toContain("motion-safe:duration-150");
+    expect(chevron.getAttribute("class")).toContain("motion-safe:ease-ui-out");
+    expect(chevron.getAttribute("class")).toContain("rotate-90");
+    expect(within(tree()).getAllByRole("group").every((group) => !/transition|animate/.test(group.getAttribute("class") ?? ""))).toBe(true);
+  });
+});
+
 describe("FolderTree rename and row menu (DR48)", () => {
   it("asks for a rename on F2 only where renaming is allowed", async () => {
     const user = userEvent.setup();
