@@ -51,6 +51,7 @@ function NewMenu({ onDraft }: { onDraft?: () => void }) {
       <Button ref={button} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(true)} data-focus-id="new-menu">
         <Icon name="plus" />
         {copy.newMenu}
+        <Icon name="chevron-down" />
       </Button>
       {open ? (
         <Menu

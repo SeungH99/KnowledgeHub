@@ -15,8 +15,10 @@ export function useFolderMenu() {
     const list: MenuItem[] = [];
     if (!explorer.isAdmin) list.push({ id: "open", label: copy.menu.open });
     if (explorer.canRename(folder)) list.push({ id: "rename", label: copy.menu.rename });
-    if (explorer.canMoveOrDelete(folder)) list.push({ id: "move", label: copy.menu.move }, { id: "remove", label: copy.menu.remove, danger: true });
+    if (explorer.canMoveOrDelete(folder)) list.push({ id: "move", label: copy.menu.move });
     list.push({ id: "ask", label: copy.menu.ask });
+    // 지우기는 메뉴 맨 아래 danger-text(SB-KH-S04-1440 ⑫, DR48).
+    if (explorer.canMoveOrDelete(folder)) list.push({ id: "remove", label: copy.menu.remove, danger: true });
     return list;
   }
 

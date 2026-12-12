@@ -123,7 +123,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                               explorer.openFolder(folder.id);
                               explorer.focusRow("heading", "title");
                             }}
-                            className="cursor-pointer border-0 bg-transparent p-0 text-left text-body text-text underline-offset-2 hover:underline"
+                            className="cursor-pointer border-0 bg-transparent p-0 text-left text-body text-primary underline underline-offset-2"
                           >
                             <span data-name>{row.name}</span>
                           </button>

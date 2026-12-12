@@ -191,7 +191,7 @@ describe("keyboard only: open, rename, move (completion condition, D5)", () => {
     treeItem("영업 매뉴얼").focus();
     await user.keyboard("{Shift>}{F10}{/Shift}");
     const menu = screen.getByRole("menu", { name: "영업 매뉴얼 작업" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["이름 바꾸기", "옮기기...", "지우기", "이 폴더에 질문"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["이름 바꾸기", "옮기기...", "이 폴더에 질문", "지우기"]);
     await user.keyboard("{ArrowDown}{Enter}");
     const dialog = await screen.findByRole("dialog", { name: "옮길 폴더 고르기 · 영업 매뉴얼" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
