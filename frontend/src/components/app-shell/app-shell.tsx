@@ -10,7 +10,7 @@ import { Overlay } from "./overlay";
 import { Rail } from "./rail";
 import { SidebarContent } from "./sidebar";
 import { Topbar } from "./topbar";
-import { useConversations } from "./use-conversations";
+import { useConversations, type ConversationsState } from "./use-conversations";
 
 export type AppShellProps = {
   session: Session;
@@ -29,6 +29,10 @@ export type AppShellProps = {
   menuExtra?: (close: () => void) => ReactNode;
   /** 메뉴 서랍이 열리고 닫힐 때 알린다(탐색기가 트리가 보이는지 안다). */
   onMenuDrawerChange?: (open: boolean) => void;
+  /** 지난 대화 목록을 밖에서 읽어 넘길 때(질의 화면이 같은 목록을 갱신한다). 없으면 셸이 직접 읽는다. */
+  conversations?: ConversationsState;
+  /** 사이드바에서 대화를 지웠다. */
+  onConversationDeleted?: (id: string) => void;
   onSignOut: () => Promise<void>;
   onSwitchDemo: (account: string) => Promise<void>;
   children: ReactNode;
@@ -38,11 +42,12 @@ const CONVERSATION_PATH = /^\/o\/[^/]+\/ask\/([^/?#]+)/;
 
 // 앱 셸(DS AppShell 카드, 화면정의서 DR21·DR31): 1280px 이상 사이드바 256, 768~1279 레일 64 + 펼치면 덮는 서랍, 768 미만 위 막대 + 서랍.
 // 구역은 사이드바 nav("주 메뉴"), 본문 main, 첫 Tab은 "본문으로 건너뛰기"(DR23).
-export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onMenuDrawerChange, onSignOut, onSwitchDemo, children }: AppShellProps) {
+export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onMenuDrawerChange, conversations: providedConversations, onConversationDeleted, onSignOut, onSwitchDemo, children }: AppShellProps) {
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const conversations = useConversations(org.id, session.user_id);
+  const ownConversations = useConversations(org.id, session.user_id, { enabled: !providedConversations });
+  const conversations = providedConversations ?? ownConversations;
   const wide = useMediaQuery("(min-width: 1280px)");
   useEffect(() => onMenuDrawerChange?.(drawerOpen), [drawerOpen, onMenuDrawerChange]);
   const currentConversationId = CONVERSATION_PATH.exec(pathname)?.[1] ?? null;
@@ -52,7 +57,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
     if (wide && variant === "chat") setDrawerOpen(false);
   }, [wide, variant]);
 
-  const sidebarProps = { session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo };
+  const sidebarProps = { session, org, pathname, conversations, currentConversationId, onConversationDeleted, onSignOut, onSwitchDemo };
 
   return (
     <>
