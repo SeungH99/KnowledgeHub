@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { copy } from "./copy";
+import { jamoOfKey, toJamo } from "./hangul";
 import type { TreeRow } from "./folder-store";
 import { Menu, type MenuItem } from "./row-menu";
 
@@ -124,16 +125,18 @@ export function FolderTree({
     onSelect(row.id);
   }
 
-  function typeAhead(char: string, from: number) {
+  // 이름 찾기는 자모 열로 비교한다(hangul.ts). 한글 IME가 켜져 있으면 key가 "Process"라 물리 키로 자모를 알아낸다.
+  function typeAhead(jamo: string, from: number) {
     const state = typed.current;
     if (state.timer) clearTimeout(state.timer);
-    state.text += char.toLowerCase();
+    state.text += jamo;
     state.timer = setTimeout(() => (state.text = ""), 700);
-    const repeated = [...state.text].every((letter) => letter === state.text[0]);
-    const needle = repeated ? state.text[0] : state.text;
+    const letters = [...state.text];
+    const repeated = letters.every((letter) => letter === letters[0]);
+    const needle = repeated ? letters[0] : state.text;
     const start = repeated ? from + 1 : from;
     const ordered = [...folderRows.slice(start), ...folderRows.slice(0, start)];
-    focusKey(ordered.find((row) => row.name.toLowerCase().startsWith(needle))?.id);
+    focusKey(ordered.find((row) => toJamo(row.name).startsWith(needle))?.id);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -188,9 +191,12 @@ export function FolderTree({
         if (current.kind === "folder" && onRenameRequest && (canRename?.(current.id) ?? true)) onRenameRequest(current.id);
         return;
       default:
-        if (event.key.length === 1 && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          typeAhead(event.key, Math.max(folderRows.findIndex((row) => row.id === stopKey), 0));
+        {
+          const jamo = event.key.length === 1 && !event.nativeEvent.isComposing ? toJamo(event.key) : jamoOfKey(event.code, event.shiftKey);
+          if (jamo) {
+            event.preventDefault();
+            typeAhead(jamo, Math.max(folderRows.findIndex((row) => row.id === stopKey), 0));
+          }
         }
     }
   }

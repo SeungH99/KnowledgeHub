@@ -322,3 +322,28 @@ describe("FolderTree states", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
+
+describe("FolderTree type-ahead with a Korean IME (review 8)", () => {
+  // IME가 켜진 채 트리(편집할 수 없는 요소)에서 누르면 브라우저는 key "Process"와 물리 키(code)만 준다.
+  const press = (code: string, shift = false) => {
+    const target = document.activeElement as HTMLElement;
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code, shiftKey: shift, bubbles: true, cancelable: true, isComposing: true }));
+  };
+
+  it("jumps to the folder whose name starts with the typed syllable, ㄱ then ㅜ for 구", async () => {
+    render(<Harness initialExpanded={["root"]} data={folderStoreReducer(store(), { type: "created", folder: f("g", "root", "구매 규정") })} />);
+    item("새봄유통").focus();
+    press("KeyR");
+    expect(document.activeElement).toBe(item("가 규정"));
+    press("KeyN");
+    expect(document.activeElement).toBe(item("구매 규정"));
+  });
+
+  it("still finds a folder when a whole syllable arrives as one character", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialExpanded={["root"]} data={folderStoreReducer(store(), { type: "created", folder: f("g", "root", "구매 규정") })} />);
+    item("새봄유통").focus();
+    await user.keyboard("구");
+    expect(document.activeElement).toBe(item("구매 규정"));
+  });
+});
