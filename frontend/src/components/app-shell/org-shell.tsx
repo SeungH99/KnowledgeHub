@@ -25,7 +25,7 @@ function ChatFrame({ children, ...shellProps }: ShellProps & { children: ReactNo
   const { org, session } = shellProps;
   const conversations = useConversations(org.id, session.user_id);
   return (
-    <AskProvider orgId={org.id} userId={session.user_id} isAdmin={org.role === "ADMIN"} conversations={conversations}>
+    <AskProvider orgId={org.id} userId={session.user_id} role={org.role} conversations={conversations}>
       <ChatShell {...shellProps} conversations={conversations}>
         {children}
       </ChatShell>

@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { Session } from "@/lib/api/auth";
+import type { Role, Session } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
 import { findFolderChain } from "@/lib/api/folder-path";
 import { fetchFolders, type FolderItem } from "@/lib/api/library";
@@ -34,6 +34,8 @@ type Opening = "idle" | "loading" | "error" | "missing";
 export type AskApi = {
   orgId: string;
   isAdmin: boolean;
+  /** 공개 시연 계정(체험 계정)이면 안내 띠를 보인다(DR14). */
+  isDemo: boolean;
   turns: AskTurn[];
   /** 위 막대와 숨김 h1에 쓰는 대화 제목(첫 질문 앞부분). 새 대화면 null. */
   title: string | null;
@@ -88,7 +90,7 @@ const SEED_LIMIT = 4;
 type Props = {
   orgId: string;
   userId: string;
-  isAdmin: boolean;
+  role: Role;
   /** 사이드바의 지난 대화 목록을 다시 읽게 한다(새 대화, 순서). */
   conversations: { reload: () => void };
   /** 번호 표식과 출처 목록 항목을 눌렀을 때. 출처·원문 패널(KH-S06)이 붙을 자리이고 지금은 아무 일도 하지 않는다. */
@@ -96,7 +98,7 @@ type Props = {
   children: ReactNode;
 };
 
-export function AskProvider({ orgId, userId, isAdmin, conversations, onOpenCitation, children }: Props) {
+export function AskProvider({ orgId, userId, role, conversations, onOpenCitation, children }: Props) {
   const pathname = usePathname() ?? "";
   const search = useSearchParams();
   const router = useRouter();
@@ -475,7 +477,8 @@ export function AskProvider({ orgId, userId, isAdmin, conversations, onOpenCitat
   const api = useMemo<AskApi>(
     () => ({
       orgId,
-      isAdmin,
+      isAdmin: role === "ADMIN",
+      isDemo: role === "DEMO",
       turns,
       title: title ?? (turns[0]?.question ?? null),
       opening,
@@ -523,7 +526,7 @@ export function AskProvider({ orgId, userId, isAdmin, conversations, onOpenCitat
       headingFocus,
       composerFocus,
     }),
-    [orgId, isAdmin, turns, title, opening, locked, draft, inputError, scope, pickerOpen, seeds, seedsFailed, folders, noDocuments, polite, alertText, submit, chooseSeed, chooseFolder, retry, widen, refreshConversation, routeId, resetAll, openConversation, onOpenCitation, sessionDialogOpen, signedIn, headingFocus, composerFocus],
+    [orgId, role, turns, title, opening, locked, draft, inputError, scope, pickerOpen, seeds, seedsFailed, folders, noDocuments, polite, alertText, submit, chooseSeed, chooseFolder, retry, widen, refreshConversation, routeId, resetAll, openConversation, onOpenCitation, sessionDialogOpen, signedIn, headingFocus, composerFocus],
   );
 
   return <AskContext.Provider value={api}>{children}</AskContext.Provider>;

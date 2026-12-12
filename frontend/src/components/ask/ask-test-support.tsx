@@ -135,17 +135,18 @@ export function installServer(server: Server) {
 export type NavState = { pathname: string; search: string };
 
 /** 질의 화면을 그린다. next/navigation은 시험 파일에서 nav 객체를 읽도록 모의한다. */
-export function mountAsk(options: { isAdmin?: boolean; reload?: () => void; userId?: string } = {}) {
+export function mountAsk(options: { isAdmin?: boolean; role?: "ADMIN" | "MEMBER" | "DEMO"; reload?: () => void; userId?: string } = {}) {
   const reload = options.reload ?? vi.fn();
-  const view = (isAdmin: boolean) => (
+  const role = options.isAdmin ? "ADMIN" : (options.role ?? "MEMBER");
+  const view = () => (
     <SessionProvider>
-      <AskProvider orgId={ORG} userId={options.userId ?? "7"} isAdmin={isAdmin} conversations={{ reload }}>
+      <AskProvider orgId={ORG} userId={options.userId ?? "7"} role={role} conversations={{ reload }}>
         <AskScreen />
       </AskProvider>
     </SessionProvider>
   );
-  const result = render(view(options.isAdmin ?? false));
-  return { ...result, reload, rerenderAsk: () => result.rerender(view(options.isAdmin ?? false)) };
+  const result = render(view());
+  return { ...result, reload, rerenderAsk: () => result.rerender(view()) };
 }
 
 export const turn = (id: string, over: Partial<ConversationDetail["turns"][number]> = {}): ConversationDetail["turns"][number] => ({

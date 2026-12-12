@@ -35,7 +35,7 @@ function inAsk(path: string, page: React.ReactNode) {
   return inOrg(
     "MEMBER",
     <SessionProvider>
-      <AskProvider orgId={ORG} userId="1" isAdmin={false} conversations={{ reload: () => undefined }}>
+      <AskProvider orgId={ORG} userId="1" role="MEMBER" conversations={{ reload: () => undefined }}>
         {page}
       </AskProvider>
     </SessionProvider>,

@@ -114,6 +114,19 @@ describe("첫 화면 (DR7, DR35, 세부 확정 2)", () => {
   });
 });
 
+describe("공개 시연 안내 (DR14)", () => {
+  it("shows the one-line suggestion to a demo account only, without any remaining count", async () => {
+    const { unmount } = mountAsk({ role: "DEMO" });
+    expect(await screen.findByText("같은 질문을 영업팀으로 해 보세요")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/남은/);
+    unmount();
+
+    mountAsk({ role: "MEMBER" });
+    await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+    expect(screen.queryByText("같은 질문을 영업팀으로 해 보세요")).toBeNull();
+  });
+});
+
 describe("질문하기 (DR6, DR10, DR19)", () => {
   it("shows the question at once, locks the composer, follows the stages, then shows the answer and unlocks", async () => {
     const live = liveStream();

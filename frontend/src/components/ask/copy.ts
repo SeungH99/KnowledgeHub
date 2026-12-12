@@ -12,6 +12,8 @@ export const askCopy = {
   noDocuments: "아직 볼 수 있는 문서가 없습니다.",
   manageDocuments: "문서 관리",
   loadingConversation: "대화를 불러오는 중",
+  // 공개 시연 안내(DR14). 남은 횟수는 보이지 않는다(DR15).
+  demoNotice: "같은 질문을 영업팀으로 해 보세요",
   turnLabel: (index: number) => `답변 ${index}`,
   // 첫 화면을 불러오지 못했을 때(가안): 예시 질문과 폴더 칩 자리만 비고 입력창은 쓸 수 있다.
   firstScreenFailed: "예시 질문을 불러오지 못했습니다.",

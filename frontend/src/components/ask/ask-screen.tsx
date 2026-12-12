@@ -56,6 +56,8 @@ export function AskScreen() {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className={cn("mx-auto flex min-h-full max-w-answer-max flex-col gap-space-xl px-space-base py-space-lg md:px-space-xl", showFirst && "justify-center")}>
+          {ask.isDemo ? <p className="m-0 rounded-md bg-info-bg px-3.5 py-3 text-info-text">{askCopy.demoNotice}</p> : null}
+
           {ask.opening === "loading" ? (
             <div aria-busy="true" aria-label={askCopy.loadingConversation} className="flex flex-col gap-space-md">
               <Skeleton className="w-1/3 self-end" />
