@@ -236,7 +236,7 @@ export function FolderTree({
           <div className={cn(ROW_BASE, ROW_HEIGHT, "text-danger-text")} style={indent} onClick={(event) => onRowClick(event, row)}>
             <span className="size-4 shrink-0" aria-hidden="true" />
             <span>{copy.treeFailed}</span>
-            <span className="ml-auto rounded-md border border-border-control bg-surface px-space-sm text-label text-text" aria-hidden="true">
+            <span className="ml-auto shrink-0 rounded-md border border-border-control bg-surface px-space-sm text-label whitespace-nowrap text-text" aria-hidden="true">
               {copy.retry}
             </span>
           </div>
