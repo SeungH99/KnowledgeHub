@@ -136,12 +136,19 @@ describe("failures before and during the stream (DR10, DR26)", () => {
 
   it("maps the other refusals", () => {
     expect(failureOfError(problem(401, "AUTH_REQUIRED"))).toBe("session");
-    expect(failureOfError(problem(404, "NOT_FOUND"))).toBe("conversation_missing");
+    expect(failureOfError(problem(404, "NOT_FOUND"), { conversation: true, seed: false })).toBe("conversation_missing");
     expect(failureOfError(problem(403, "CSRF_FAILED"))).toBe("rejected");
     expect(failureOfError(problem(403, "ROLE_REQUIRED"))).toBe("rejected");
     expect(failureOfError(problem(400, "INVALID_INPUT"))).toBe("rejected");
     expect(failureOfError(problem(503, "SEARCH_UNAVAILABLE"))).toBe("search");
     expect(failureOfError(problem(500, "INTERNAL_ERROR"))).toBe("search");
+  });
+
+  it("reads a 404 by what was sent: the API answers 404 for a missing seed question too, so a seed-only or conversation-less request is a plain refusal", () => {
+    expect(failureOfError(problem(404, "NOT_FOUND"), { conversation: false, seed: true })).toBe("rejected");
+    expect(failureOfError(problem(404, "NOT_FOUND"), { conversation: false, seed: false })).toBe("rejected");
+    // 대화와 시드를 같이 보냈으면 본문으로 가를 수 없다(둘 다 NOT_FOUND). 부르는 쪽이 대화를 다시 열어 본다.
+    expect(failureOfError(problem(404, "NOT_FOUND"), { conversation: true, seed: true })).toBe("conversation_missing");
   });
 
   it("calls a dropped connection a network failure", () => {

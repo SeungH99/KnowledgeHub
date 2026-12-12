@@ -344,6 +344,49 @@ describe("실패 (DR10, DR26)", () => {
     expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes("이전 질문의 답변을 만드는 중입니다."))).toBe(true);
   });
 
+  it("a missing example question (404) is a plain request failure: the screen, the address and the conversation stay", async () => {
+    server.query = () => problem(404, { code: "NOT_FOUND" });
+    mountAsk();
+    await userEvent.click(await screen.findByRole("button", { name: "견적은 몇 곳에서 받아야 하나요?" }));
+
+    await userEvent.type(field(), "{Enter}");
+
+    expect(await screen.findByText("요청을 처리하지 못했습니다.")).toBeTruthy();
+    expect(screen.queryByText("대화를 찾을 수 없습니다.")).toBeNull();
+    expect(screen.getByRole("heading", { name: "견적은 몇 곳에서 받아야 하나요?" })).toBeTruthy();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("a 404 for a follow-up with a plain question means the conversation is gone: first screen, question back in the composer", async () => {
+    let count = 0;
+    server.query = () => (count++ === 0 ? completeStream(newTurn(), sse("result", ANSWERED)) : problem(404, { code: "NOT_FOUND" }));
+    mountAsk();
+    await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+    await ask("첫 질문");
+    await waitFor(() => expect(field().readOnly).toBe(false));
+
+    await ask("둘째 질문");
+
+    expect(await screen.findByText("대화를 찾을 수 없습니다.")).toBeTruthy();
+    expect(field().value).toBe("둘째 질문");
+  });
+
+  it("a 404 for a follow-up that used an example question asks the server which one is missing: a live conversation means the example is", async () => {
+    let count = 0;
+    server.query = () => (count++ === 0 ? completeStream(newTurn(), sse("result", WITHHELD)) : problem(404, { code: "NOT_FOUND" }));
+    server.conversations["c-new"] = conversation("c-new", [turn("t-1")]);
+    mountAsk();
+    await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+    await ask("첫 질문");
+    await waitFor(() => expect(field().readOnly).toBe(false));
+    await userEvent.click((await screen.findAllByRole("button", { name: "견적은 몇 곳에서 받아야 하나요?" }))[0]);
+
+    await userEvent.type(field(), "{Enter}");
+
+    expect(await screen.findByText("요청을 처리하지 못했습니다.")).toBeTruthy();
+    expect(screen.queryByText("대화를 찾을 수 없습니다.")).toBeNull();
+  });
+
   it("429 APP_RATE_LIMITED has its own line", async () => {
     server.query = () => problem(429, { code: "RATE_LIMITED", reason: "APP_RATE_LIMITED" });
     mountAsk();

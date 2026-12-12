@@ -98,11 +98,16 @@ export function bandGroup(reason: string): BandGroup {
   return "verification";
 }
 
-export function failureOfError(error: unknown): QueryFailure {
+/** 질의 요청이 무엇을 실었는가. 서버는 없는 대화와 없는 예시 질문 둘 다 404 NOT_FOUND로 답한다. */
+export type SentRefs = { conversation: boolean; seed: boolean };
+
+export function failureOfError(error: unknown, sent: SentRefs = { conversation: false, seed: false }): QueryFailure {
   if (error instanceof NetworkError) return "network";
   if (!(error instanceof ApiError)) return "search";
   if (error.status === 401) return "session";
-  if (error.status === 404) return "conversation_missing";
+  // 대화를 실었을 때만 대화가 사라진 것이다. 대화 없이 온 404는 없는 예시 질문이라 화면은 그대로 두고 요청 실패로 알린다.
+  // 둘을 같이 실었으면 본문으로 가를 수 없어 conversation_missing으로 돌려주고 부르는 쪽이 대화를 열어 확인한다.
+  if (error.status === 404) return sent.conversation ? "conversation_missing" : "rejected";
   if (error.status === 429) return error.problem.reason === "GENERATION_IN_PROGRESS" ? "in_progress" : "app_limit";
   if (error.status === 400 || error.status === 403) return "rejected";
   return "search";

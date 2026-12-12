@@ -329,7 +329,16 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
         }
       } catch (error) {
         if (!live()) return;
-        const failure = failureOfError(error);
+        let failure = failureOfError(error, { conversation: Boolean(request.conversationId), seed: Boolean(request.seedQuestionId) });
+        if (failure === "conversation_missing" && request.seedQuestionId && request.conversationId) {
+          // 없는 대화와 없는 예시 질문이 같은 404다. 대화가 아직 열리면 없는 것은 예시 질문이다.
+          const stillThere = await fetchConversation(orgId, request.conversationId).then(
+            () => true,
+            () => false,
+          );
+          if (!live()) return;
+          if (stillThere) failure = "rejected";
+        }
         if (failure === "session") {
           // 제자리 로그인: 보낸 질문은 입력창으로 돌려놓고 자동으로 다시 보내지 않는다(DR11).
           const question = turnsRef.current.find((turn) => turn.key === currentKey)?.question ?? "";
