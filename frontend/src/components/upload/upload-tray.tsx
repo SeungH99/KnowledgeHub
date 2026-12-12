@@ -179,12 +179,12 @@ function BatchTray({ batch, compact }: { batch: UploadBatch; compact: boolean })
 
           <div className="flex flex-wrap gap-space-sm">
             {view.phase === "sending" ? (
-              <Button variant="secondary" busy={view.cancelling} onClick={() => void uploads.cancelRemaining(batch.id)}>
+              <Button variant="secondary" className="w-full" busy={view.cancelling} onClick={() => void uploads.cancelRemaining(batch.id)}>
                 {uploadCopy.tray.cancelRemaining}
               </Button>
             ) : null}
             {view.canResend && view.phase !== "sending" ? (
-              <Button variant="secondary" onClick={() => uploads.resendFailed(batch.id)}>
+              <Button variant="secondary" className="w-full" onClick={() => uploads.resendFailed(batch.id)}>
                 {uploadCopy.tray.resendFailed}
               </Button>
             ) : null}

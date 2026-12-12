@@ -185,10 +185,10 @@ function AdminAccessCheck({ orgId }: { orgId: string }) {
                     const text = accessCopy.reasons[reason.code];
                     return (
                       <tr key={reason.code} className="border-b border-border">
-                        <th scope="row" className="px-space-md py-space-sm text-left font-normal text-text">
+                        <th scope="row" className="px-space-md py-space-sm text-left font-normal whitespace-nowrap text-text">
                           {text.label}
                         </th>
-                        <td className="px-space-md py-space-sm">{reason.passed ? accessCopy.result.allowed : accessCopy.result.denied}</td>
+                        <td className="px-space-md py-space-sm whitespace-nowrap">{reason.passed ? accessCopy.result.allowed : accessCopy.result.denied}</td>
                         <td className="px-space-md py-space-sm text-text-secondary">{reason.passed ? text.passed : text.failed}</td>
                       </tr>
                     );
