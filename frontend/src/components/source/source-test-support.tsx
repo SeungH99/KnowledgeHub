@@ -83,7 +83,7 @@ export const RESULT: QueryResult = {
 
 export type ViewerServer = {
   /** 청크 ID -> 응답. 없으면 404(권한 없음과 같은 거절). */
-  chunks: Record<string, ChunkDetail | "refused" | "error">;
+  chunks: Record<string, ChunkDetail | "refused" | "error" | "unauthorized">;
   calls: string[];
 };
 
@@ -99,6 +99,7 @@ export function installViewerServer(server: ViewerServer, extra?: (url: string, 
       if (chunk) {
         const found = server.chunks[decodeURIComponent(chunk[1])];
         if (found === "error") return json({ code: "SERVER_ERROR", status: 500 }, 500);
+        if (found === "unauthorized") return json({ code: "AUTH_REQUIRED", status: 401 }, 401);
         return found && found !== "refused" ? json(found) : refused();
       }
       return json({});

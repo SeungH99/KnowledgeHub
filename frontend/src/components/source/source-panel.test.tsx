@@ -201,6 +201,54 @@ describe("권한 또는 버전 변경 (DR9)", () => {
   });
 });
 
+describe("세션 만료(401)는 접근 거절이 아니다", () => {
+  it("keeps the answer's marker available and offers a retry that works once the session is back (first load)", async () => {
+    server.chunks["k-pdf"] = "unauthorized";
+    const { props } = mount("c1");
+
+    expect(await screen.findByText("근거를 불러오지 못했습니다.")).toBeTruthy();
+    expect(screen.queryByText("이 근거는 지금 확인할 수 없습니다")).toBeNull();
+    expect(props.onAvailability).not.toHaveBeenCalled();
+
+    server.chunks["k-pdf"] = CHUNKS["k-pdf"];
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(await screen.findByText(/제3조/)).toBeTruthy();
+    expect(props.onAvailability).toHaveBeenLastCalledWith(true);
+  });
+
+  it("keeps the evidence and shows the original-failed line when the re-check before [원문 열기] gets 401, then retries", async () => {
+    openPdf.mockResolvedValue(fakePdf());
+    const { props } = mount("c1");
+    await screen.findByText(/제3조/);
+    server.chunks["k-pdf"] = "unauthorized";
+
+    await userEvent.click(screen.getByRole("button", { name: "원문 열기" }));
+
+    expect(await screen.findByText("원문을 불러오지 못했습니다.")).toBeTruthy();
+    expect(screen.getByText(/제3조/)).toBeTruthy();
+    expect(screen.queryByText("이 근거는 지금 확인할 수 없습니다")).toBeNull();
+    expect(props.onAvailability).not.toHaveBeenCalledWith(false);
+
+    server.chunks["k-pdf"] = CHUNKS["k-pdf"];
+    await userEvent.click(screen.getByRole("button", { name: "원문 다시 시도" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "원문 2쪽" })).toBeTruthy();
+  });
+
+  it("treats a 401 on a range request as a failed original, not a hidden one, and retries", async () => {
+    openPdf.mockResolvedValueOnce(fakePdf({ renderPage: vi.fn(async () => Promise.reject({ name: "ResponseException", status: 401 })) })).mockResolvedValueOnce(fakePdf());
+    const { props } = mount("c1");
+    await screen.findByText(/제3조/);
+
+    await userEvent.click(screen.getByRole("button", { name: "원문 열기" }));
+
+    expect(await screen.findByText("원문을 불러오지 못했습니다.")).toBeTruthy();
+    expect(screen.getByText(/제3조/)).toBeTruthy();
+    expect(props.onAvailability).not.toHaveBeenCalledWith(false);
+    await userEvent.click(screen.getByRole("button", { name: "원문 다시 시도" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "원문 2쪽" })).toBeTruthy();
+  });
+});
+
 describe("근거 문단 페이드 (200ms, DESIGN.md Motion)", () => {
   it("fades the passage in when the source changes but not when the same source is opened again", async () => {
     const first = mount("c1");

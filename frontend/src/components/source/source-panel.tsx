@@ -5,7 +5,6 @@ import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError } from "@/lib/api/client";
 import type { CitationItem } from "@/lib/api/queries";
 import { fetchChunk, isRefusal, type ChunkDetail } from "@/lib/api/viewer";
 import { viewPath } from "@/lib/routes";
@@ -108,7 +107,7 @@ function SourceBody({ orgId, source, nonce, report, titleRef }: BodyProps) {
       setMode("original");
     } catch (error) {
       if (!alive.current) return;
-      if (isRefusal(error) || (error instanceof ApiError && error.status === 401)) unavailable();
+      if (isRefusal(error)) unavailable();
       else setOriginalFailed(true);
     } finally {
       if (alive.current) setChecking(false);
