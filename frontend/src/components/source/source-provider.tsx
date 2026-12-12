@@ -16,6 +16,8 @@ export type SourceController = {
   current: string | null;
   /** 출처를 열 때마다 오른다. 같은 출처를 다시 눌러도 패널이 다시 조회한다(DR8). */
   nonce: number;
+  /** 번호 표식이나 출처 목록 항목을 누를 때마다 오른다. 이미 열린 패널도 제목으로 포커스를 옮긴다(이전·다음은 옮기지 않는다). */
+  opens: number;
   /** 번호 표식과 출처 목록 항목을 눌렀다(#15의 `onOpenCitation` 확장 자리). */
   open: OpenCitation;
   /** 패널의 [이전]·[다음]. 주소만 바꾼다(한 번 더 뒤로 가기가 필요 없게 replace). */
@@ -61,6 +63,7 @@ export function SourceProvider({ scope, children }: Props) {
   const search = useSearchParams();
   const current = search?.get(SOURCE_PARAM) ?? null;
   const [nonce, setNonce] = useState(0);
+  const [opens, setOpens] = useState(0);
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set());
   const [lastScope, setLastScope] = useState(scope);
   const trigger = useRef<HTMLElement | null>(null);
@@ -92,6 +95,7 @@ export function SourceProvider({ scope, children }: Props) {
       if (!target.turnId) return;
       trigger.current = target.trigger;
       setNonce((value) => value + 1);
+      setOpens((value) => value + 1);
       navigate(sourceParam(target.turnId, target.citation.id), current ? "replace" : "push");
     },
     [navigate, current],
@@ -125,7 +129,7 @@ export function SourceProvider({ scope, children }: Props) {
     });
   }, []);
 
-  const controller = useMemo<SourceController>(() => ({ current, nonce, open, go, close, clearInvalid, report, trigger }), [current, nonce, open, go, close, clearInvalid, report]);
+  const controller = useMemo<SourceController>(() => ({ current, nonce, opens, open, go, close, clearInvalid, report, trigger }), [current, nonce, opens, open, go, close, clearInvalid, report]);
   const status = useMemo<SourceStatus>(
     () => ({
       isActive: (turnId, citationId) => current !== null && current === keyOf(turnId, citationId),

@@ -50,6 +50,8 @@ describe("열람 API 읽기 (API 명세서 5절)", () => {
     await expect(fetchViewContent(`/api/v1/organizations/${ORG}/documents/${DOC}/view/content/`)).resolves.toBe("<h1 data-loc='{}'>제목</h1>");
     expect(calls[0].url).toBe(`/api/v1/organizations/${ORG}/documents/${DOC}/view/content/`);
     expect(calls[0].init.cache).toBe("no-store");
+    // DRF는 JSON 렌더러만 갖고 있어 Accept: text/html이면 406이다(실제 스택에서 확인). 어떤 유형이든 받는다고 알린다.
+    expect(new Headers(calls[0].init.headers).get("Accept")).toBe("*/*");
   });
 
   it("raises a refusal as ApiError and recognises only 404 as the same refusal for every reason", async () => {

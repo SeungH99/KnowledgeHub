@@ -128,6 +128,21 @@ describe("1280px 이상: 대화 옆 패널 (DR21, DR23)", () => {
     await waitFor(() => expect(marker("출처 2, 거래처 관리 매뉴얼 3. 거래처 등록").getAttribute("aria-pressed")).toBe("true"));
   });
 
+  it("moves focus to the panel title when another marker is pressed while the panel is already open, but not when previous or next is pressed", async () => {
+    mount();
+    await userEvent.click((await screen.findAllByRole("button", { name: "출처 1, 구매 승인 절차 2쪽" }))[0]);
+    const title = await panelTitle();
+    await screen.findByText(/제3조\(사전 승인\)/);
+
+    await userEvent.click(screen.getByRole("button", { name: "다음 출처" }));
+    await screen.findByText(/신규 거래처는 등록 신청서/);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "다음 출처" }));
+
+    await userEvent.click(marker("출처 3, 경비 지침 14~15줄"));
+    await screen.findByText("출장비는 출장 종료 후 정산한다.");
+    expect(document.activeElement).toBe(title);
+  });
+
   it("opens a panel that is already in the address once the conversation has loaded", async () => {
     navHistory.reset(`${PATH}?source=t1.c3`);
     mount();

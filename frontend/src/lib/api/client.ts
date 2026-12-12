@@ -121,7 +121,7 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
 
 /** GET 응답을 글자로 읽는다(열람 화면의 정화 HTML). 오류와 세션 만료 알림은 apiRequest와 같고 응답은 캐시하지 않는다. */
 export async function apiText(path: string, options: { signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<string> {
-  const response = await send(path, { method: "GET", headers: { Accept: "text/html", ...options.headers }, signal: options.signal, cache: "no-store" });
+  const response = await send(path, { method: "GET", headers: { Accept: "*/*", ...options.headers }, signal: options.signal, cache: "no-store" });
   if (response.ok) return response.text();
   const error = await readProblem(response);
   if (error.status === 401 && error.code === "AUTH_REQUIRED") {

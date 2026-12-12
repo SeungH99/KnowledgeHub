@@ -55,6 +55,12 @@ export function SourcePanelHost() {
     wasOpen.current = open;
   }, [open, wide, source.trigger]);
 
+  // 이미 열린 패널에서 다른 번호 표식을 눌러도 제목으로 옮긴다(표식에 남은 미리보기도 함께 사라진다). [이전]·[다음]은 눌린 단추에 포커스를 둔다.
+  useEffect(() => {
+    if (source.opens > 0 && open && wide) titleRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source.opens]);
+
   const panel = shown ? (
     <SourcePanel
       orgId={ask.orgId}
