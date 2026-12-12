@@ -1,0 +1,81 @@
+"use client";
+
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { cn } from "@/lib/utils";
+
+export type MenuItem = { id: string; label: string; danger?: boolean };
+export type MenuCloseReason = "select" | "escape" | "tab" | "outside";
+
+type Props = {
+  label: string;
+  items: readonly MenuItem[];
+  onSelect: (id: string) => void;
+  onClose: (reason: MenuCloseReason) => void;
+  className?: string;
+  style?: CSSProperties;
+};
+
+// 행 메뉴(WAI-ARIA menu 패턴): 열면 첫 항목에 포커스, ↑↓ 이동(끝에서 돌아옴), Home/End, Enter·Space 선택, Esc는 닫기, Tab도 닫기.
+// 포커스를 어디로 돌릴지는 연 쪽이 정한다(onClose 사유로 구분). 메뉴는 연 컨트롤과 같은 층 안에 그려 서랍·대화상자의 포커스 가둠과 겹치지 않는다.
+export function Menu({ label, items, onSelect, onClose, className, style }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close.current("outside");
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const entries = Array.from(root.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
+    const index = entries.indexOf(document.activeElement as HTMLElement);
+    const go = (target: number) => {
+      event.preventDefault();
+      entries[(target + entries.length) % entries.length]?.focus();
+    };
+    if (event.key === "ArrowDown") go(index + 1);
+    else if (event.key === "ArrowUp") go(index - 1);
+    else if (event.key === "Home") go(0);
+    else if (event.key === "End") go(entries.length - 1);
+    else if (event.key === "Escape") {
+      // 위의 서랍·대화상자가 같은 Esc로 닫히지 않게 먼저 처리한 것으로 표시한다.
+      event.preventDefault();
+      close.current("escape");
+    } else if (event.key === "Tab") close.current("tab");
+  }
+
+  return (
+    <div
+      ref={root}
+      role="menu"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      style={style}
+      className={cn("z-30 flex min-w-48 flex-col rounded-md border border-border bg-surface p-1 shadow-raised", className)}
+    >
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          onClick={() => {
+            onSelect(item.id);
+            close.current("select");
+          }}
+          className={cn(
+            "flex h-touch-target w-full cursor-pointer items-center rounded-sm border-0 bg-transparent px-space-md text-left text-body hover:bg-surface-muted focus-visible:bg-surface-muted",
+            item.danger ? "text-danger-text" : "text-text",
+          )}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
