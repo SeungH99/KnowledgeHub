@@ -5,6 +5,9 @@ const backend = process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:8300";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // Next가 응답을 gzip하면 rewrites로 넘기는 질의 SSE(POST /queries/)가 끝날 때까지 쌓여 단계 알림이 결과와 한꺼번에 온다(이슈 15에서 확인).
+  // 압축은 앞단(Nginx)이 맡고 그쪽도 이 경로만 버퍼링을 끄고 압축에서 뺀다(API 명세서 4절, Outside #11).
+  compress: false,
   // Django URL은 끝 슬래시가 있다. Next가 슬래시를 떼어 리다이렉트하지 않게 하고 슬래시 있는 경로를 따로 넘긴다.
   skipTrailingSlashRedirect: true,
   // rewrites가 넘기는 요청 본문은 기본 10MB까지만 읽는다(넘으면 뒤가 잘려 올리기가 끝나지 않는다). 가장 큰 형식 상한이 25 MiB(PDF, PPTX, CSV)이므로 multipart 여유를 더해 30mb로 올린다.
