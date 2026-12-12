@@ -67,6 +67,8 @@ type ExplorerApi = {
   retryList: () => void;
   ensureChildren: (id: string) => void;
   askIn: (id: string) => void;
+  /** 트리가 지금 화면에 보이는가를 틀이 알린다. 안 보이면 확정 뒤 포커스를 트리 대신 제목으로 보낸다. */
+  setTreeVisible: (visible: boolean) => void;
   focusRow: (area: FocusTarget["area"], id: string) => void;
   // 쓰기
   startDraft: (draft: Draft) => void;
@@ -121,6 +123,7 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
   const intents = useRef({ create: new WriteIntent(), rename: new WriteIntent(), move: new WriteIntent(), remove: new WriteIntent(), document: new WriteIntent() });
   const currentRef = useRef<string | null>(null);
   currentRef.current = currentId;
+  const treeVisible = useRef(true);
   const renamingRef = useRef(renaming);
   renamingRef.current = renaming;
   const storeRef = useRef(store);
@@ -207,6 +210,12 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [currentId, orgId, ensureChildren, listNonce]);
 
+  // 트리 행으로 보낸다. 트리가 화면에 없으면(768~1279의 닫힌 서랍, 접은 트리) 닫힌 곳으로 포커스가 사라지므로 제목으로 보낸다.
+  function focusTreeRow(id: string) {
+    if (treeVisible.current) focusRow("tree", id);
+    else focusRow("heading", "title");
+  }
+
   const current = currentId ? (store.nodes[currentId]?.folder ?? null) : null;
   const folderOf = (id: string) => storeRef.current.nodes[id]?.folder ?? null;
 
@@ -255,7 +264,8 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
   }, []);
   const cancelDraft = useCallback(() => {
     setDraft(null);
-    focusRow("heading", "new-menu");
+    // [새로 만들기] 단추는 트리 칸에 있다. 칸이 닫혀 있으면(서랍) 제목으로 돌아간다.
+    focusRow("heading", treeVisible.current ? "new-menu" : "title");
   }, [focusRow]);
 
   async function submitDraft(raw: string): Promise<FieldResult> {
@@ -349,7 +359,7 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     setAnnouncement(copy.announce.removed(folder.name));
     if (currentId === folder.id && parentId) setCurrentId(parentId);
     else if (currentId) setListNonce((value) => value + 1);
-    if (parentId) focusRow("tree", parentId);
+    if (parentId) focusTreeRow(parentId);
   }
 
   async function confirmMove(targetId: string) {
@@ -372,7 +382,7 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     for (const id of chain) void ensureChildren(id);
     setAnnouncement(copy.announce.moved(folder.name, folderOf(targetId)?.name ?? ""));
     setListNonce((value) => value + 1);
-    focusRow("tree", folder.id);
+    focusTreeRow(folder.id);
   }
 
   const api: ExplorerApi = {
@@ -402,6 +412,9 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     retryList: () => setListNonce((value) => value + 1),
     ensureChildren: (id) => void ensureChildren(id),
     askIn: (id) => router.push(askInFolderPath(orgId, id)),
+    setTreeVisible: (visible) => {
+      treeVisible.current = visible;
+    },
     focusRow,
     startDraft,
     cancelDraft,

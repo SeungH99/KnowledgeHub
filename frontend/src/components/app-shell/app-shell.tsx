@@ -27,6 +27,8 @@ export type AppShellProps = {
   topbarBack?: { label: string; onClick: () => void; disabled?: boolean };
   /** 768px 미만 메뉴 서랍 안에서 지난 대화 목록 자리에 들어갈 것(탐색기 트리). 서랍을 닫는 함수를 받는다. */
   menuExtra?: (close: () => void) => ReactNode;
+  /** 메뉴 서랍이 열리고 닫힐 때 알린다(탐색기가 트리가 보이는지 안다). */
+  onMenuDrawerChange?: (open: boolean) => void;
   onSignOut: () => Promise<void>;
   onSwitchDemo: (account: string) => Promise<void>;
   children: ReactNode;
@@ -36,12 +38,13 @@ const CONVERSATION_PATH = /^\/o\/[^/]+\/ask\/([^/?#]+)/;
 
 // 앱 셸(DS AppShell 카드, 화면정의서 DR21·DR31): 1280px 이상 사이드바 256, 768~1279 레일 64 + 펼치면 덮는 서랍, 768 미만 위 막대 + 서랍.
 // 구역은 사이드바 nav("주 메뉴"), 본문 main, 첫 Tab은 "본문으로 건너뛰기"(DR23).
-export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onSignOut, onSwitchDemo, children }: AppShellProps) {
+export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onMenuDrawerChange, onSignOut, onSwitchDemo, children }: AppShellProps) {
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const conversations = useConversations(org.id, session.user_id);
   const wide = useMediaQuery("(min-width: 1280px)");
+  useEffect(() => onMenuDrawerChange?.(drawerOpen), [drawerOpen, onMenuDrawerChange]);
   const currentConversationId = CONVERSATION_PATH.exec(pathname)?.[1] ?? null;
 
   // 열린 채 1280px 이상으로 넓히면 서랍을 닫고 펼친 사이드바로 바꾼다(탐색기는 레일이 계속 있어 닫지 않는다).

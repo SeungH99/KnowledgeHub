@@ -145,3 +145,60 @@ describe("explorer layout across widths (DR31, DR47, 세부 확정 15)", () => {
     expect(within(slot()).queryByRole("button", { name: "올리기" })).toBeNull();
   });
 });
+
+describe("focus after a confirmed action when the tree is not on screen (review 5)", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+
+  it("goes to the heading, not into a closed drawer, after deleting a folder from a list row at 768-1279", async () => {
+    const user = userEvent.setup();
+    resize(1000);
+    mount();
+    await screen.findByRole("table", { name: /새봄유통/ });
+    await user.click(screen.getByRole("button", { name: "빈 폴더 작업" }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "지우기" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "폴더 지우기" }));
+    await waitFor(() => expect(screen.queryByRole("row", { name: /빈 폴더/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(h1()));
+  });
+
+  it("goes to the heading after moving a folder from a list row at 768-1279", async () => {
+    const user = userEvent.setup();
+    resize(1000);
+    mount();
+    await screen.findByRole("table", { name: /새봄유통/ });
+    await user.click(screen.getByRole("button", { name: "영업 매뉴얼 작업" }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "옮기기..." }));
+    const dialog = await screen.findByRole("dialog", { name: /옮길 폴더 고르기/ });
+    const picker = within(dialog).getByRole("tree", { name: "옮길 폴더" });
+    within(picker).getByRole("treeitem", { name: "구매 규정" }).focus();
+    await user.keyboard("{Enter}");
+    await user.click(within(dialog).getByRole("button", { name: "여기로 옮기기" }));
+    await waitFor(() => expect(screen.queryByRole("row", { name: /영업 매뉴얼/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(h1()));
+  });
+
+  it("goes to the heading when a new-name field opened from the drawer is cancelled", async () => {
+    const user = userEvent.setup();
+    resize(1000);
+    mount();
+    await user.click(await within(slot()).findByRole("button", { name: "폴더 트리 열기" }));
+    const drawer = await screen.findByRole("dialog", { name: "폴더" });
+    await user.click(within(drawer).getByRole("button", { name: "새로 만들기" }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /폴더/ }));
+    await screen.findByRole("textbox", { name: "새 폴더 이름" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "새 폴더 이름" })).toBeNull());
+    expect(document.activeElement).toBe(h1());
+  });
+
+  it("still goes to the tree row when the tree is on screen (>=1280)", async () => {
+    const user = userEvent.setup();
+    mount();
+    const tree = await within(slot()).findByRole("tree", { name: "폴더" });
+    await screen.findByRole("table", { name: /새봄유통/ });
+    await user.click(screen.getByRole("button", { name: "빈 폴더 작업" }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "지우기" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "폴더 지우기" }));
+    await waitFor(() => expect(document.activeElement).toBe(within(tree).getByRole("treeitem", { name: "새봄유통" })));
+  });
+});
