@@ -13,4 +13,10 @@ describe("next.config rewrites", () => {
   it("does not let Next strip the trailing slash with a redirect", () => {
     expect(nextConfig.skipTrailingSlashRedirect).toBe(true);
   });
+
+  it("lets a whole upload through the rewrite proxy: the 10MB default would cut a 25 MiB PDF (the largest format limit) in half", () => {
+    const limit = nextConfig.experimental?.proxyClientMaxBodySize;
+    const bytes = typeof limit === "number" ? limit : Number.parseInt(String(limit), 10) * 1024 * 1024;
+    expect(bytes).toBeGreaterThan(25 * 1024 * 1024);
+  });
 });

@@ -7,6 +7,8 @@ const nextConfig = {
   poweredByHeader: false,
   // Django URL은 끝 슬래시가 있다. Next가 슬래시를 떼어 리다이렉트하지 않게 하고 슬래시 있는 경로를 따로 넘긴다.
   skipTrailingSlashRedirect: true,
+  // rewrites가 넘기는 요청 본문은 기본 10MB까지만 읽는다(넘으면 뒤가 잘려 올리기가 끝나지 않는다). 가장 큰 형식 상한이 25 MiB(PDF, PPTX, CSV)이므로 multipart 여유를 더해 30mb로 올린다.
+  experimental: { proxyClientMaxBodySize: "30mb" },
   async rewrites() {
     return [
       { source: "/api/v1/:path*/", destination: `${backend}/api/v1/:path*/` },
