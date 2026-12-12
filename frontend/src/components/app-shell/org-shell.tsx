@@ -8,6 +8,8 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { ExplorerFrame } from "@/components/explorer/explorer-frame";
+import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { AppShell } from "./app-shell";
 
 type OrgContextValue = { org: Organization; session: Session };
@@ -73,34 +75,42 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
 
   const variant = pathname.startsWith(`/o/${orgId}/documents`) ? "explorer" : "chat";
 
+  const shellProps = {
+    session,
+    org,
+    onSignOut: async () => {
+      // 직접 나가는 것이라 가드가 "보던 화면으로 돌아가기" 주소를 붙이지 않게 한다.
+      leaving.current = true;
+      try {
+        await sessionApi.signOut();
+      } catch (error) {
+        leaving.current = false;
+        throw error;
+      }
+      router.replace("/login");
+    },
+    onSwitchDemo: async (account: string) => {
+      const signedIn = await demoLogin(account);
+      // 새 계정의 소속에 지금 조직이 없으면 이동하는 동안 가드가 이를 철회로 읽고 조직 선택으로 보내지 않게 한다.
+      // 같은 조직 안의 전환은 조직 주소가 안 바뀌어 가드를 다시 켤 계기가 없으므로 끄지 않는다(이후 세션 만료 가드가 살아 있어야 한다).
+      if (!signedIn.organizations.some((item) => item.id === orgId)) leaving.current = true;
+      sessionApi.signIn(signedIn);
+      router.push(landingPath(signedIn) ?? "/organizations");
+    },
+  };
+
   return (
     <OrgContext.Provider value={{ org, session }}>
-      <AppShell
-        session={session}
-        org={org}
-        variant={variant}
-        onSignOut={async () => {
-          // 직접 나가는 것이라 가드가 "보던 화면으로 돌아가기" 주소를 붙이지 않게 한다.
-          leaving.current = true;
-          try {
-            await sessionApi.signOut();
-          } catch (error) {
-            leaving.current = false;
-            throw error;
-          }
-          router.replace("/login");
-        }}
-        onSwitchDemo={async (account) => {
-          const signedIn = await demoLogin(account);
-          // 새 계정의 소속에 지금 조직이 없으면 이동하는 동안 가드가 이를 철회로 읽고 조직 선택으로 보내지 않게 한다.
-          // 같은 조직 안의 전환은 조직 주소가 안 바뀌어 가드를 다시 켤 계기가 없으므로 끄지 않는다(이후 세션 만료 가드가 살아 있어야 한다).
-          if (!signedIn.organizations.some((item) => item.id === orgId)) leaving.current = true;
-          sessionApi.signIn(signedIn);
-          router.push(landingPath(signedIn) ?? "/organizations");
-        }}
-      >
-        {children}
-      </AppShell>
+      {variant === "explorer" ? (
+        // 탐색기는 폴더 트리 상태를 셸(트리 칸, 위 막대)과 본문이 나누므로 셸 바깥에 둔다.
+        <ExplorerProvider>
+          <ExplorerFrame {...shellProps}>{children}</ExplorerFrame>
+        </ExplorerProvider>
+      ) : (
+        <AppShell {...shellProps} variant="chat">
+          {children}
+        </AppShell>
+      )}
     </OrgContext.Provider>
   );
 }

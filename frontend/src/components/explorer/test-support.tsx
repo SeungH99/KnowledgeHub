@@ -65,6 +65,7 @@ export class FakeServer {
     const page = (results: unknown[]) => json({ count: results.length, next: null, previous: null, results });
     const folderId = /\/folders\/([^/]+)\//.exec(path)?.[1];
 
+    if (path.includes("/conversations/")) return json({ results: [], next: null });
     if (path.endsWith("/formats/")) return page(FORMATS);
     if (path.endsWith("/folders/") && method === "GET") {
       const parent = params.get("parent_id");

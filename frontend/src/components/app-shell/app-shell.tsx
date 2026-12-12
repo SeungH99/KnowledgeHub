@@ -19,8 +19,14 @@ export type AppShellProps = {
   variant?: "chat" | "explorer";
   /** 768px 미만 위 막대 제목(대화 제목, 탐색기는 현재 폴더). */
   topbarTitle?: string;
-  /** explorer 변형의 트리 자리. 탐색기 이슈가 채운다. */
+  /** explorer 변형의 트리 자리(768px 이상). 탐색기가 채운다. */
   treeSlot?: ReactNode;
+  /** 1280px 이상에서 트리를 56px로 접은 상태. */
+  treeCollapsed?: boolean;
+  /** 768px 미만 위 막대의 [뒤로](탐색기: 상위 폴더). 있으면 [새 대화]는 그리지 않는다. */
+  topbarBack?: { label: string; onClick: () => void; disabled?: boolean };
+  /** 768px 미만 메뉴 서랍 안에서 지난 대화 목록 자리에 들어갈 것(탐색기 트리). 서랍을 닫는 함수를 받는다. */
+  menuExtra?: (close: () => void) => ReactNode;
   onSignOut: () => Promise<void>;
   onSwitchDemo: (account: string) => Promise<void>;
   children: ReactNode;
@@ -30,7 +36,7 @@ const CONVERSATION_PATH = /^\/o\/[^/]+\/ask\/([^/?#]+)/;
 
 // 앱 셸(DS AppShell 카드, 화면정의서 DR21·DR31): 1280px 이상 사이드바 256, 768~1279 레일 64 + 펼치면 덮는 서랍, 768 미만 위 막대 + 서랍.
 // 구역은 사이드바 nav("주 메뉴"), 본문 main, 첫 Tab은 "본문으로 건너뛰기"(DR23).
-export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, onSignOut, onSwitchDemo, children }: AppShellProps) {
+export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot, treeCollapsed = false, topbarBack, menuExtra, onSignOut, onSwitchDemo, children }: AppShellProps) {
   const pathname = usePathname() ?? "";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -49,7 +55,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
     <>
       <SkipLink />
       <div ref={root} className="flex h-dvh flex-col md:flex-row">
-        <Topbar orgId={org.id} title={topbarTitle} drawerOpen={drawerOpen} onOpenMenu={() => setDrawerOpen(true)} />
+        <Topbar orgId={org.id} title={topbarTitle} back={topbarBack} drawerOpen={drawerOpen} onOpenMenu={() => setDrawerOpen(true)} />
         {variant === "chat" ? (
           <div data-shell="sidebar" className="z-10 hidden xl:flex">
             <SidebarContent {...sidebarProps} />
@@ -64,7 +70,7 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
           className={variant === "chat" ? "hidden md:max-xl:flex" : "hidden md:flex"}
         />
         {variant === "explorer" ? (
-          <div data-slot="explorer-tree" className="hidden w-tree-collapsed-width shrink-0 border-r border-border bg-surface md:block xl:w-tree-width">
+          <div data-slot="explorer-tree" className={cn("hidden w-tree-collapsed-width shrink-0 border-r border-border bg-surface md:block", treeCollapsed ? "xl:w-tree-collapsed-width" : "xl:w-tree-width")}>
             {treeSlot}
           </div>
         ) : null}
@@ -80,7 +86,9 @@ export function AppShell({ session, org, variant = "chat", topbarTitle, treeSlot
         className={variant === "chat" ? "xl:hidden" : undefined}
         getInertTargets={() => Array.from(root.current?.children ?? [])}
       >
-        <SidebarContent {...sidebarProps} className="w-full border-r-0" onClose={() => setDrawerOpen(false)} onNavigate={() => setDrawerOpen(false)} />
+        <SidebarContent {...sidebarProps} className="w-full border-r-0" onClose={() => setDrawerOpen(false)} onNavigate={() => setDrawerOpen(false)}>
+          {menuExtra?.(() => setDrawerOpen(false))}
+        </SidebarContent>
       </Overlay>
     </>
   );

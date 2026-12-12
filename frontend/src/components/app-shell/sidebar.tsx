@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Organization, Session } from "@/lib/api/auth";
 import { askPath } from "@/lib/routes";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -27,10 +27,12 @@ export type SidebarProps = {
   /** 서랍 안일 때만 [메뉴 닫기]를 보인다. */
   onClose?: () => void;
   className?: string;
+  /** 있으면 지난 대화 목록 자리에 대신 그린다(탐색기의 폴더 트리). */
+  children?: ReactNode;
 };
 
 // DS Sidebar 카드(DR1): 위에서부터 워드마크, [새 대화], 지난 대화, 메뉴, 아래 조직 전환과 로그아웃. 항목은 모든 폭에서 44px다.
-export function SidebarContent({ session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo, onNavigate, onClose, className }: SidebarProps) {
+export function SidebarContent({ session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo, onNavigate, onClose, className, children }: SidebarProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailure, setSignOutFailure] = useState<string | null>(null);
 
@@ -48,7 +50,11 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
         <Icon name="square-pen" />
         새 대화
       </Link>
-      <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
+      {children ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      ) : (
+        <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
+      )}
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {navItemsFor(org.role).map((item) => {
           const current = isCurrent(item, pathname, org.id);
