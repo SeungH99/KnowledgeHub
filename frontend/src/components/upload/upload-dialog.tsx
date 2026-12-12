@@ -7,12 +7,14 @@ import { Icon } from "@/components/ui/icon";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { uploadCopy, skipReasonLine } from "./copy";
+import type { SkippedPlan } from "./plan";
 import { useUploads, type Review } from "./use-uploads";
 
 /** 건너뛸 파일 한 줄씩: 지원하지 않는 형식은 확장자를 모아 한 줄, 크기 초과는 파일마다 한 줄(올리기 오류 문구 표). */
-export function SkippedList({ skipped, extensions, supported }: { skipped: { relativePath: string; reason: "FILE_UNSUPPORTED_TYPE" | "FILE_TOO_LARGE"; limitMb?: number }[]; extensions: string[]; supported: string[] }) {
+export function SkippedList({ skipped, extensions, supported }: { skipped: SkippedPlan[]; extensions: string[]; supported: string[] }) {
   const unsupported = skipped.filter((item) => item.reason === "FILE_UNSUPPORTED_TYPE");
   const large = skipped.filter((item) => item.reason === "FILE_TOO_LARGE");
+  const empty = skipped.filter((item) => item.reason === "FILE_EMPTY");
   return (
     <ul className="m-0 flex list-none flex-col gap-space-xs p-0 text-caption text-text-secondary">
       {unsupported.length > 0 ? (
@@ -21,6 +23,12 @@ export function SkippedList({ skipped, extensions, supported }: { skipped: { rel
           {skipReasonLine("FILE_UNSUPPORTED_TYPE", supported)}
         </li>
       ) : null}
+      {empty.map((item) => (
+        <li key={item.relativePath}>
+          {`${item.relativePath}: `}
+          {skipReasonLine("FILE_EMPTY", supported)}
+        </li>
+      ))}
       {large.map((item) => (
         <li key={item.relativePath}>
           {`${item.relativePath}: `}

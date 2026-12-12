@@ -22,11 +22,11 @@ describe("planUpload", () => {
     expect(plan.label).toBe("자료");
   });
 
-  it("skips unknown extensions and empty files as unsupported, and too-large files with the limit of their format", () => {
+  it("skips unknown extensions as unsupported, empty files for their own reason, and too-large files with the limit of their format", () => {
     const plan = planUpload([pick("a.hwp"), pick("b.pdf", 0), pick("c.pdf", 26 * MIB), pick("d.md", 3 * MIB), pick("e.pdf")], FORMATS, "구매 규정");
     expect(plan.skipped.map((item) => [item.relativePath, item.reason])).toEqual([
       ["a.hwp", "FILE_UNSUPPORTED_TYPE"],
-      ["b.pdf", "FILE_UNSUPPORTED_TYPE"],
+      ["b.pdf", "FILE_EMPTY"],
       ["c.pdf", "FILE_TOO_LARGE"],
       ["d.md", "FILE_TOO_LARGE"],
     ]);
@@ -56,5 +56,16 @@ describe("planUpload", () => {
 
   it("matches extensions without regard to case", () => {
     expect(planUpload([pick("A.PDF")], FORMATS, "구매 규정").accepted).toHaveLength(1);
+  });
+
+  it("takes the skipped extension from the file name, not from a dotted folder name in the path", () => {
+    const plan = planUpload([pick("자료.v2/readme"), pick("자료.v2/a.hwp")], FORMATS, "구매 규정");
+    expect(plan.skippedExtensions).toEqual([".hwp"]);
+    expect(plan.skipped).toHaveLength(2);
+  });
+
+  it("does not list the extension of an empty file among the unsupported extensions", () => {
+    const plan = planUpload([pick("a.pdf", 0), pick("b.hwp")], FORMATS, "구매 규정");
+    expect(plan.skippedExtensions).toEqual([".hwp"]);
   });
 });

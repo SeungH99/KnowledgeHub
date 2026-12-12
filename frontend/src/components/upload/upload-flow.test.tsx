@@ -497,3 +497,21 @@ describe("a 3-level mixed folder (completion condition K06)", () => {
     expect(mine).toHaveLength(5);
   });
 });
+
+describe("empty files (server groups them with unsupported types)", () => {
+  it("gives an empty file its own reason in the dialog and, after the batch is made, in the tray", async () => {
+    mount();
+    await ready();
+    await dropOnList([dirEntry("자료.v2", [fileEntry("자료.v2/빈 메모.md", 0), fileEntry("자료.v2/readme"), fileEntry("자료.v2/a.pdf")])]);
+
+    await userEvent.click(within(dialog()).getByRole("button", { name: "건너뛸 파일 2개" }));
+    expect(within(dialog()).getByText("자료.v2/빈 메모.md: 빈 파일은 올릴 수 없습니다.")).toBeTruthy();
+    // 확장자 없는 파일은 이름으로 알린다("자료.v2"의 ".v2"를 확장자로 읽지 않는다).
+    expect(within(dialog()).getByText("자료.v2/readme: .pdf, .md, .txt만 올릴 수 있습니다.")).toBeTruthy();
+
+    await userEvent.click(within(dialog()).getByRole("button", { name: "올리기" }));
+    await waitFor(() => expect(posts("/file/")).toHaveLength(1));
+    await userEvent.click(await within(tray()).findByRole("button", { name: "건너뜀 2개" }));
+    expect(within(tray()).getByText("자료.v2/빈 메모.md: 빈 파일은 올릴 수 없습니다.")).toBeTruthy();
+  });
+});

@@ -40,6 +40,7 @@ export const uploadCopy = {
   },
   // 건너뜀 이유(올리기 오류 문구 표)
   skipReason: {
+    empty: "빈 파일은 올릴 수 없습니다.", // 가안(2026-12-12 리뷰): 서버는 0바이트 파일을 지원하지 않는 형식(FILE_UNSUPPORTED_TYPE)으로 건너뛰므로 화면이 이유를 나눈다
     unsupported: (extensions: readonly string[]) => `${extensions.join(", ")}만 올릴 수 있습니다.`,
     tooLarge: (limitMb: number | null) =>
       limitMb === null ? "파일이 크기 한도를 넘습니다. 문서를 나누거나 크기를 줄여 다시 선택해 주세요." : `파일이 ${limitMb} MB를 넘습니다. 문서를 나누거나 크기를 줄여 다시 선택해 주세요.`,
@@ -144,5 +145,5 @@ export function sendErrorLines(error: unknown, context: SendErrorContext): strin
   return [uploadCopy.sendError.failed, retryHint(error)];
 }
 
-export const skipReasonLine = (reason: SkipReason, extensions: readonly string[], limitMb?: number) =>
-  reason === "FILE_UNSUPPORTED_TYPE" ? uploadCopy.skipReason.unsupported(extensions) : uploadCopy.skipReason.tooLarge(limitMb ?? null);
+export const skipReasonLine = (reason: SkipReason | "FILE_EMPTY", extensions: readonly string[], limitMb?: number) =>
+  reason === "FILE_EMPTY" ? uploadCopy.skipReason.empty : reason === "FILE_UNSUPPORTED_TYPE" ? uploadCopy.skipReason.unsupported(extensions) : uploadCopy.skipReason.tooLarge(limitMb ?? null);

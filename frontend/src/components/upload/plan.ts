@@ -6,7 +6,9 @@ import type { PickedFile } from "./collect";
 // 서버 상한(파일 수, 전체 크기)은 값이 서버에만 있어(OPEN-23) 여기서 짐작하지 않는다. 넘으면 POST가 413으로 거절한다.
 
 export type FormatLimit = Pick<FormatItem, "format" | "extensions"> & { max_bytes?: number };
-export type SkippedPlan = { relativePath: string; reason: SkipReason; limitMb?: number };
+/** FILE_EMPTY는 서버가 FILE_UNSUPPORTED_TYPE으로 묶어 주는 빈 파일(0바이트)이다. 화면은 이유를 나눠 보인다. */
+export type PlanSkipReason = SkipReason | "FILE_EMPTY";
+export type SkippedPlan = { relativePath: string; reason: PlanSkipReason; limitMb?: number };
 export type UploadPlan = {
   accepted: PickedFile[];
   skipped: SkippedPlan[];
@@ -34,7 +36,8 @@ export function planUpload(picked: readonly PickedFile[], formats: readonly Form
   for (const item of picked) {
     const extension = extensionOf(item.file.name);
     const format = formats.find((candidate) => candidate.extensions.includes(extension));
-    if (!format || item.file.size === 0) skipped.push({ relativePath: item.relativePath, reason: "FILE_UNSUPPORTED_TYPE" });
+    if (!format) skipped.push({ relativePath: item.relativePath, reason: "FILE_UNSUPPORTED_TYPE" });
+    else if (item.file.size === 0) skipped.push({ relativePath: item.relativePath, reason: "FILE_EMPTY" });
     else if (format.max_bytes !== undefined && item.file.size > format.max_bytes)
       skipped.push({ relativePath: item.relativePath, reason: "FILE_TOO_LARGE", limitMb: Math.round((format.max_bytes / MIB) * 10) / 10 });
     else accepted.push(item);
@@ -54,7 +57,8 @@ export function planUpload(picked: readonly PickedFile[], formats: readonly Form
     folderCount: folders.size,
     fileCount: accepted.length,
     items: picked.map((item) => ({ relative_path: item.relativePath, size: item.file.size })),
-    skippedExtensions: unique(skipped.filter((item) => item.reason === "FILE_UNSUPPORTED_TYPE").map((item) => extensionOf(item.relativePath)).filter(Boolean)),
+    // 확장자는 경로가 아니라 파일 이름에서 읽는다(점이 든 폴더 이름 "자료.v2/readme"를 확장자로 보지 않는다).
+    skippedExtensions: unique(skipped.filter((item) => item.reason === "FILE_UNSUPPORTED_TYPE").map((item) => extensionOf(item.relativePath.split("/").at(-1) ?? "")).filter(Boolean)),
     supportedExtensions: formats.flatMap((format) => format.extensions),
     label: allNested && tops.length === 1 ? tops[0] : targetFolderName,
   };

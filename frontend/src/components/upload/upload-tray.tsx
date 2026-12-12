@@ -12,6 +12,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { documentPath } from "@/lib/routes";
 import { FillButton } from "./fill-button";
 import { failureText, sendErrorLines, uploadCopy } from "./copy";
+import type { SkippedPlan } from "./plan";
 import { trayView } from "./tray-state";
 import { SkippedList } from "./upload-dialog";
 import { useUploads } from "./use-uploads";
@@ -33,7 +34,13 @@ function BatchTray({ batch, compact }: { batch: UploadBatch; compact: boolean })
   const running = view.phase === "sending" || view.phase === "indexing";
   const failureCount = view.failedJobs.length + view.sendFailed.length;
   const failure = uploads.trayFailure?.batchId === batch.id ? uploads.trayFailure : null;
-  const skippedPlans = batch.skipped.map((item) => ({ relativePath: item.relative_path, reason: item.reason, limitMb: uploads.limitMbOf(item.relative_path) ?? undefined }));
+  // 서버는 빈 파일(0바이트)을 FILE_UNSUPPORTED_TYPE으로 묶어 준다. 지원하는 확장자인데 "지원하지 않는 형식"이면 빈 파일이다.
+  const skippedPlans: SkippedPlan[] = batch.skipped.map((item) => {
+    const name = item.relative_path.split("/").at(-1) ?? "";
+    const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")).toLowerCase() : "";
+    const empty = item.reason === "FILE_UNSUPPORTED_TYPE" && uploads.supportedExtensions.includes(extension);
+    return { relativePath: item.relative_path, reason: empty ? "FILE_EMPTY" : item.reason, limitMb: uploads.limitMbOf(item.relative_path) ?? undefined };
+  });
   const titleId = `tray-title-${batch.id}`;
 
   // 768 미만 메뉴 서랍: 접힌 한 줄("올리는 중 7/12" + 막대). 펼치면 큰 화면과 같은 상태(세부 확정 16).
