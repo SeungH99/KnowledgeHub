@@ -44,6 +44,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
   const menu = useFolderMenu();
   const [sort, setSort] = useState<SortState>({ key: "name", direction: "asc" });
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [menuTrigger, setMenuTrigger] = useState<HTMLElement | null>(null);
   const body = useRef<HTMLTableSectionElement>(null);
   const admin = explorer.isAdmin;
   const columns = admin ? 6 : 3;
@@ -145,7 +146,10 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                         aria-label={copy.rowActions(folder.name)}
                         aria-haspopup="menu"
                         aria-expanded={openMenu === folder.id}
-                        onClick={() => setOpenMenu(folder.id)}
+                        onClick={(event) => {
+                          setMenuTrigger(event.currentTarget);
+                          setOpenMenu((open) => (open === folder.id ? null : folder.id));
+                        }}
                       >
                         <Icon name="ellipsis" />
                       </Button>
@@ -159,6 +163,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                             if (reason === "escape" || reason === "tab") body.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(folder.id)}"] button[aria-haspopup=menu]`)?.focus();
                           }}
                           className="absolute top-full right-0"
+                          trigger={menuTrigger}
                         />
                       ) : null}
                     </>

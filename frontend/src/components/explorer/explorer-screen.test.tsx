@@ -567,3 +567,38 @@ describe("review fixes: inline names, stale answers, closed dialogs", () => {
     expect(screen.queryByText("이 폴더가 비어 있습니다.")).toBeNull();
   });
 });
+
+describe("menu triggers toggle (review 7)", () => {
+  it("clicking [새로 만들기] while its menu is open closes it instead of reopening it", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    const button = screen.getByRole("button", { name: "새로 만들기" });
+    await user.click(button);
+    expect(screen.getByRole("menu", { name: "새로 만들기" })).toBeTruthy();
+    await user.click(button);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("clicking a list row's [⋯] while its menu is open closes it", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    const button = screen.getByRole("button", { name: "빈 폴더 작업" });
+    await user.click(button);
+    expect(screen.getByRole("menu", { name: "빈 폴더 작업" })).toBeTruthy();
+    await user.click(button);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("clicking another row's [⋯] moves the menu to that row", async () => {
+    const user = userEvent.setup();
+    mount();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "빈 폴더 작업" }));
+    await user.click(screen.getByRole("button", { name: "영업 매뉴얼 작업" }));
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(screen.getByRole("menu", { name: "영업 매뉴얼 작업" })).toBeTruthy();
+  });
+});

@@ -48,7 +48,7 @@ function NewMenu({ onDraft }: { onDraft?: () => void }) {
   ];
   return (
     <div className="relative">
-      <Button ref={button} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(true)} data-focus-id="new-menu">
+      <Button ref={button} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)} data-focus-id="new-menu">
         <Icon name="plus" />
         {copy.newMenu}
         <Icon name="chevron-down" />
@@ -66,6 +66,7 @@ function NewMenu({ onDraft }: { onDraft?: () => void }) {
             if (reason === "escape" || reason === "tab") button.current?.focus();
           }}
           className="absolute top-full left-0 mt-1"
+          trigger={button.current}
         />
       ) : null}
     </div>
