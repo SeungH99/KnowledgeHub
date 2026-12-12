@@ -36,6 +36,32 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailure, setSignOutFailure] = useState<string | null>(null);
 
+  const menu = (
+  <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+    {navItemsFor(org.role).map((item) => {
+      const current = isCurrent(item, pathname, org.id);
+      return (
+        <li key={item.id}>
+          <Link
+            href={item.href(org.id)}
+            onClick={onNavigate}
+            aria-current={current ? "page" : undefined}
+            className={cn(NAV_ITEM, current && NAV_ITEM_CURRENT)}
+          >
+            <Icon name={item.icon} />
+            {item.label}
+          </Link>
+        </li>
+      );
+    })}
+  </ul>
+  );
+  const extra = children ? (
+    <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+  ) : (
+    <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
+  );
+
   return (
     <nav aria-label="주 메뉴" className={cn("flex h-full w-sidebar-width shrink-0 flex-col gap-5 border-r border-border bg-surface px-3 py-4", className)}>
       <div className="flex items-center justify-between px-2 pt-2 pb-1">
@@ -50,29 +76,10 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
         <Icon name="square-pen" />
         새 대화
       </Link>
-      {children ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-      ) : (
-        <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
-      )}
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {navItemsFor(org.role).map((item) => {
-          const current = isCurrent(item, pathname, org.id);
-          return (
-            <li key={item.id}>
-              <Link
-                href={item.href(org.id)}
-                onClick={onNavigate}
-                aria-current={current ? "page" : undefined}
-                className={cn(NAV_ITEM, current && NAV_ITEM_CURRENT)}
-              >
-                <Icon name={item.icon} />
-                {item.label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      {/* 탐색기 트리를 넘기면 메뉴 항목 아래에 둔다(SB 8, 9). 아니면 지난 대화 목록이 메뉴 위다. */}
+      {children ? menu : null}
+      {extra}
+      {children ? null : menu}
       <div className="flex flex-col gap-1 border-t border-border pt-3">
         {signOutFailure ? (
           <InlineAlert variant="danger" title="로그아웃하지 못했습니다.">

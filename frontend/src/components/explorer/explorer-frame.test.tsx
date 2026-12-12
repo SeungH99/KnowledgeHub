@@ -93,6 +93,17 @@ describe("explorer layout across widths (DR31, DR47, 세부 확정 15)", () => {
     expect((await screen.findByRole("heading", { level: 1, name: "구매 규정" })).textContent).toBe("구매 규정");
   });
 
+  it("the tree drawer starts beside the rail (x = rail width): the rail stays outside the scrim and is not inert (review 12)", async () => {
+    const user = userEvent.setup();
+    resize(1000);
+    mount();
+    await user.click(await within(slot()).findByRole("button", { name: "폴더 트리 열기" }));
+    const drawer = await screen.findByRole("dialog", { name: "폴더" });
+    expect(drawer.parentElement?.className).toContain("left-rail-width");
+    expect(document.querySelector("[data-shell=rail]")?.closest("[inert]")).toBeNull();
+    expect(document.querySelector("[data-shell=main]")?.closest("[inert]")).toBeTruthy();
+  });
+
   it("closes the drawer and shows the expanded tree when widened to 1280 or more while it is open", async () => {
     const user = userEvent.setup();
     resize(1000);
@@ -128,6 +139,9 @@ describe("explorer layout across widths (DR31, DR47, 세부 확정 15)", () => {
     await user.click(within(bar).getByRole("button", { name: "메뉴 열기" }));
     const drawer = screen.getByRole("dialog", { name: "메뉴" });
     const tree = await within(drawer).findByRole("tree", { name: "폴더" });
+    // SB 8, 9: 메뉴 항목이 먼저, 그 아래 폴더 트리.
+    const menuLink = within(drawer).getByRole("link", { name: "문서 관리" });
+    expect(menuLink.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     within(tree).getByRole("treeitem", { name: "구매 규정" }).focus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(within(bar).getByText("구매 규정")).toBeTruthy());

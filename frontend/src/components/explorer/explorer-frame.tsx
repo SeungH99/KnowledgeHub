@@ -57,8 +57,10 @@ export function ExplorerFrame({ children, ...shell }: FrameProps) {
             onClose={() => setDrawer(false)}
             side="left"
             label={copy.treeLabel}
+            // 서랍은 레일 옆(x = 레일 폭)에서 시작하고 막은 목록 쪽만 덮는다. 레일은 눌러 쓸 수 있다(SB 3, 4).
+            className="left-rail-width"
             panelClassName="w-tree-width"
-            getInertTargets={() => Array.from(document.querySelectorAll("[data-shell=rail],[data-shell=main],[data-shell=topbar]"))}
+            getInertTargets={() => Array.from(document.querySelectorAll("[data-shell=main],[data-shell=topbar]"))}
           >
             {drawerUsed ? <ExplorerPanel onChoose={() => setDrawer(false)} onDraft={() => setDrawer(false)} onClose={() => setDrawer(false)} /> : null}
           </Overlay>
