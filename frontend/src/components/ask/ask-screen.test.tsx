@@ -607,6 +607,28 @@ describe("다시 연 대화 (DR1-2, DR42, 세부 확정 4)", () => {
     expect(document.body.textContent).not.toContain("f-purchasing");
   });
 
+  it("locks the composer while the conversation is still loading, so a question sent early cannot cancel the load", async () => {
+    server.conversations.c1 = conversation("c1", [turn("t1")]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (/\/conversations\/c1\/$/.test(url)) await gate;
+      return base(url, init);
+    }));
+    mountAsk();
+    await screen.findByLabelText("대화를 불러오는 중");
+
+    expect(field().readOnly).toBe(true);
+    await userEvent.type(field(), "너무 이른 질문{Enter}");
+    expect(server.queries).toEqual([]);
+
+    release();
+    expect(await screen.findByText("발주 전에 팀장 승인이 필요합니다.")).toBeTruthy();
+    expect(screen.queryByLabelText("대화를 불러오는 중")).toBeNull();
+    expect(field().readOnly).toBe(false);
+  });
+
   it("starts the scope chip with no scope even when turns had one", async () => {
     server.conversations.c1 = conversation("c1", [turn("t1", { scope: { folder_id: "f-purchasing", name: "구매 규정" } })]);
     mountAsk();

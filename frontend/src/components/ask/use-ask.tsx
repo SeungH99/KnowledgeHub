@@ -129,6 +129,8 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
   /** 화면에 있는 대화의 ID. 주소가 이 값과 같으면 우리가 만든 주소라 아무것도 하지 않는다. */
   const own = useRef<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  /** 대화를 여는 요청. 질의 요청(controller)과 따로 둬서 서로 중단하지 않는다. */
+  const openController = useRef<AbortController | null>(null);
   /** 화면을 비울 때마다 올린다. 늦게 도착한 응답과 이벤트는 만든 때의 값과 다르면 버린다. */
   const epoch = useRef(0);
   const keyCounter = useRef(0);
@@ -143,10 +145,15 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
     controller.current?.abort();
     controller.current = null;
   }, []);
+  const abortOpening = useCallback(() => {
+    openController.current?.abort();
+    openController.current = null;
+  }, []);
 
   const resetAll = useCallback(() => {
     epoch.current += 1;
     abortRunning();
+    abortOpening();
     own.current = null;
     seedChoice.current = null;
     setTurns([]);
@@ -159,7 +166,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
     setPolite("");
     setAlertText("");
     setSessionDialogOpen(false);
-  }, [abortRunning]);
+  }, [abortRunning, abortOpening]);
 
   const setBody = useCallback((key: string, body: TurnBody) => {
     setTurns((previous) => previous.map((turn) => (turn.key === key ? { ...turn, body } : turn)));
@@ -187,7 +194,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
     async (id: string) => {
       const mine = epoch.current;
       const ctl = new AbortController();
-      controller.current = ctl;
+      openController.current = ctl;
       own.current = id;
       setOpening("loading");
       try {
@@ -207,7 +214,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
           setOpening("idle");
         } else setOpening("error");
       } finally {
-        if (controller.current === ctl) controller.current = null;
+        if (openController.current === ctl) openController.current = null;
       }
     },
     [orgId],
@@ -229,6 +236,7 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
     () => () => {
       epoch.current += 1;
       controller.current?.abort();
+      openController.current?.abort();
     },
     [],
   );
@@ -387,7 +395,8 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
     [run],
   );
 
-  const locked = turns.some((turn) => turn.body.kind === "generating" || turn.body.kind === "working");
+  // 대화를 여는 동안과 여는 데 실패한 동안도 잠근다(그 사이 보낸 질문이 어느 대화에 붙는지 알 수 없다). 없는 대화(missing)는 첫 화면이라 잠그지 않는다.
+  const locked = opening === "loading" || opening === "error" || turns.some((turn) => turn.body.kind === "generating" || turn.body.kind === "working");
 
   const submit = useCallback(() => {
     if (locked) return;
