@@ -10,6 +10,7 @@ import { ExplorerList, ListSkeleton } from "./explorer-list";
 import { sortFolders } from "./tree-model";
 import { DropZone } from "@/components/upload/drop-zone";
 import { UploadMenu } from "@/components/upload/upload-menu";
+import { useListRefresh } from "./use-list-refresh";
 import { useExplorer } from "./use-explorer";
 
 /** 현재 위치(breadcrumb), 폴더 이름 h1, [이 폴더에 질문], 목록과 그 상태(DR40, DR35). */
@@ -32,6 +33,7 @@ export function ExplorerMain() {
   const childStatus = current ? store.nodes[current.id]?.status : undefined;
   const folders = sortFolders((children ?? []).map((id) => store.nodes[id].folder));
   const documents = list.status === "ready" ? list.documents : [];
+  useListRefresh(documents, list.status === "ready");
   // 서버가 루트 폴더를 하나도 주지 않으면(MEMBER·DEMO에게 볼 수 있는 문서가 없는 조직) 읽을 것이 없다. 골격이 아니라 빈 상태다.
   const noRoot = store.rootStatus === "ready" && store.rootId === null;
   const rootFailed = store.rootStatus === "error"; // 트리 제자리에서 알린다(DR40). 본문은 비워 둔다.

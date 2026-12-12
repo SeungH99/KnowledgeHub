@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -7,6 +9,8 @@ import { DocStatus } from "@/components/ui/doc-status";
 import { FORMAT_ICON_NAMES, FormatIcon, Icon, type FormatIconKey } from "@/components/ui/icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DocumentItem, FolderItem } from "@/lib/api/library";
+import { FillButton } from "@/components/upload/fill-button";
+import { documentPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { copy } from "./copy";
 import { useFolderMenu } from "./folder-menu";
@@ -68,17 +72,72 @@ function RowActions({ folder, body }: { folder: FolderItem; body: React.RefObjec
   );
 }
 
-const jobLine = (document: DocumentItem) => (document.target_job ? <DocStatus kind="job" version={document.target_job.version_no} state={document.target_job.status} /> : null);
+/** 행 끝 [⋯]와 그 메뉴(문서 행, 관리 범위 안 문서만). 편집은 이슈 17이 더한다. */
+function DocumentActions({ document }: { document: DocumentItem }) {
+  const router = useRouter();
+  const { orgId } = useExplorer();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="relative shrink-0">
+      <Button ref={trigger} variant="ghost" size="icon" aria-label={copy.rowActions(document.title)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Icon name="ellipsis" />
+      </Button>
+      {open ? (
+        <Menu
+          label={copy.rowActions(document.title)}
+          items={[{ id: "detail", label: copy.menu.detail }]}
+          onSelect={() => router.push(documentPath(orgId, document.id))}
+          onClose={(reason) => {
+            setOpen(false);
+            if (reason === "escape" || reason === "tab") trigger.current?.focus();
+          }}
+          className="absolute top-full right-0"
+          trigger={trigger.current}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const isLive = (document: DocumentItem) => document.target_job?.status === "QUEUED" || document.target_job?.status === "RUNNING";
+const pendingExpired = (document: DocumentItem) => Boolean(document.pending_expires_at) && Date.parse(document.pending_expires_at as string) < Date.now();
+
+/** 새 버전 칸(문서 한 건): 파일 대기면 [파일 채우기], 상태를 못 읽었으면 문구와 [다시 조회], 아니면 작업 상태. */
+function JobCell({ document, none }: { document: DocumentItem; none?: ReactNode }) {
+  const explorer = useExplorer();
+  if (document.lifecycle === "UPLOAD_PENDING") {
+    return <FillButton document={{ id: document.id, title: document.title, format: document.format, folderId: explorer.currentId ?? "" }} name={document.title} />;
+  }
+  if (explorer.list.status === "ready" && explorer.list.stale && isLive(document)) {
+    return (
+      <span className="inline-flex flex-col items-start gap-space-xs">
+        <span className="text-caption text-text-secondary">{copy.statusFailed}</span>
+        <Button variant="secondary" aria-label={copy.recheckLabel(document.title)} onClick={() => void explorer.refreshList()}>
+          {copy.recheck}
+        </Button>
+      </span>
+    );
+  }
+  return document.target_job ? <DocStatus kind="job" version={document.target_job.version_no} state={document.target_job.status} /> : (none ?? null);
+}
 
 /** 문서 상태 한 줄씩(좁은 폭의 이름 아래 보조 줄). 상태 필드가 없는 문서(관리 범위 밖)와 폴더는 그리지 않는다. */
 function StatusLines({ document }: { document: DocumentItem }) {
   if (document.lifecycle === undefined) return null;
   if (document.lifecycle === "DRAFT") return <span className="text-caption text-text-secondary">{copy.draftState}</span>;
-  if (document.lifecycle === "UPLOAD_PENDING") return <span className="text-caption text-text-secondary">{copy.pendingState}</span>;
+  if (document.lifecycle === "UPLOAD_PENDING") {
+    return (
+      <>
+        <span className="text-caption text-text-secondary">{pendingExpired(document) ? copy.expiredState : copy.pendingState}</span>
+        <JobCell document={document} />
+      </>
+    );
+  }
   return (
     <>
       <DocStatus kind="active" version={document.active_version?.version_no ?? null} />
-      {jobLine(document)}
+      <JobCell document={document} />
     </>
   );
 }
@@ -134,6 +193,13 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
         </button>
       );
     }
+    if (document?.can_manage === true) {
+      return (
+        <Link href={documentPath(explorer.orgId, document.id)} className={cn("break-words text-left text-body text-primary underline underline-offset-2", openClass)}>
+          <span data-name>{row.name}</span>
+        </Link>
+      );
+    }
     return <span data-name className="break-words">{row.name}</span>;
   };
 
@@ -161,6 +227,7 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                 </div>
               </div>
               {folder ? <RowActions folder={folder} body={body} /> : null}
+              {document?.can_manage === true ? <DocumentActions document={document} /> : null}
             </li>
           );
         })}
@@ -205,7 +272,10 @@ export function ExplorerList({ folders, documents }: { folders: FolderItem[]; do
                 </td>
                 {admin ? <StatusCells document={document} folder={folder} /> : null}
                 <td className={cn(CELL, "whitespace-nowrap text-text-muted max-xl:hidden")}>{row.updatedAt ? modified(row.updatedAt) : copy.noValue}</td>
-                <td className={cn(CELL, "w-14")}>{folder ? <RowActions folder={folder} body={body} /> : null}</td>
+                <td className={cn(CELL, "w-14")}>
+                  {folder ? <RowActions folder={folder} body={body} /> : null}
+                  {document?.can_manage === true ? <DocumentActions document={document} /> : null}
+                </td>
               </tr>
             );
           })}
@@ -259,9 +329,9 @@ function StatusCells({ document, folder }: { document: DocumentItem | undefined;
   }
   const active =
     document.lifecycle === "DRAFT" ? <span className="text-text-secondary">{copy.draftState}</span>
-    : document.lifecycle === "UPLOAD_PENDING" ? <span className="text-text-secondary">{copy.pendingState}</span>
+    : document.lifecycle === "UPLOAD_PENDING" ? <span className="text-text-secondary">{pendingExpired(document) ? copy.expiredState : copy.pendingState}</span>
     : <DocStatus kind="active" version={document.active_version?.version_no ?? null} />;
-  const job = document.target_job ? <DocStatus kind="job" version={document.target_job.version_no} state={document.target_job.status} /> : none;
+  const job = <JobCell document={document} none={none} />;
   const scope = document.visibility ? (document.visibility.type === "ORG" ? copy.scopeOrg : document.visibility.departments.map((department) => department.name).join(", ") || copy.scopeDepartments) : copy.noValue;
   return (
     <>

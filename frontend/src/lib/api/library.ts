@@ -24,6 +24,8 @@ export type DocumentItem = {
   updated_at: string;
   can_manage?: boolean;
   lifecycle?: "DRAFT" | "UPLOAD_PENDING" | "READY";
+  /** 파일 대기 문서가 "업로드 안 됨"이 되는 때(서버 값). */
+  pending_expires_at?: string | null;
   visibility?: { type: "ORG" | "DEPARTMENTS"; departments: { id: string; name: string }[] };
   editing_by?: { display_name: string } | null;
   active_version?: { version_no: number } | null;
