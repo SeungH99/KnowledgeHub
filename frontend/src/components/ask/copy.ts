@@ -82,8 +82,8 @@ export const askCopy = {
     conversation_missing: { title: "대화를 찾을 수 없습니다.", body: "삭제되었거나 주소가 잘못되었을 수 있습니다. 새 대화를 시작하거나 지난 대화에서 골라 주세요." },
     session: { title: "로그인이 만료되었습니다.", body: "다시 로그인하면 쓰던 질문이 입력창에 남아 있습니다. 자동으로 보내지는 않습니다." },
   } satisfies Record<QueryFailure, { title: string; body: string }>,
-  // 네트워크 오류에 [대화 다시 불러오기]를 줄 수 없을 때(대화가 아직 만들어지지 않았다)만 쓴다(가안: 행동만 다시 시도로 바꾼다).
-  networkNoConversation: "서버와 연결이 끊겼습니다. 다시 시도해 주세요.",
+  // 네트워크 오류에 [대화 다시 불러오기]를 줄 수 없을 때(대화가 아직 만들어지지 않았다)만 쓰는 둘째 줄(가안). 첫 줄은 오류 표의 "서버와 연결이 끊겼습니다."다.
+  networkNoConversation: "다시 시도해 주세요.",
 
   // 알림(polite, alert)
   arrived: (count: number) => `답변이 도착했습니다. 출처 ${count}개.`,

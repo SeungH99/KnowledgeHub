@@ -155,6 +155,17 @@ describe("result bands (DR5, DR26)", () => {
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 
+  it("network failure with no conversation to reload keeps the title once and only adds the short retry line (no repeated sentence)", async () => {
+    const onRetry = vi.fn();
+    const { container } = render(<FailureBand failure="network" onRetry={onRetry} />);
+
+    expect(screen.getAllByText("서버와 연결이 끊겼습니다.")).toHaveLength(1);
+    expect(screen.getByText("다시 시도해 주세요.")).toBeTruthy();
+    expect(container.textContent).not.toContain("서버와 연결이 끊겼습니다. 다시 시도해 주세요.");
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("notes for a turn still being written, a failed turn and a masked answer carry no action", () => {
     const { rerender } = render(<NoteBand kind="working" />);
     expect(screen.getByText("작성 중")).toBeTruthy();
