@@ -161,6 +161,38 @@ describe("judging", () => {
     expect(screen.getByText("판정 결과는 거절입니다.")).toBeTruthy();
   });
 
+  it("does not crash on a reason code it does not know: it shows a generic row", async () => {
+    mount();
+    await chooseBoth();
+    server.fail(
+      "GET",
+      "/access-check/",
+      () =>
+        new Response(
+          JSON.stringify({
+            user: { id: "21", display_name: "이영업" },
+            document: { id: "d1", title: "구매 승인 절차.pdf" },
+            allowed: false,
+            reasons: [
+              { code: "MEMBERSHIP", passed: true },
+              { code: "NEW_RULE", passed: false },
+            ],
+            decided_at: "2026-12-12T01:31:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+
+    await userEvent.click(judge());
+
+    const resultTitle = await screen.findByRole("heading", { level: 2, name: "판정 결과" });
+    const rows = within(within(resultTitle.closest("section") as HTMLElement).getByRole("table")).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(within(rows[1]).getByRole("rowheader").textContent).toBe("그 밖의 사유");
+    expect(within(rows[1]).getAllByRole("cell")[0].textContent).toBe("거절");
+    expect(within(rows[1]).queryByText(/NEW_RULE/)).toBeNull();
+  });
+
   it("shows an allowed verdict in the same place with the same table", async () => {
     mount();
     await chooseBoth();

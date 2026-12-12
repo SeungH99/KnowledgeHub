@@ -182,7 +182,7 @@ function AdminAccessCheck({ orgId }: { orgId: string }) {
                 </thead>
                 <tbody>
                   {outcome.verdict.reasons.map((reason) => {
-                    const text = accessCopy.reasons[reason.code];
+                    const text = accessCopy.reasons[reason.code as keyof typeof accessCopy.reasons] ?? accessCopy.otherReason;
                     return (
                       <tr key={reason.code} className="border-b border-border">
                         <th scope="row" className="px-space-md py-space-sm text-left font-normal whitespace-nowrap text-text">

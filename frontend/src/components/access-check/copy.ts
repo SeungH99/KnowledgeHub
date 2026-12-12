@@ -25,6 +25,8 @@ export const accessCopy = {
     DELETED: { label: "삭제", passed: "삭제되지 않은 문서입니다.", failed: "삭제된 문서입니다." },
     ACTIVE_VERSION: { label: "활성 버전", passed: "검색에 쓰이는 버전이 있습니다.", failed: "검색에 쓰이는 버전이 없습니다." },
   },
+  /** API가 나중에 사유 코드를 더해도 화면이 깨지지 않게 하는 일반 행(가안, 2026-12-12 리뷰). */
+  otherReason: { label: "그 밖의 사유", passed: "이 사유는 통과했습니다.", failed: "이 사유에서 거절되었습니다." },
   combo: {
     loading: "불러오는 중",
     noUser: "일치하는 사용자가 없습니다.",

@@ -114,6 +114,17 @@ describe("[파일 채우기] on a waiting document (세부 확정 17)", () => {
     expect(server.requests.some((request) => request.path.includes("/file/"))).toBe(false);
   });
 
+  it("lets the server decide when the format table could not be loaded, instead of calling every file a mismatch", async () => {
+    server.fail("GET", "/formats/", () => new Response("{}", { status: 500 }));
+    mount();
+    await openPurchase();
+
+    await userEvent.upload(within(rowOf("발주 체크리스트.txt")).getByTestId("fill-input-d4"), new File(["x"], "목록.txt"));
+
+    await waitFor(() => expect(server.requests.some((request) => request.method === "POST" && request.path.endsWith("/documents/d4/file/"))).toBe(true));
+    expect(screen.queryByText(/같은 형식의 파일이 아닙니다/)).toBeNull();
+  });
+
   it("sends a same-format file, adds a line to the upload tray and shows the new version waiting in the list", async () => {
     mount();
     await openPurchase();

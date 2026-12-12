@@ -188,8 +188,9 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     dismiss: (batchId) => manager.dismiss(batchId),
     retryLoad: () => void manager.poll(),
     fill: (document, file) => {
+      // 형식 표를 읽지 못했으면(비어 있으면) 같은 형식인지 알 수 없다. 클라이언트가 거절하지 않고 서버(FORMAT_MISMATCH)가 판정하게 한다.
       const format = formatOfName(file.name, formats)?.format;
-      if (format !== document.format) {
+      if (formats.length > 0 && format !== document.format) {
         setFillError({ documentId: document.id, lines: [uploadCopy.sendError.formatMismatch] });
         return;
       }
