@@ -14,6 +14,10 @@ describe("next.config rewrites", () => {
     expect(nextConfig.skipTrailingSlashRedirect).toBe(true);
   });
 
+  it("does not gzip responses itself: gzip buffers the query SSE stream until it ends, so the stage notices would arrive together with the result (compression belongs to the edge, which skips only /queries/)", () => {
+    expect(nextConfig.compress).toBe(false);
+  });
+
   it("lets a whole upload through the rewrite proxy: the 10MB default would cut a 25 MiB PDF (the largest format limit) in half", () => {
     const limit = nextConfig.experimental?.proxyClientMaxBodySize;
     const bytes = typeof limit === "number" ? limit : Number.parseInt(String(limit), 10) * 1024 * 1024;

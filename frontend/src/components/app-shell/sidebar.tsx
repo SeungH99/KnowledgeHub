@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Organization, Session } from "@/lib/api/auth";
 import { askPath } from "@/lib/routes";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -26,13 +26,20 @@ export type SidebarProps = {
   onNavigate?: () => void;
   /** 서랍 안일 때만 [메뉴 닫기]를 보인다. */
   onClose?: () => void;
+  /** 대화를 지웠다. 열려 있던 대화였으면 새 대화로 옮기는 일은 셸이 한다. 지운 뒤 포커스는 [새 대화]로 간다(DR28). */
+  onConversationDeleted?: (id: string) => void;
   className?: string;
   /** 있으면 지난 대화 목록 자리에 대신 그린다(탐색기의 폴더 트리). */
   children?: ReactNode;
 };
 
 // DS Sidebar 카드(DR1): 위에서부터 워드마크, [새 대화], 지난 대화, 메뉴, 아래 조직 전환과 로그아웃. 항목은 모든 폭에서 44px다.
-export function SidebarContent({ session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo, onNavigate, onClose, className, children }: SidebarProps) {
+export function SidebarContent({ session, org, pathname, conversations, currentConversationId, onSignOut, onSwitchDemo, onNavigate, onClose, onConversationDeleted, className, children }: SidebarProps) {
+  const newConversation = useRef<HTMLAnchorElement>(null);
+  const [focusNew, setFocusNew] = useState(0);
+  useEffect(() => {
+    if (focusNew > 0) newConversation.current?.focus();
+  }, [focusNew]);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailure, setSignOutFailure] = useState<string | null>(null);
 
@@ -59,7 +66,16 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
   const extra = children ? (
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
   ) : (
-    <ConversationList orgId={org.id} state={conversations} currentConversationId={currentConversationId} onNavigate={onNavigate} />
+    <ConversationList
+      orgId={org.id}
+      state={conversations}
+      currentConversationId={currentConversationId}
+      onNavigate={onNavigate}
+      onDeleted={(id) => {
+        onConversationDeleted?.(id);
+        setFocusNew((value) => value + 1);
+      }}
+    />
   );
 
   return (
@@ -72,7 +88,7 @@ export function SidebarContent({ session, org, pathname, conversations, currentC
           </Button>
         ) : null}
       </div>
-      <Link href={askPath(org.id)} onClick={onNavigate} className={cn(buttonVariants({ variant: "secondary" }), "w-full justify-start")}>
+      <Link ref={newConversation} href={askPath(org.id)} onClick={onNavigate} className={cn(buttonVariants({ variant: "secondary" }), "w-full justify-start")}>
         <Icon name="square-pen" />
         새 대화
       </Link>

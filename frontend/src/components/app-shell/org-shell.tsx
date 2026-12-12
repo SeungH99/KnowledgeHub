@@ -3,7 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { demoLogin, type Organization, type Session } from "@/lib/api/auth";
-import { landingPath, loginPath } from "@/lib/routes";
+import { askPath, landingPath, loginPath } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -11,7 +11,46 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { ExplorerFrame } from "@/components/explorer/explorer-frame";
 import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { UploadSessionProvider } from "@/components/upload/upload-session";
-import { AppShell } from "./app-shell";
+import { AskProvider, useAsk } from "@/components/ask/use-ask";
+import { AppShell, type AppShellProps } from "./app-shell";
+import { useConversations } from "./use-conversations";
+
+type ShellProps = Pick<AppShellProps, "session" | "org" | "onSignOut" | "onSwitchDemo">;
+
+/**
+ * 사이드바 배치(질의, 문서 상세, 접근 판정 확인)의 틀. 지난 대화 목록을 여기서 읽어 사이드바와 질의 화면이 같이 쓴다(새 대화가 맨 위에 생기고
+ * 삭제한 대화가 바로 빠진다). 질의 상태는 이 틀 안의 AskProvider가 갖고 /ask 와 /ask/{id} 두 주소가 나눠 쓴다.
+ */
+function ChatFrame({ children, ...shellProps }: ShellProps & { children: ReactNode }) {
+  const { org, session } = shellProps;
+  const conversations = useConversations(org.id, session.user_id);
+  return (
+    <AskProvider orgId={org.id} userId={session.user_id} role={org.role} conversations={conversations}>
+      <ChatShell {...shellProps} conversations={conversations}>
+        {children}
+      </ChatShell>
+    </AskProvider>
+  );
+}
+
+function ChatShell({ children, conversations, ...shellProps }: ShellProps & { conversations: ReturnType<typeof useConversations>; children: ReactNode }) {
+  const ask = useAsk();
+  const router = useRouter();
+  return (
+    <AppShell
+      {...shellProps}
+      variant="chat"
+      topbarTitle={ask.title ?? undefined}
+      conversations={conversations}
+      // 열려 있던 대화를 지우면 새 대화로 옮긴다. 다른 대화를 지웠으면 화면은 그대로다.
+      onConversationDeleted={(id) => {
+        if (ask.conversationId === id) router.push(askPath(shellProps.org.id));
+      }}
+    >
+      {children}
+    </AppShell>
+  );
+}
 
 type OrgContextValue = { org: Organization; session: Session };
 export const OrgContext = createContext<OrgContextValue | null>(null);
@@ -111,9 +150,7 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
             <ExplorerFrame {...shellProps}>{children}</ExplorerFrame>
           </ExplorerProvider>
         ) : (
-          <AppShell {...shellProps} variant="chat">
-            {children}
-          </AppShell>
+          <ChatFrame {...shellProps}>{children}</ChatFrame>
         )}
       </UploadSessionProvider>
     </OrgContext.Provider>

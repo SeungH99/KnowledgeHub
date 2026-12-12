@@ -1,7 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Organization, Role, Session } from "@/lib/api/auth";
 import { OrgContext } from "@/components/app-shell/org-shell";
+import { AskProvider } from "@/components/ask/use-ask";
+import { SessionProvider } from "@/lib/session";
 import AccessCheckPage from "./access-check/page";
 import AskPage from "./ask/page";
 import ConversationPage from "./ask/[conversationId]/page";
@@ -9,7 +11,9 @@ import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { UploadProvider } from "@/components/upload/use-uploads";
 import DocumentsPage from "./documents/page";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+let pathname = "";
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => pathname }));
+afterEach(() => vi.unstubAllGlobals());
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => <a href={href} {...props}>{children}</a>,
 }));
@@ -21,18 +25,36 @@ function inOrg(role: Role, page: React.ReactNode) {
   return render(<OrgContext.Provider value={{ org, session }}>{page}</OrgContext.Provider>);
 }
 
-describe("KH-S03 자리(질의 화면은 다음 이슈)", () => {
-  it("shows the product's one-line promise as the focusable page title", () => {
-    inOrg("MEMBER", <AskPage />);
+// 질의 화면의 상태는 /o/{orgId}/ 화면 틀의 AskProvider가 갖는다. 두 주소(/ask, /ask/{id})가 같은 화면을 그리는지만 여기서 본다(동작은 components/ask 시험).
+function inAsk(path: string, page: React.ReactNode) {
+  pathname = path;
+  const detail = { id: "c1", title: "t", updated_at: "x", turns: [{ id: "t1", position: 0, status: "done", question: "발주 전에 어떤 승인이 필요한가요?", scope: null, hidden: false, result: null }] };
+  const body = (url: string) =>
+    /conversations\/c1\//.test(url) ? detail : url.includes("/auth/session/") ? { user_id: "1", user: { display_name: "김서연" }, organizations: [] } : { results: [], next: null, count: 0, previous: null };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(body(url)), { status: 200 })));
+  return inOrg(
+    "MEMBER",
+    <SessionProvider>
+      <AskProvider orgId={ORG} userId="1" role="MEMBER" conversations={{ reload: () => undefined }}>
+        {page}
+      </AskProvider>
+    </SessionProvider>,
+  );
+}
+
+describe("KH-S03 질의 화면 주소", () => {
+  it("shows the product's one-line promise as the focusable page title on /ask", () => {
+    inAsk(`/o/${ORG}/ask`, <AskPage />);
 
     const title = screen.getByRole("heading", { level: 1, name: "내가 볼 수 있는 사내 규정에 근거해 답합니다" });
     expect(title.getAttribute("tabindex")).toBe("-1");
     expect(document.activeElement).toBe(title);
   });
 
-  it("a reopened conversation address shows the same screen until the query issue fills it", () => {
-    inOrg("MEMBER", <ConversationPage />);
+  it("a conversation address opens that conversation on the same screen", async () => {
+    inAsk(`/o/${ORG}/ask/c1`, <ConversationPage />);
 
+    expect(await screen.findByRole("heading", { level: 2, name: "발주 전에 어떤 승인이 필요한가요?" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
   });
 });

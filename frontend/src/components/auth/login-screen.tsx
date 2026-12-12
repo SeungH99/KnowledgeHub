@@ -17,7 +17,7 @@ import { useSignOut } from "./use-sign-out";
 type Failure = { title: string; body: string };
 
 // 화면정의서 KH-S01 문구. 계정이 있는지 알 수 없게 같은 문구로 덮고, 서버·연결 문제는 비밀번호 탓으로 돌리지 않는다.
-function loginFailure(error: unknown): Failure {
+export function loginFailure(error: unknown): Failure {
   if (error instanceof ApiError && error.status === 429) return { title: "로그인 시도가 너무 많습니다.", body: "잠시 뒤 다시 시도해 주세요." };
   // 백엔드가 아이디·비밀번호가 틀렸을 때 내는 코드는 401 AUTH_REQUIRED 하나다. CSRF 거절(403)이나 입력 형식(400)은 비밀번호 탓이 아니다.
   if (error instanceof ApiError && error.code === "AUTH_REQUIRED") {

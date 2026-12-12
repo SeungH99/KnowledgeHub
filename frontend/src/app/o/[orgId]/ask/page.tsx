@@ -1,15 +1,8 @@
 "use client";
 
-import { useFocusOnMount } from "@/hooks/use-focus-on-mount";
+import { AskScreen } from "@/components/ask/ask-screen";
 
-// KH-S03 질의 화면 자리. 대화 열, 입력창, 출처 패널은 질의 화면 이슈가 채운다.
+// KH-S03 질의 화면. 상태는 /o/{orgId}/ 화면 틀의 AskProvider가 갖고, /ask 와 /ask/{conversationId} 두 주소가 같은 화면을 그린다.
 export default function AskPage() {
-  const title = useFocusOnMount<HTMLHeadingElement>();
-  return (
-    <div className="mx-auto flex max-w-answer-max flex-col gap-space-base px-space-base py-space-2xl md:px-space-xl">
-      <h1 ref={title} tabIndex={-1} className="m-0 font-head text-display text-text outline-none">
-        내가 볼 수 있는 사내 규정에 근거해 답합니다
-      </h1>
-    </div>
-  );
+  return <AskScreen />;
 }

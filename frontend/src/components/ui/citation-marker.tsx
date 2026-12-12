@@ -6,7 +6,8 @@ type Props = {
   label?: string;
   active?: boolean;
   unavailable?: boolean;
-  onOpen: () => void;
+  /** 눌린 단추를 넘긴다(패널을 닫을 때 포커스를 이 표식으로 돌려주려고). */
+  onOpen: (trigger: HTMLButtonElement) => void;
 };
 
 /** 답 블록 끝 번호 표식(DS CitationMarker). 보이는 크기는 작게 두고 ::after로 누름 영역을 44px(1280px 이상 32px)로 넓힌다. */
@@ -17,7 +18,7 @@ export function CitationMarker({ number, label, active = false, unavailable = fa
       type="button"
       aria-label={name}
       aria-pressed={unavailable ? undefined : active}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       className={cn(
         "relative cursor-pointer rounded-sm border px-1.5 py-[3px] align-[2px] font-head text-marker",
         "after:absolute after:top-1/2 after:left-1/2 after:h-touch-target after:w-[max(100%,var(--spacing-touch-target))] after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']",
