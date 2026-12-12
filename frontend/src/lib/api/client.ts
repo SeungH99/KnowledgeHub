@@ -192,3 +192,49 @@ export async function apiUpload<T = unknown>(path: string, options: UploadOption
     throw error;
   }
 }
+
+type StreamOptions = {
+  body: unknown;
+  signal?: AbortSignal;
+  /** 이 요청의 401은 화면이 제자리에서 다룬다(질의 화면의 제자리 로그인 대화상자). 세션 만료 알림으로 로그인 화면에 보내지 않는다. */
+  expectUnauthorized?: boolean;
+};
+
+/**
+ * fetch POST로 SSE(text/event-stream) 응답을 받는다. 스트림 시작 전 오류(401, 403, 400, 404, 429)는 problem+json이라
+ * ApiError로 올린다. CSRF 토큰과 낡은 토큰 한 번 다시 보내기는 apiRequest와 같다. 성공이면 본문을 읽지 않은 Response를 돌려준다.
+ * 중단(AbortController)은 NetworkError가 아니라 AbortError 그대로 올린다.
+ */
+export async function apiStream(path: string, options: StreamOptions): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream",
+      "Content-Type": "application/json",
+      "X-CSRFToken": await ensureCsrfToken(),
+    };
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify(options.body),
+        signal: options.signal,
+      });
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      throw new NetworkError();
+    }
+    if (response.ok) return response;
+
+    const error = await readProblem(response);
+    if (error.code === "CSRF_FAILED" && attempt === 0) {
+      resetCsrfToken();
+      continue;
+    }
+    if (error.status === 401 && error.code === "AUTH_REQUIRED" && !options.expectUnauthorized) {
+      for (const listener of unauthorizedListeners) listener();
+    }
+    throw error;
+  }
+}
