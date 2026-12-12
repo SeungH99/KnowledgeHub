@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOrg } from "@/components/app-shell/org-shell";
 import { RestrictedScreen } from "@/components/admin/restricted-screen";
 import { Button } from "@/components/ui/button";
@@ -46,13 +46,9 @@ function AdminAccessCheck({ orgId }: { orgId: string }) {
       const verdict = await fetchAccessCheck(orgId, user.id, document.id);
       setOutcome({ status: "result", verdict });
       setAnnouncement(accessCopy.result.announce(verdict.allowed));
-      // 결과가 그려진 뒤 결과 제목으로 포커스를 옮긴다.
-      setTimeout(() => resultTitle.current?.focus(), 0);
     } catch (error) {
-      if (error instanceof ApiError && [400, 403, 404].includes(error.status)) {
-        setOutcome({ status: "outOfScope" });
-        setTimeout(() => noteTitle.current?.focus(), 0);
-      } else setOutcome({ status: "failed" });
+      if (error instanceof ApiError && [400, 403, 404].includes(error.status)) setOutcome({ status: "outOfScope" });
+      else setOutcome({ status: "failed" });
       setAnnouncement("");
     } finally {
       inFlight.current = false;
@@ -66,6 +62,12 @@ function AdminAccessCheck({ orgId }: { orgId: string }) {
       setOutcome({ status: "idle" });
     };
   }
+
+  // 결과(또는 중립 오류)가 그려진 뒤 그 제목으로 포커스를 옮긴다. 판정 단추가 busy에서 풀리는 렌더와 겹치지 않도록 효과로 한다.
+  useEffect(() => {
+    if (outcome.status === "result") resultTitle.current?.focus();
+    else if (outcome.status === "outOfScope") noteTitle.current?.focus();
+  }, [outcome]);
 
   const judging = outcome.status === "judging";
   return (
