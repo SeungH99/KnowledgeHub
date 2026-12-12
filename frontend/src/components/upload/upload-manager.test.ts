@@ -412,3 +412,17 @@ describe("fillDocument (a waiting file filled from the list)", () => {
     expect(second.getSnapshot()[0].rows[0].stage).toBe("QUEUED");
   });
 });
+
+describe("restore called twice at once (React StrictMode runs the effect twice)", () => {
+  it("restores each stored batch once", async () => {
+    const first = manager();
+    await first.start({ folder: FOLDER, plan: plan("a.pdf"), scope: SCOPE });
+    await first.whenIdle();
+
+    const second = manager();
+    await Promise.all([second.restore(), second.restore()]);
+
+    expect(second.getSnapshot()).toHaveLength(1);
+    expect(second.getSnapshot()[0].rows).toHaveLength(1);
+  });
+});

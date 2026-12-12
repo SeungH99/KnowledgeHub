@@ -107,6 +107,7 @@ export class UploadManager {
   private readonly cancelIntent = new WriteIntent();
   private readonly listeners = new Set<() => void>();
   private pumping: Promise<void> | null = null;
+  private restoring: Promise<void> | null = null;
   private current: { batchId: string; done: Promise<void> } | null = null;
 
   constructor(options: { orgId: string; userId: string; api?: UploadApi; storage?: StorageLike | null }) {
@@ -391,7 +392,13 @@ export class UploadManager {
   }
 
   /** 새로고침 복구(DR36): 저장소의 묶음 id마다 서버 요약으로 트레이를 만든다. 서버가 모르는 묶음은 잊는다. */
-  async restore(): Promise<void> {
+  restore(): Promise<void> {
+    // 겹쳐 불러도(StrictMode가 효과를 두 번 돌린다) 한 번만 읽는다.
+    if (!this.restoring) this.restoring = this.restoreOnce().finally(() => (this.restoring = null));
+    return this.restoring;
+  }
+
+  private async restoreOnce(): Promise<void> {
     if (!this.storage) return;
     let stored: Stored[] = [];
     try {
@@ -415,7 +422,8 @@ export class UploadManager {
         restored.push(batch);
       }
     }
-    this.batches = [...restored, ...this.batches];
+    // 읽는 사이 같은 묶음이 더해졌으면(새 올리기) 그쪽을 남긴다.
+    this.batches = [...restored.filter((batch) => !this.find(batch.id)), ...this.batches];
     this.persist();
     this.emit();
   }
