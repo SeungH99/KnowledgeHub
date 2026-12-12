@@ -9,7 +9,7 @@ import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import { UploadProvider } from "@/components/upload/use-uploads";
 import DocumentsPage from "./documents/page";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => <a href={href} {...props}>{children}</a>,
 }));

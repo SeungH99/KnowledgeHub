@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useOrg } from "@/components/app-shell/org-shell";
 import { ApiError } from "@/lib/api/client";
@@ -19,7 +19,8 @@ import {
   type FolderItem,
   type FormatItem,
 } from "@/lib/api/library";
-import { askInFolderPath } from "@/lib/routes";
+import { findFolderChain } from "@/lib/api/folder-path";
+import { askInFolderPath, documentsPath } from "@/lib/routes";
 import { copy } from "./copy";
 import { emptyStore, folderStoreReducer, type FolderStore } from "./folder-store";
 import { checkDocumentName, checkFolderName, type NameCheck } from "./tree-model";
@@ -112,6 +113,7 @@ function fieldMessage(error: unknown, failedLine: string): string {
 export function ExplorerProvider({ children }: { children: ReactNode }) {
   const { org, session } = useOrg();
   const router = useRouter();
+  const folderParam = useSearchParams().get("folder");
   const orgId = org.id;
   const [store, dispatch] = useReducer(folderStoreReducer, emptyStore);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -162,6 +164,27 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     fetchFormats(orgId).then(setFormats, () => setFormats([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
+
+  // 주소의 ?folder=가 있으면(문서 상세의 "← 문서 목록") 루트에서 내려가며 그 폴더를 찾아 연다. 찾지 못하면 루트에 머문다. 파라미터는 한 번 쓰고 지운다.
+  useEffect(() => {
+    if (!folderParam || store.rootStatus !== "ready" || !store.rootId) return;
+    const mine = generation.current;
+    const controller = new AbortController();
+    const done = () => {
+      if (mine === generation.current) router.replace(documentsPath(orgId));
+    };
+    findFolderChain(orgId, folderParam, controller.signal).then((found) => {
+      if (mine !== generation.current) return;
+      if (found) {
+        for (const [parentId, folders] of found.childrenByParent) dispatch({ type: "childrenLoaded", parentId, folders });
+        setExpanded((previous) => new Set([...previous, ...found.chain.map((folder) => folder.id)]));
+        setCurrentId(found.chain[found.chain.length - 1].id);
+      }
+      done();
+    }, done);
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderParam, store.rootStatus, store.rootId, orgId]);
 
   async function loadRoot() {
     const mine = generation.current;
