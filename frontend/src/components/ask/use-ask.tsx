@@ -463,10 +463,14 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
         if (mine !== epoch.current) return;
         // 지금 이 화면에서 답을 만드는 중인 턴이 있으면 덮지 않는다(조용한 갱신만).
         if (silent && turnsRef.current.some((turn) => turn.body.kind === "generating")) return;
-        setTurns(turnsFromConversation(detail));
+        const next = turnsFromConversation(detail);
+        // 서버가 쓰는 중이던 턴이 끝났을 때만 사이드바 목록(순서, 제목)이 달라진다. 조용한 갱신은 그때만 다시 읽는다.
+        const working = (list: AskTurn[]) => list.filter((turn) => turn.body.kind === "working").length;
+        const changed = !silent || working(next) !== working(turnsRef.current);
+        setTurns(next);
         setTitle(detail.title);
         setAlertText("");
-        reloadList.current();
+        if (changed) reloadList.current();
       } catch (error) {
         if (mine !== epoch.current) return;
         if (error instanceof ApiError && error.status === 404) {

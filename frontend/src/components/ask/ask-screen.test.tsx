@@ -658,6 +658,33 @@ describe("다시 연 대화 (DR1-2, DR42, 세부 확정 4)", () => {
     }
   });
 
+  it("rereads the sidebar list only when polling shows a turn changed, not on every 5 second tick", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      server.conversations.c1 = conversation("c1", [turn("t3", { status: "pending", result: null })]);
+      const reload = vi.fn();
+      mountAsk({ reload });
+      await screen.findByText("작성 중");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      expect(reload).not.toHaveBeenCalled();
+
+      server.conversations.c1 = conversation("c1", [turn("t3")]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      await screen.findByText("발주 전에 팀장 승인이 필요합니다.");
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends a follow-up to this conversation", async () => {
     server.conversations.c1 = conversation("c1", [turn("t1")]);
     server.query = () => completeStream(sse("turn", { conversation_id: "c1", turn_id: "t2" }), sse("result", ANSWERED));
