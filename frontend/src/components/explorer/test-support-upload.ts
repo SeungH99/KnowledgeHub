@@ -37,6 +37,8 @@ export class UploadState {
   failTitles = new Map<string, Failure>();
   /** 키별로 이미 처리한 파일 접수(같은 키 재전송은 같은 202를 돌려주고 새 작업을 만들지 않는다). */
   processed = new Map<string, Response>();
+  /** 다음 파일 접수는 서버가 처리한 뒤 답이 도중에 사라진다(응답 유실). */
+  loseResponseOnce = false;
   /** 이 이름의 파일은 접수 때 암호 PDF로 거절된다. */
   encrypted = new Set<string>();
   /** 서버가 받은 파일 접수 수(키 재생은 세지 않는다). */
@@ -224,6 +226,10 @@ export function handleUploadRoutes(server: FakeServer, method: string, path: str
       state.accepted.push(doc.id);
       const answer = json(newJob(server, doc, replace ? "REPLACE" : "INITIAL"), 202);
       if (key) state.processed.set(`${doc.id}:${key}`, answer.clone());
+      if (state.loseResponseOnce) {
+        state.loseResponseOnce = false;
+        return "network";
+      }
       return answer;
     }
     if (path.endsWith("/reindex/")) {

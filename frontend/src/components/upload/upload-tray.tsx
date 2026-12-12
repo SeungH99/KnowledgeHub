@@ -183,7 +183,7 @@ function BatchTray({ batch, compact }: { batch: UploadBatch; compact: boolean })
                 {uploadCopy.tray.cancelRemaining}
               </Button>
             ) : null}
-            {view.canResend && !running ? (
+            {view.canResend && view.phase !== "sending" ? (
               <Button variant="secondary" onClick={() => uploads.resendFailed(batch.id)}>
                 {uploadCopy.tray.resendFailed}
               </Button>
