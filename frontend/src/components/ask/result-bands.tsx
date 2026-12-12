@@ -60,7 +60,7 @@ export function WithheldBand({ seeds, onSeed, onWiden }: { seeds: readonly SeedQ
         }
       />
       {seeds.length > 0 ? (
-        <div role="group" aria-label={askCopy.seedLabel} className="flex flex-col items-start gap-space-sm">
+        <div role="group" aria-label={askCopy.seedLabel} className="flex flex-wrap items-start gap-space-sm">
           {seeds.map((seed) => (
             <Button key={seed.id} variant="secondary" onClick={() => onSeed(seed)} className="h-auto min-h-touch-target whitespace-normal py-2 text-left">
               {seed.text}

@@ -33,12 +33,17 @@ export function AskScreen() {
     if (ask.composerFocus > 0) ask.composerRef.current?.focus();
   }, [ask.composerFocus, ask.composerRef]);
 
-  // 새 턴이나 새 결과가 생기면 대화 열 맨 아래로(움직임 없이).
+  // 새 턴이나 새 결과가 생기면 대화 열 맨 아래로(움직임 없이). 마지막 턴이 화면보다 길면(발췌 목록 등) 그 턴의 머리(질문과 띠)가 보이게 맞춘다.
   const last = ask.turns[ask.turns.length - 1];
   const lastState = last ? `${last.key}:${last.body.kind}` : "";
   useEffect(() => {
     const node = scroller.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    const turns = node.querySelectorAll<HTMLElement>("[data-turn]");
+    const latest = turns[turns.length - 1];
+    if (latest && latest.offsetHeight > node.clientHeight - 24) {
+      node.scrollTop += latest.getBoundingClientRect().top - node.getBoundingClientRect().top - 16;
+    } else node.scrollTop = node.scrollHeight;
   }, [ask.turns.length, lastState]);
 
   const showFirst = ask.turns.length === 0 && (ask.opening === "idle" || ask.opening === "missing");
@@ -119,8 +124,8 @@ export function AskScreen() {
         </div>
       </div>
 
-      <div className="z-10 shrink-0 px-space-base pt-space-sm pb-[max(var(--spacing-space-base),env(safe-area-inset-bottom))] md:px-space-xl">
-        <div className="mx-auto max-w-answer-max">
+      <div className="z-10 shrink-0 pt-space-sm pb-[max(var(--spacing-space-base),env(safe-area-inset-bottom))]">
+        <div className="mx-auto max-w-answer-max px-space-base md:px-space-xl">
           <Composer
             value={ask.draft}
             onChange={ask.setDraft}

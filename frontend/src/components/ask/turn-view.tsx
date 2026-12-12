@@ -62,7 +62,7 @@ export function TurnView({ turn, ...handlers }: { turn: AskTurn } & TurnHandlers
   }
 
   return (
-    <section className="flex flex-col gap-space-md">
+    <section data-turn className="flex flex-col gap-space-md">
       <h2 id={questionId} className="m-0 max-w-[80%] self-end rounded-lg bg-surface-muted px-3.5 py-2.5 text-body font-normal break-words whitespace-pre-wrap text-text">
         {turn.question}
       </h2>

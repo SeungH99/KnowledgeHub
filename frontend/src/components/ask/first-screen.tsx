@@ -53,7 +53,7 @@ export function FirstScreen({ orgId, isAdmin, seeds, seedsFailed, folders, noDoc
               <p aria-hidden="true" className="m-0 text-label text-text-muted">
                 {askCopy.seedLabel}
               </p>
-              <div className="flex flex-col items-start gap-space-sm">
+              <div className="flex flex-wrap items-start gap-space-sm">
                 {seeds.slice(0, SEED_LIMIT).map((seed) => (
                   <Button key={seed.id} variant="secondary" onClick={() => onSeed(seed)} className="h-auto min-h-touch-target whitespace-normal py-2 text-left">
                     {seed.text}
