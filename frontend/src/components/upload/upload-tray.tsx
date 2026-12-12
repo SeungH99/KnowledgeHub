@@ -185,7 +185,7 @@ function BatchTray({ batch, compact }: { batch: UploadBatch; compact: boolean })
           ) : null}
 
           <div className="flex flex-wrap gap-space-sm">
-            {view.phase === "sending" ? (
+            {view.phase === "sending" && !batch.standalone ? (
               <Button variant="secondary" className="w-full" busy={view.cancelling} onClick={() => void uploads.cancelRemaining(batch.id)}>
                 {uploadCopy.tray.cancelRemaining}
               </Button>

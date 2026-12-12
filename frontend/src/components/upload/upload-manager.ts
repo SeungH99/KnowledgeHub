@@ -281,7 +281,8 @@ export class UploadManager {
   /** [남은 전송 취소]: 지금 보내는 파일은 끝나기를 기다리고, 남은 파일은 보내지 않고 서버에 취소를 알린다. */
   async cancelRemaining(batchId: string): Promise<void> {
     const batch = this.find(batchId);
-    if (!batch) return;
+    // [파일 채우기]의 한 줄 트레이는 서버 묶음이 아니다. 취소할 것이 없다(트레이도 단추를 보이지 않는다).
+    if (!batch || batch.standalone) return;
     batch.cancelling = true;
     for (const row of batch.rows) if (row.send === "queued") row.send = "idle";
     this.emit();

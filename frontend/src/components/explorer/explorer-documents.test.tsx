@@ -138,6 +138,20 @@ describe("[파일 채우기] on a waiting document (세부 확정 17)", () => {
     expect(within(rowOf("발주 체크리스트.txt")).queryByRole("button", { name: /파일 채우기/ })).toBeNull();
   });
 
+  it("offers no [남은 전송 취소] on the one-file tray of a filled document: there is no server batch to cancel", async () => {
+    mount();
+    await openPurchase();
+    const release = server.hold("POST", "/file/");
+
+    await userEvent.upload(within(rowOf("발주 체크리스트.txt")).getByTestId("fill-input-d4"), new File(["x"], "목록.txt"));
+
+    const tray = await screen.findByRole("region", { name: "올리기 현황" });
+    await waitFor(() => expect(within(tray).getByText("올리는 중")).toBeTruthy());
+    expect(within(tray).queryByRole("button", { name: "남은 전송 취소" })).toBeNull();
+    release();
+    await waitFor(() => expect(server.requests.some((request) => request.path.includes("/cancel/"))).toBe(false));
+  });
+
   it("shows 업로드 안 됨 for a waiting document whose server deadline has passed", async () => {
     server.documents.find((doc) => doc.id === "d4")!.pending_expires_at = "2026-12-01T00:00:00Z";
     mount();

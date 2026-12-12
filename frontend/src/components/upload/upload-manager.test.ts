@@ -396,6 +396,18 @@ describe("fillDocument (a waiting file filled from the list)", () => {
     expect(storage.data.get("kh.upload-batches.org.7") ?? "[]").toBe("[]");
   });
 
+  it("has nothing to cancel on the server for a one-file tray: it never calls the cancel route", async () => {
+    const upload = manager();
+    api.titles.set("doc-9", "표.pdf");
+    upload.fillDocument({ id: "doc-9", title: "표.pdf", folderId: "f" }, new File(["x"], "표.pdf"));
+    await upload.whenIdle();
+
+    await upload.cancelRemaining("fill:doc-9");
+
+    expect(api.cancelCalls).toBe(0);
+    expect(upload.getSnapshot()[0].status).toBe("OPEN");
+  });
+
   it("fills the row of the batch it already belongs to instead of making a second tray", async () => {
     const first = manager();
     api.sendBehaviour = () => new NetworkError();
