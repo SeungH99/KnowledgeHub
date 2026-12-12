@@ -43,7 +43,7 @@ export function ExplorerMain() {
         {explorer.announcement || (loading ? copy.loadingList : "")}
       </p>
       {current ? (
-        <nav aria-label={copy.breadcrumbLabel}>
+        <nav aria-label={copy.breadcrumbLabel} className="max-md:hidden">
           <ol className="m-0 flex list-none flex-wrap items-center gap-space-xs p-0 text-caption text-text-secondary">
             {trail.map((item, index) => (
               <li key={item.id} className="flex items-center gap-space-xs">
@@ -60,12 +60,12 @@ export function ExplorerMain() {
           </ol>
         </nav>
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-space-md">
-        <h1 ref={heading} tabIndex={-1} className="m-0 min-w-0 font-head text-heading text-text outline-none">
+      <div className="flex flex-col gap-space-md md:flex-row md:flex-wrap md:items-center md:justify-between">
+        <h1 ref={heading} tabIndex={-1} className="m-0 min-w-0 font-head text-heading text-text outline-none max-md:sr-only">
           {current?.name ?? (explorer.isAdmin ? copy.title.admin : copy.title.reader)}
         </h1>
         {current ? (
-          <Button variant="secondary" onClick={() => explorer.askIn(current.id)}>
+          <Button variant="secondary" className="w-full md:w-auto" onClick={() => explorer.askIn(current.id)}>
             <Icon name="message-square" />
             {copy.askInFolder}
           </Button>

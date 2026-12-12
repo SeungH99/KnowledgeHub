@@ -13,6 +13,14 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...props }: { href: st
 
 let server: FakeServer;
 
+/** 폭에 맞춰 min-width 쿼리에 답한다(768 미만이면 한 줄 목록, 이상이면 표). */
+function stubWidth(width: number) {
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? 0);
+    return { media: query, matches: width >= min, addEventListener() {}, removeEventListener() {} };
+  });
+}
+
 function mount(role: Organization["role"] = "ADMIN", adminScope: Organization["admin_scope"] = "ORG_ALL", userId = "7") {
   server.role = role;
   server.adminScope = adminScope;
@@ -31,7 +39,7 @@ function mount(role: Organization["role"] = "ADMIN", adminScope: Organization["a
 beforeEach(() => {
   push.mockReset();
   server = seededServer();
-  vi.stubGlobal("matchMedia", (query: string) => ({ media: query, matches: false, addEventListener() {}, removeEventListener() {} }));
+  stubWidth(1440);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -602,3 +610,70 @@ describe("menu triggers toggle (review 7)", () => {
     expect(screen.getByRole("menu", { name: "영업 매뉴얼 작업" })).toBeTruthy();
   });
 });
+
+describe("one-line rows below 768px (review 10, 11; DR47, SB-KH-S04-900-390 6)", () => {
+  async function openPurchase() {
+    const user = userEvent.setup();
+    treeItem("구매 규정").focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("heading", { level: 1, name: "구매 규정" });
+    return user;
+  }
+
+  it("an admin gets a list without column headers: folders show a name, documents show the name with the two status lines under it", async () => {
+    stubWidth(390);
+    mount();
+    await ready390();
+    await openPurchase();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryAllByRole("columnheader")).toHaveLength(0);
+    const list = screen.getByRole("list", { name: /구매 규정 안의 폴더와 문서/ });
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((item) => item.querySelector("[data-name]")?.textContent)).toEqual(["승인 절차", "양식", "구매 승인 절차.pdf", "구매 용어집.md", "발주 체크리스트.txt", "회의록 양식.md"]);
+    const pdf = items[2];
+    expect(pdf.textContent).toContain("검색 중: v1");
+    expect(pdf.textContent).toContain("새 버전: v2 · 실패");
+    expect(within(pdf).queryByText("조직 전체")).toBeNull();
+    expect(items[0].textContent).not.toContain("검색 중");
+    expect(within(items[0]).getByRole("button", { name: "승인 절차 작업" })).toBeTruthy();
+  });
+
+  it("a folder row is one press target (the name button spans the row) and opens the folder", async () => {
+    stubWidth(390);
+    mount();
+    await ready390();
+    const user = await openPurchase();
+    const row = within(screen.getByRole("list", { name: /구매 규정 안의/ })).getAllByRole("listitem")[0];
+    const open = within(row).getByRole("button", { name: "승인 절차" });
+    expect(open.className).toContain("flex-1");
+    expect(open.className).toContain("min-h-touch-target");
+    await user.click(open);
+    await screen.findByRole("heading", { level: 1, name: "승인 절차" });
+  });
+
+  it("a reader's rows show the name and the modified line only", async () => {
+    stubWidth(390);
+    mount("MEMBER", null);
+    await ready390();
+    await openPurchase();
+    const items = within(screen.getByRole("list", { name: /구매 규정 안의/ })).getAllByRole("listitem");
+    const doc = items.find((item) => item.textContent?.includes("구매 용어집.md")) as HTMLElement;
+    expect(doc.querySelector("time")).toBeTruthy();
+    expect(doc.textContent).not.toContain("검색 중");
+    expect(doc.textContent).not.toContain("저장 전");
+  });
+
+  it("[이 폴더에 질문] is a full-width button under the heading at 390 and keeps its place beside the heading from 768", async () => {
+    stubWidth(390);
+    mount();
+    await ready390();
+    const ask = screen.getByRole("button", { name: "이 폴더에 질문" });
+    expect(ask.className).toContain("w-full");
+    expect(ask.className).toContain("md:w-auto");
+  });
+});
+
+async function ready390() {
+  await screen.findByRole("treeitem", { name: "새봄유통" });
+  await screen.findByRole("list", { name: /새봄유통 안의/ });
+}
