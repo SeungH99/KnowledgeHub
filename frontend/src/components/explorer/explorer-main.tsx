@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { cn } from "@/lib/utils";
+import { copy } from "./copy";
+import { ExplorerList, ListSkeleton } from "./explorer-list";
+import { sortFolders } from "./tree-model";
+import { useExplorer } from "./use-explorer";
+
+/** 현재 위치(breadcrumb), 폴더 이름 h1, [이 폴더에 질문], 목록과 그 상태(DR40, DR35). */
+export function ExplorerMain() {
+  const explorer = useExplorer();
+  const { current, store, list } = explorer;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const applied = useRef(0);
+  const target = explorer.focusTarget;
+  useEffect(() => {
+    if (!target || target.area !== "heading" || target.id !== "title" || applied.current === target.nonce) return;
+    applied.current = target.nonce;
+    heading.current?.focus();
+  });
+
+  const trail: { id: string; name: string }[] = [];
+  for (let at = current; at; at = at.parent_id ? (store.nodes[at.parent_id]?.folder ?? null) : null) trail.unshift({ id: at.id, name: at.name });
+
+  const children = current ? (store.nodes[current.id]?.children ?? null) : null;
+  const childStatus = current ? store.nodes[current.id]?.status : undefined;
+  const folders = sortFolders((children ?? []).map((id) => store.nodes[id].folder));
+  const documents = list.status === "ready" ? list.documents : [];
+  const loading = !current || list.status === "loading" || children === null;
+  const failed = list.status === "error" || childStatus === "error";
+  const empty = !loading && !failed && folders.length === 0 && documents.length === 0 && !explorer.draft;
+
+  return (
+    <div className="flex flex-col gap-space-base p-space-base md:p-space-lg">
+      <p role="status" className="sr-only">
+        {explorer.announcement || (loading ? copy.loadingList : "")}
+      </p>
+      {current ? (
+        <nav aria-label={copy.breadcrumbLabel}>
+          <ol className="m-0 flex list-none flex-wrap items-center gap-space-xs p-0 text-caption text-text-secondary">
+            {trail.map((item, index) => (
+              <li key={item.id} className="flex items-center gap-space-xs">
+                {index > 0 ? <Icon name="chevron-right" /> : null}
+                {index === trail.length - 1 ? (
+                  <span aria-current="page">{item.name}</span>
+                ) : (
+                  <button type="button" onClick={() => explorer.openFolder(item.id)} className="cursor-pointer border-0 bg-transparent p-0 text-caption text-text-secondary underline-offset-2 hover:underline">
+                    {item.name}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-space-md">
+        <h1 ref={heading} tabIndex={-1} className="m-0 min-w-0 font-head text-heading text-text outline-none">
+          {current?.name ?? (explorer.isAdmin ? copy.title.admin : copy.title.reader)}
+        </h1>
+        {current ? (
+          <Button variant="secondary" onClick={() => explorer.askIn(current.id)}>
+            <Icon name="message-square" />
+            {copy.askInFolder}
+          </Button>
+        ) : null}
+      </div>
+      {explorer.failure ? (
+        <InlineAlert variant="danger" title={explorer.failure.split("\n")[0]}>
+          {explorer.failure.split("\n")[1]}
+        </InlineAlert>
+      ) : null}
+      {failed ? (
+        <div className="flex flex-col items-start gap-space-md">
+          <InlineAlert variant="danger" title={copy.listFailed.title}>
+            {copy.listFailed.body}
+          </InlineAlert>
+          <Button variant="secondary" onClick={explorer.retryList}>
+            <Icon name="rotate-cw" />
+            {copy.retry}
+          </Button>
+        </div>
+      ) : loading ? (
+        <ListSkeleton />
+      ) : empty ? (
+        explorer.isAdmin ? (
+          <div className={cn("flex flex-col items-start gap-space-md rounded-md border border-border bg-surface p-space-lg")}>
+            <strong className="font-medium text-text">{copy.emptyAdmin.title}</strong>
+            <p className="m-0 text-text-secondary">{copy.emptyAdmin.body}</p>
+            {/* 올리기 흐름은 이슈 14가 연결한다. 그때까지 이 단추는 자리만 두고 비활성이다. */}
+            <Button variant="secondary" disabled>
+              <Icon name="upload" />
+              {copy.upload}
+            </Button>
+          </div>
+        ) : (
+          <p className="m-0 text-text-secondary">{copy.emptyReader}</p>
+        )
+      ) : (
+        <ExplorerList folders={folders} documents={documents} />
+      )}
+    </div>
+  );
+}

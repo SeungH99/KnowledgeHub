@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export type MenuItem = { id: string; label: string; danger?: boolean };
+export type MenuItem = { id: string; label: string; danger?: boolean; /** 이름 아래 보조 한 줄(새로 만들기의 편집 등급). */ description?: string; icon?: ReactNode };
 export type MenuCloseReason = "select" | "escape" | "tab" | "outside";
 
 type Props = {
@@ -69,11 +69,15 @@ export function Menu({ label, items, onSelect, onClose, className, style }: Prop
             close.current("select");
           }}
           className={cn(
-            "flex h-touch-target w-full cursor-pointer items-center rounded-sm border-0 bg-transparent px-space-md text-left text-body hover:bg-surface-muted focus-visible:bg-surface-muted",
+            "flex min-h-touch-target w-full cursor-pointer items-center gap-space-sm rounded-sm border-0 bg-transparent px-space-md text-left text-body hover:bg-surface-muted focus-visible:bg-surface-muted",
             item.danger ? "text-danger-text" : "text-text",
           )}
         >
-          {item.label}
+          {item.icon}
+          <span className="flex min-w-0 flex-col">
+            <span>{item.label}</span>
+            {item.description ? <span className="text-caption text-text-muted">{item.description}</span> : null}
+          </span>
         </button>
       ))}
     </div>

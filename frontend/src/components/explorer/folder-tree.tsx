@@ -93,13 +93,18 @@ export function FolderTree({
     rowElement(key)?.focus();
   };
 
+  // 확정 뒤 포커스: 요청한 행이 아직 그려지지 않았으면(읽는 중) 그려지는 순간 한 번만 옮긴다.
+  const appliedNonce = useRef(0);
+  const rowKeys = keys.join("|");
   useEffect(() => {
-    if (!focusRequest) return;
+    if (!focusRequest || appliedNonce.current === focusRequest.nonce) return;
+    const element = rowElement(focusRequest.id);
+    if (!element) return;
+    appliedNonce.current = focusRequest.nonce;
     setFocusedId(focusRequest.id);
-    rowElement(focusRequest.id)?.focus();
-    // 같은 nonce로는 한 번만 옮긴다.
+    element.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusRequest?.nonce]);
+  }, [focusRequest?.nonce, rowKeys]);
 
   function openMenu(id: string, anchor: HTMLElement) {
     if (!menuItems || menuItems(id).length === 0) return;
@@ -131,7 +136,7 @@ export function FolderTree({
     focusKey(ordered.find((row) => row.name.toLowerCase().startsWith(needle))?.id);
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, [role=menu]")) return;
     const current = navigable.find((row) => navKey(row) === stopKey);

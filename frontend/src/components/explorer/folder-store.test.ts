@@ -85,7 +85,7 @@ describe("folderStoreReducer", () => {
 describe("visibleRows", () => {
   it("flattens the open folders with level, set size and position, and hides the children of closed folders", () => {
     const rows = visibleRows(loaded(), new Set(["root"]));
-    expect(rows.map((r) => [r.kind === "folder" ? r.id : r.kind, r.level, r.setSize, r.posInSet])).toEqual([
+    expect(rows.map((r) => (r.kind === "folder" ? [r.id, r.level, r.setSize, r.posInSet] : [r.kind]))).toEqual([
       ["root", 1, 1, 1],
       ["a", 2, 3, 1],
       ["b", 2, 3, 2],

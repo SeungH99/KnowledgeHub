@@ -1,0 +1,237 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DocStatus } from "@/components/ui/doc-status";
+import { FORMAT_ICON_NAMES, FormatIcon, Icon, type FormatIconKey } from "@/components/ui/icon";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { DocumentItem, FolderItem } from "@/lib/api/library";
+import { cn } from "@/lib/utils";
+import { copy } from "./copy";
+import { useFolderMenu } from "./folder-menu";
+import { InlineName } from "./inline-name";
+import { Menu } from "./row-menu";
+import { formatOfName, sortRows, type ListRow, type SortState } from "./tree-model";
+import { useExplorer } from "./use-explorer";
+
+const CELL = "px-space-md py-space-sm align-middle";
+const date = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric" });
+const dateWithYear = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric" });
+
+function modified(iso: string): ReactNode {
+  const value = new Date(iso);
+  const sameYear = value.getFullYear() === new Date().getFullYear();
+  return <time dateTime={iso}>{(sameYear ? date : dateWithYear).format(value)}</time>;
+}
+
+const iconKey = (format: string): FormatIconKey => ((FORMAT_ICON_NAMES as string[]).includes(format) ? (format as FormatIconKey) : "txt");
+
+function SortHeader({ label, sortKey, sort, onSort, className }: { label: string; sortKey: SortState["key"]; sort: SortState; onSort: (key: SortState["key"]) => void; className?: string }) {
+  const active = sort.key === sortKey;
+  return (
+    <th scope="col" aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"} className={cn(CELL, "text-left", className)}>
+      <button type="button" onClick={() => onSort(sortKey)} className="inline-flex min-h-touch-target cursor-pointer items-center gap-space-xs border-0 bg-transparent p-0 text-label text-text">
+        {label}
+        <Icon name="chevron-down" className={cn("motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-ui-out", active ? (sort.direction === "asc" ? "rotate-180" : "") : "opacity-40")} />
+      </button>
+    </th>
+  );
+}
+
+/** 폴더와 문서의 5열 목록(DR32). 폴더가 위, 안은 가나다순(DR54). 열 머리로 이름·수정 정렬(세부 확정 10). */
+export function ExplorerList({ folders, documents }: { folders: FolderItem[]; documents: DocumentItem[] }) {
+  const explorer = useExplorer();
+  const menu = useFolderMenu();
+  const [sort, setSort] = useState<SortState>({ key: "name", direction: "asc" });
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
+  const admin = explorer.isAdmin;
+  const columns = admin ? 6 : 3;
+
+  const rows: ListRow[] = [
+    ...folders.map((folder): ListRow => ({ kind: "folder", id: folder.id, name: folder.name, updatedAt: null })),
+    ...documents.map((document): ListRow => ({ kind: "document", id: document.id, name: document.title, updatedAt: document.updated_at })),
+  ];
+  const sorted = sortRows(rows, sort);
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  const documentById = new Map(documents.map((document) => [document.id, document]));
+
+  function onSort(key: SortState["key"]) {
+    setSort((previous) => (previous.key === key ? { key, direction: previous.direction === "asc" ? "desc" : "asc" } : { key, direction: key === "name" ? "asc" : "desc" }));
+  }
+
+  // 확정 뒤 포커스: 요청한 행이 그려지면 한 번만 옮긴다.
+  const applied = useRef(0);
+  const target = explorer.focusTarget;
+  useEffect(() => {
+    if (!target || target.area !== "list" || applied.current === target.nonce) return;
+    const row = body.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(target.id)}"]`);
+    if (!row) return;
+    applied.current = target.nonce;
+    row.focus();
+  });
+
+  const draft = explorer.draft;
+  const draftRow = draft ? (
+    <DraftRow columns={columns} />
+  ) : null;
+
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label={copy.listCaption(explorer.current?.name ?? "")} className="w-full border-collapse text-body">
+        <thead>
+          <tr className="border-b border-border">
+            <SortHeader label={copy.columns.name} sortKey="name" sort={sort} onSort={onSort} />
+            {admin ? (
+              <>
+                <th scope="col" className={cn(CELL, "text-left text-label")}>{copy.columns.active}</th>
+                <th scope="col" className={cn(CELL, "text-left text-label")}>{copy.columns.job}</th>
+                <th scope="col" className={cn(CELL, "text-left text-label max-lg:hidden")}>{copy.columns.scope}</th>
+              </>
+            ) : null}
+            <SortHeader label={copy.columns.updated} sortKey="updated" sort={sort} onSort={onSort} className="max-xl:hidden" />
+            <th scope="col" className={cn(CELL, "text-left text-label")}>
+              <span className="sr-only">{copy.columns.actions}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody ref={body}>
+          {draftRow}
+          {sorted.map((row) => {
+            const folder = row.kind === "folder" ? folderById.get(row.id) : undefined;
+            const document = row.kind === "document" ? documentById.get(row.id) : undefined;
+            const items = folder ? menu.items(folder) : [];
+            const renaming = explorer.renaming?.area === "list" && explorer.renaming.id === row.id;
+            return (
+              <tr key={`${row.kind}:${row.id}`} data-row-id={row.id} tabIndex={-1} className="border-b border-border outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+                <td className={cn(CELL, "min-w-0")}>
+                  <div className="flex min-h-touch-target items-center gap-space-sm">
+                    {folder ? <Icon name="folder" /> : <FormatIcon format={iconKey(document?.format ?? "txt")} />}
+                    {renaming && folder ? (
+                      <InlineName
+                        label={copy.renameFieldLabel(folder.name)}
+                        initial={folder.name}
+                        onSubmit={(value) => explorer.submitRename(folder.id, value)}
+                        onCancel={explorer.cancelRename}
+                      />
+                    ) : (
+                      <div className="flex min-w-0 flex-col">
+                        {folder ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              explorer.openFolder(folder.id);
+                              explorer.focusRow("heading", "title");
+                            }}
+                            className="cursor-pointer border-0 bg-transparent p-0 text-left text-body text-text underline-offset-2 hover:underline"
+                          >
+                            <span data-name>{row.name}</span>
+                          </button>
+                        ) : (
+                          <span data-name className="break-words">{row.name}</span>
+                        )}
+                        {document?.editing_by ? <span className="text-caption text-text-muted">{`${document.editing_by.display_name} 편집 중`}</span> : null}
+                      </div>
+                    )}
+                  </div>
+                </td>
+                {admin ? <StatusCells document={document} /> : null}
+                <td className={cn(CELL, "whitespace-nowrap text-text-muted max-xl:hidden")}>{row.updatedAt ? modified(row.updatedAt) : copy.noValue}</td>
+                <td className={cn(CELL, "relative w-14")}>
+                  {items.length > 0 && folder ? (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={copy.rowActions(folder.name)}
+                        aria-haspopup="menu"
+                        aria-expanded={openMenu === folder.id}
+                        onClick={() => setOpenMenu(folder.id)}
+                      >
+                        <Icon name="ellipsis" />
+                      </Button>
+                      {openMenu === folder.id ? (
+                        <Menu
+                          label={copy.rowActions(folder.name)}
+                          items={items}
+                          onSelect={(itemId) => menu.run(folder.id, itemId, "list")}
+                          onClose={(reason) => {
+                            setOpenMenu(null);
+                            if (reason === "escape" || reason === "tab") body.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(folder.id)}"] button[aria-haspopup=menu]`)?.focus();
+                          }}
+                          className="absolute top-full right-0"
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DraftRow({ columns }: { columns: number }) {
+  const explorer = useExplorer();
+  const draft = explorer.draft;
+  const [name, setName] = useState(draft?.kind === "document" ? `${copy.defaultDocumentBase}${draft.format.extensions[0]}` : copy.defaultFolderName);
+  if (!draft) return null;
+  const isDocument = draft.kind === "document";
+  const format = isDocument ? (formatOfName(name, explorer.formats)?.format ?? draft.format.format) : "";
+  return (
+    <tr className="border-b border-border bg-surface-muted">
+      <td colSpan={columns} className={CELL}>
+        <InlineName
+          label={isDocument ? copy.newDocumentName : copy.newFolderName}
+          initial={name}
+          selectLength={isDocument ? copy.defaultDocumentBase.length : undefined}
+          onChange={setName}
+          onSubmit={explorer.submitDraft}
+          onCancel={explorer.cancelDraft}
+          leading={isDocument ? <FormatIcon format={iconKey(format)} /> : <Icon name="folder" />}
+        />
+      </td>
+    </tr>
+  );
+}
+
+function StatusCells({ document }: { document: DocumentItem | undefined }) {
+  const none = <span className="text-text-muted">{copy.noValue}</span>;
+  // 관리 범위 밖 문서(can_manage false)와 폴더는 상태 필드가 없다. 짐작해 채우지 않는다.
+  if (!document || document.lifecycle === undefined) {
+    return (
+      <>
+        <td className={CELL}>{none}</td>
+        <td className={CELL}>{none}</td>
+        <td className={cn(CELL, "max-lg:hidden")}>{none}</td>
+      </>
+    );
+  }
+  const active =
+    document.lifecycle === "DRAFT" ? <span className="text-text-secondary">{copy.draftState}</span>
+    : document.lifecycle === "UPLOAD_PENDING" ? <span className="text-text-secondary">{copy.pendingState}</span>
+    : <DocStatus kind="active" version={document.active_version?.version_no ?? null} />;
+  const job = document.target_job ? <DocStatus kind="job" version={document.target_job.version_no} state={document.target_job.status} /> : none;
+  const scope = document.visibility ? (document.visibility.type === "ORG" ? copy.scopeOrg : document.visibility.departments.map((department) => department.name).join(", ") || copy.scopeDepartments) : copy.noValue;
+  return (
+    <>
+      <td className={CELL}>{active}</td>
+      <td className={CELL}>{job}</td>
+      <td className={cn(CELL, "max-lg:hidden")}>{scope}</td>
+    </>
+  );
+}
+
+/** 목록 골격 6행(DR40). 읽을 내용이 없어 스크린리더는 건너뛴다. */
+export function ListSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-space-md p-space-md">
+      {Array.from({ length: 6 }, (_, index) => (
+        <Skeleton key={index} className="h-4 w-full" />
+      ))}
+    </div>
+  );
+}

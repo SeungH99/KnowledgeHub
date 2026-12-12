@@ -1,7 +1,9 @@
 import { apiRequest, resetCsrfToken, ApiError } from "./client";
 
 export type Role = "ADMIN" | "MEMBER" | "DEMO";
-export type Organization = { id: string; name: string; role: Role };
+/** ADMIN의 관리 범위(세션 응답). ORG_ALL은 조직 전체, DEPARTMENT는 자기 부서, null은 범위 행이 없어 읽기만 한다. ADMIN이 아니면 늘 null. */
+export type AdminScope = "ORG_ALL" | "DEPARTMENT" | null;
+export type Organization = { id: string; name: string; role: Role; admin_scope?: AdminScope };
 export type Session = { user_id: string; user: { display_name: string }; organizations: Organization[] };
 
 /** 세션이 없으면(401) null. 방문자가 처음 오는 정상 경로라 예외로 올리지 않는다. */
