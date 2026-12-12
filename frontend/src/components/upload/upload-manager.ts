@@ -108,6 +108,8 @@ export class UploadManager {
   private readonly listeners = new Set<() => void>();
   private pumping: Promise<void> | null = null;
   private restoring: Promise<void> | null = null;
+  private disposed = false;
+  private readonly abort = new AbortController();
   private current: { batchId: string; done: Promise<void> } | null = null;
 
   constructor(options: { orgId: string; userId: string; api?: UploadApi; storage?: StorageLike | null }) {
@@ -199,7 +201,15 @@ export class UploadManager {
     while (this.pumping) await this.pumping;
   }
 
+  /** 화면 틀이 사라졌다(조직 전환, 로그아웃). 큐를 멈추고 보내는 중인 요청을 끊는다. 서버의 파일 대기 문서는 "파일 대기"로 남는다(DR36). */
+  dispose() {
+    this.disposed = true;
+    this.abort.abort();
+    this.listeners.clear();
+  }
+
   private nextQueued(): { batch: UploadBatch; row: UploadRow } | null {
+    if (this.disposed) return null;
     for (const batch of this.batches) {
       if (batch.cancelling) continue;
       const row = batch.rows.find((candidate) => candidate.send === "queued");
@@ -237,6 +247,7 @@ export class UploadManager {
             row.progress = fraction;
             this.emit();
           },
+          signal: this.abort.signal,
         }),
       );
       row.send = "idle";
@@ -336,6 +347,7 @@ export class UploadManager {
   }
 
   async poll(): Promise<void> {
+    if (this.disposed) return;
     const targets = this.batches.filter((batch) => batch.loadFailed || batch.rows.some(rowLive));
     await Promise.all(
       targets.map(async (batch) => {

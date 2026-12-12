@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useOrg } from "@/components/app-shell/org-shell";
 import { useExplorer } from "@/components/explorer/use-explorer";
 import { formatOfName } from "@/components/explorer/tree-model";
-import { usePolling } from "@/hooks/use-polling";
 import { ApiError } from "@/lib/api/client";
 import { retryHint } from "@/lib/api/failure";
 import type { FolderScope } from "@/lib/api/library";
@@ -12,7 +11,8 @@ import type { PickedFile } from "./collect";
 import { uploadCopy } from "./copy";
 import { planUpload, type UploadPlan } from "./plan";
 import { trayView } from "./tray-state";
-import { UploadManager, anyLive, type UploadBatch } from "./upload-manager";
+import { UploadManager, type UploadBatch } from "./upload-manager";
+import { UploadSessionProvider, useUploadSession } from "./upload-session";
 
 // 올리기 상태(DR36, DR41, DR43)를 탐색기 위에 얹는다. 전송과 묶음 복구는 UploadManager가 하고, 이 컨텍스트는 확인 대화상자 상태, 5초 조회,
 // 묶음 단위 알림, 올린 뒤 탐색기 새로 읽기를 맡는다.
@@ -60,6 +60,8 @@ export function useUploads(): UploadsApi {
 }
 
 const MIB = 1024 * 1024;
+// 올리기 세션의 관리자가 만들어지기 전 첫 렌더용. 저장소도 서버도 건드리지 않는다.
+const PENDING_MANAGER = new UploadManager({ orgId: "", userId: "", storage: null });
 
 function reviewError(error: unknown): string {
   if (error instanceof ApiError && error.code === "LIMIT_EXCEEDED") return uploadCopy.confirm.limit;
@@ -67,26 +69,37 @@ function reviewError(error: unknown): string {
   return `${uploadCopy.confirm.failed}\n${retryHint(error)}`;
 }
 
+/** 탐색기 위의 올리기 상태. 전송과 조회는 위의 올리기 세션(OrgShell)이 들고 있고, 여기는 확인 대화상자와 탐색기 연결을 맡는다. 세션이 없으면(시험) 스스로 둔다. */
 export function UploadProvider({ children }: { children: ReactNode }) {
-  const { org, session } = useOrg();
+  const outer = useUploadSession();
+  if (!outer) {
+    return (
+      <UploadSessionProvider>
+        <UploadProviderInner>{children}</UploadProviderInner>
+      </UploadSessionProvider>
+    );
+  }
+  return <UploadProviderInner>{children}</UploadProviderInner>;
+}
+
+function UploadProviderInner({ children }: { children: ReactNode }) {
+  const { org } = useOrg();
   const explorer = useExplorer();
-  const manager = useMemo(() => new UploadManager({ orgId: org.id, userId: session.user_id }), [org.id, session.user_id]);
-  const batches = useSyncExternalStore(manager.subscribe, manager.getSnapshot, manager.getSnapshot);
+  const { manager: sessionManager, batches } = useUploadSession()!;
+  // 세션의 관리자가 아직 없는 첫 렌더에는 아무 일도 하지 않는 자리 표시용을 쓴다.
+  const manager = sessionManager ?? PENDING_MANAGER;
   const [review, setReview] = useState<Review | null>(null);
   const [fillError, setFillError] = useState<FillError | null>(null);
   const [trayFailure, setTrayFailure] = useState<UploadsApi["trayFailure"]>(null);
   const canUpload = explorer.canCreate;
-  const active = anyLive(batches);
+  const active = useUploadSession()!.active;
 
-  // 새로고침 복구(DR36): 저장해 둔 묶음 id를 서버 요약으로 되살린다. 조직이나 사용자가 바뀌면 관리자가 새로 만들어진다.
+  // 관리자(조직, 사용자)가 바뀌면 열려 있던 확인 대화상자와 오류 줄을 치운다.
   useEffect(() => {
     setReview(null);
     setFillError(null);
     setTrayFailure(null);
-    if (canUpload) void manager.restore();
-  }, [manager, canUpload]);
-
-  usePolling(() => manager.poll(), active);
+  }, [sessionManager]);
 
   // 보낸 파일과 끝난 작업이 목록에 나타나도록 탐색기를 다시 읽는다(단계가 바뀔 때만).
   const { refreshList, announce } = explorer;
