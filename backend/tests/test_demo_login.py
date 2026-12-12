@@ -102,7 +102,7 @@ class TestWhenOn:
         assert body(response) == {
             "user_id": str(user.id),
             "user": {"display_name": "체험 구매팀"},
-            "organizations": [{"id": str(org.id), "name": "새봄유통", "role": "DEMO"}],
+            "organizations": [{"id": str(org.id), "name": "새봄유통", "role": "DEMO", "admin_scope": None}],
         }
 
     def test_the_session_id_is_replaced_and_the_csrf_token_is_reissued(self, demo_account):

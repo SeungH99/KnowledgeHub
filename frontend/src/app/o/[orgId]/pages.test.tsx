@@ -5,8 +5,10 @@ import { OrgContext } from "@/components/app-shell/org-shell";
 import AccessCheckPage from "./access-check/page";
 import AskPage from "./ask/page";
 import ConversationPage from "./ask/[conversationId]/page";
+import { ExplorerProvider } from "@/components/explorer/use-explorer";
 import DocumentsPage from "./documents/page";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => <a href={href} {...props}>{children}</a>,
 }));
@@ -34,17 +36,22 @@ describe("KH-S03 자리(질의 화면은 다음 이슈)", () => {
   });
 });
 
-describe("KH-S04 자리(탐색기는 다음 이슈)", () => {
-  it("names the menu entry 문서 관리 for an ADMIN", () => {
-    inOrg("ADMIN", <DocumentsPage />);
+describe("KH-S04 탐색기 화면(불러오는 동안의 제목)", () => {
+  // 폴더를 읽기 전에는 메뉴 이름(ADMIN "문서 관리", MEMBER·DEMO "문서")이 제목이고, 읽으면 현재 폴더 이름으로 바뀐다(explorer-screen.test).
+  it.each([
+    ["ADMIN", "문서 관리"],
+    ["MEMBER", "문서"],
+    ["DEMO", "문서"],
+  ] as const)("names the screen for a %s while the root folder is loading", (role, title) => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    inOrg(role, (
+      <ExplorerProvider>
+        <DocumentsPage />
+      </ExplorerProvider>
+    ));
 
-    expect(screen.getByRole("heading", { level: 1, name: "문서 관리" })).toBeTruthy();
-  });
-
-  it.each(["MEMBER", "DEMO"] as const)("names it 문서 for a %s (same explorer, read only)", (role) => {
-    inOrg(role, <DocumentsPage />);
-
-    expect(screen.getByRole("heading", { level: 1, name: "문서" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });
 

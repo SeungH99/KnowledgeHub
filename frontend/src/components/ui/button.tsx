@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import type { ButtonHTMLAttributes, MouseEvent } from "react";
+import type { ButtonHTMLAttributes, MouseEvent, Ref } from "react";
 import { cn } from "@/lib/utils";
 import { Icon } from "./icon";
 
@@ -36,6 +36,8 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
   VariantProps<typeof variants> & {
     /** 처리 중: 스피너와 aria-busy. 포커스를 잃지 않도록 disabled 대신 클릭만 막는다(같은 동작의 중복 제출 방지). */
     busy?: boolean;
+    /** React 19: ref는 일반 속성이다. 포커스를 코드로 옮겨야 하는 버튼이 쓴다. */
+    ref?: Ref<HTMLButtonElement>;
   };
 
 export function Button({ className, variant, size, busy = false, type = "button", onClick, children, ...props }: ButtonProps) {

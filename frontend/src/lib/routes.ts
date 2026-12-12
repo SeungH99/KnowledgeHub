@@ -1,6 +1,8 @@
 import type { Session } from "./api/auth";
 
 export const askPath = (orgId: string) => `/o/${orgId}/ask`;
+/** 탐색기의 [이 폴더에 질문]: 질의 화면으로 가며 폴더 id를 주소에 싣는다. 범위 칩을 채우는 일은 질의 화면(이슈 15)이 맡는다. */
+export const askInFolderPath = (orgId: string, folderId: string) => `/o/${orgId}/ask?folder=${folderId}`;
 export const documentsPath = (orgId: string) => `/o/${orgId}/documents`;
 export const accessCheckPath = (orgId: string) => `/o/${orgId}/access-check`;
 

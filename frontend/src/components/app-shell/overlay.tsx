@@ -17,11 +17,13 @@ export type OverlayProps = {
   /** 처음 포커스를 받을 곳. 기본은 층 안 첫 컨트롤. */
   getInitialFocus?: () => HTMLElement | null | undefined;
   className?: string;
+  /** 패널 폭 등 덧붙일 클래스(트리 서랍은 w-tree-width). */
+  panelClassName?: string;
 };
 
 // DS AppShell 카드의 kh-overlay + kh-scrim + kh-drawer/kh-sheet. 닫힌 층은 visibility를 250ms 뒤에 숨겨 퇴장 애니메이션을 보이되 Tab에는 걸리지 않게 inert를 건다.
 // 진입 300ms, 퇴장 250ms, 둘 다 ease-out. 동작 줄이기면 전역 규칙이 즉시로 만든다.
-export function Overlay({ open, onClose, side, label, children, getInertTargets, getInitialFocus, className }: OverlayProps) {
+export function Overlay({ open, onClose, side, label, children, getInertTargets, getInitialFocus, className, panelClassName }: OverlayProps) {
   const panel = useRef<HTMLDivElement>(null);
   useModalLayer({
     open,
@@ -60,6 +62,7 @@ export function Overlay({ open, onClose, side, label, children, getInertTargets,
           side === "left"
             ? "left-0 w-[min(var(--spacing-sidebar-width),85%)] -translate-x-full shadow-drawer data-[open=true]:translate-x-0"
             : "right-0 w-[min(var(--spacing-panel-width),100%)] translate-x-full shadow-sheet data-[open=true]:translate-x-0",
+          panelClassName,
         )}
       >
         {children}

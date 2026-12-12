@@ -194,3 +194,19 @@ describe("onUnauthorized", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 });
+
+describe("apiRequest extra headers", () => {
+  it("sends the Idempotency-Key header on a write and repeats it on the CSRF retry", async () => {
+    let writes = 0;
+    responder = (call) => {
+      if (call.url.endsWith("/auth/csrf/")) return json({ csrf_token: `token-${calls.length}` });
+      writes += 1;
+      return writes === 1 ? problem(403, "CSRF_FAILED") : json({ id: "f" }, 201);
+    };
+
+    await apiRequest("/organizations/o/folders/", { method: "POST", body: { name: "a" }, headers: { "Idempotency-Key": "key-1" } });
+
+    const writesSent = calls.filter((call) => call.url.endsWith("/folders/"));
+    expect(writesSent.map((call) => header(call, "Idempotency-Key"))).toEqual(["key-1", "key-1"]);
+  });
+});

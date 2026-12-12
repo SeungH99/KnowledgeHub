@@ -62,3 +62,10 @@ describe("safeNext (복귀 위치)", () => {
     expect(safeNext(value as string | null, session(A))).toBeNull();
   });
 });
+
+describe("askInFolderPath", () => {
+  it("opens the ask screen with the folder id in the query", async () => {
+    const { askInFolderPath } = await import("./routes");
+    expect(askInFolderPath("o1", "f1")).toBe("/o/o1/ask?folder=f1");
+  });
+});
