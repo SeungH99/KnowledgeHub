@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import { StrictMode } from "react";
 import { vi } from "vitest";
 import { SessionProvider } from "@/lib/session";
 import type { ConversationDetail, QueryResult } from "@/lib/api/queries";
@@ -135,18 +136,29 @@ export function installServer(server: Server) {
 export type NavState = { pathname: string; search: string };
 
 /** 질의 화면을 그린다. next/navigation은 시험 파일에서 nav 객체를 읽도록 모의한다. */
-export function mountAsk(options: { isAdmin?: boolean; role?: "ADMIN" | "MEMBER" | "DEMO"; reload?: () => void; userId?: string } = {}) {
+export function mountAsk(options: { isAdmin?: boolean; role?: "ADMIN" | "MEMBER" | "DEMO"; reload?: () => void; userId?: string; strict?: boolean } = {}) {
   const reload = options.reload ?? vi.fn();
   const role = options.isAdmin ? "ADMIN" : (options.role ?? "MEMBER");
-  const view = () => (
+  let userId = options.userId ?? "7";
+  const body = () => (
     <SessionProvider>
-      <AskProvider orgId={ORG} userId={options.userId ?? "7"} role={role} conversations={{ reload }}>
+      <AskProvider orgId={ORG} userId={userId} role={role} conversations={{ reload }}>
         <AskScreen />
       </AskProvider>
     </SessionProvider>
   );
+  // next dev는 StrictMode라 효과를 두 번 돌린다(마운트, 정리, 다시 마운트).
+  const view = () => (options.strict ? <StrictMode>{body()}</StrictMode> : body());
   const result = render(view());
-  return { ...result, reload, rerenderAsk: () => result.rerender(view()) };
+  return {
+    ...result,
+    reload,
+    /** 같은 화면을 다시 그린다. userId를 주면 계정이 바뀐 것이다(체험 계정 전환, 다른 사용자로 로그인). */
+    rerenderAsk: (next: { userId?: string } = {}) => {
+      if (next.userId) userId = next.userId;
+      result.rerender(view());
+    },
+  };
 }
 
 export const turn = (id: string, over: Partial<ConversationDetail["turns"][number]> = {}): ConversationDetail["turns"][number] => ({

@@ -702,6 +702,36 @@ describe("다시 연 대화 (DR1-2, DR42, 세부 확정 4)", () => {
   });
 });
 
+describe("React StrictMode (next dev는 효과를 두 번 돌린다)", () => {
+  it("opens /ask/{id} directly and leaves the skeleton", async () => {
+    nav.pathname = `/o/${ORG}/ask/c1`;
+    server.conversations.c1 = conversation("c1", [turn("t1")]);
+    mountAsk({ strict: true });
+
+    expect(await screen.findByText("발주 전에 팀장 승인이 필요합니다.")).toBeTruthy();
+    expect(screen.queryByLabelText("대화를 불러오는 중")).toBeNull();
+    expect(field().readOnly).toBe(false);
+  });
+
+  it("fills the scope chip from ?folder=", async () => {
+    nav.search = "folder=f-expense";
+    mountAsk({ strict: true });
+
+    expect(await screen.findByRole("button", { name: "범위: 경비" })).toBeTruthy();
+  });
+
+  it("still asks, answers and puts the new conversation in the address", async () => {
+    server.query = () => completeStream(newTurn(), sse("result", ANSWERED));
+    mountAsk({ strict: true });
+    await screen.findByRole("group", { name: "볼 수 있는 폴더" });
+
+    await ask("첫 질문");
+
+    expect(await screen.findByText("발주 전에 팀장 승인이 필요합니다.")).toBeTruthy();
+    await waitFor(() => expect(replaceState).toHaveBeenCalledWith(null, "", `/o/${ORG}/ask/c-new`));
+  });
+});
+
 describe("인용 확장 지점", () => {
   it("does nothing yet when a marker is pressed (the source panel is a later issue) but the markers are real buttons", async () => {
     server.query = () => completeStream(newTurn(), sse("result", ANSWERED));

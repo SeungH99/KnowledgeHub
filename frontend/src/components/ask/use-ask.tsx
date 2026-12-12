@@ -237,6 +237,8 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
       epoch.current += 1;
       controller.current?.abort();
       openController.current?.abort();
+      // 정리 뒤 다시 마운트되면(StrictMode, 개발 서버) 주소의 대화를 새로 열어야 한다. 중단한 열기를 연 것으로 기억하고 있으면 해골에서 멈춘다.
+      own.current = null;
     },
     [],
   );
@@ -284,7 +286,10 @@ export function AskProvider({ orgId, userId, role, conversations, onOpenCitation
       },
       () => undefined,
     );
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      appliedFolder.current = null; // 중단한 조회를 적용한 것으로 기억하지 않는다(StrictMode)
+    };
   }, [folderParam, orgId]);
 
   const run = useCallback(
