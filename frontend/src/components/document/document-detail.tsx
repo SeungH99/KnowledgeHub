@@ -328,13 +328,13 @@ function AdminDocumentDetail({ documentId }: { documentId: string }) {
                 {detailCopy.actions.replace}
               </Button>
             ) : null}
-            {text && primary !== "none" && text.todo ? <span className="text-body text-text-secondary">{text.todo}</span> : null}
-            {text && text.action === "contact" ? <span className="text-body text-text-secondary">{text.todo}</span> : null}
             {showReindex ? (
               <Button variant="secondary" className={disabledClass} busy={busyAction === "reindex"} {...aria(detailCopy.actions.reindex)} onClick={guard(() => void run("reindex", (key) => reindexDocument(orgId, documentId, key), uploadCopy.failed.reindex))}>
                 {detailCopy.actions.reindex}
               </Button>
             ) : null}
+            {text && primary !== "none" && text.todo ? <span className="text-body text-text-secondary">{text.todo}</span> : null}
+            {text && text.action === "contact" ? <span className="text-body text-text-secondary">{text.todo}</span> : null}
           </div>
           {busyReason ? (
             <p id={reasonId} className="m-0 text-caption text-text-secondary">

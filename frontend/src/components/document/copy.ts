@@ -15,7 +15,7 @@ export const detailCopy = {
     stillSearching: (version: number) => `v${version} 버전은 계속 검색에 쓰입니다.`,
     nothingSearching: "아직 검색에 쓰이는 버전이 없습니다.",
   },
-  actions: { label: "작업", replace: "원본 교체", retry: "다시 시도", reindex: "재색인", send: "교체 요청", newFile: "새 원본 파일", noFile: "선택한 파일 없음", transfer: "파일 전송" },
+  actions: { label: "작업", replace: "원본 교체", retry: "다시 시도", reindex: "수동 재색인", send: "교체 요청", newFile: "새 원본 파일", noFile: "선택한 파일 없음", transfer: "파일 전송" },
   busyReason: (version: number) => `새 버전 v${version} 작업이 끝나면 누를 수 있습니다.`,
   danger: { title: "위험 영역", delete: "문서 삭제" },
   deleteDialog: {

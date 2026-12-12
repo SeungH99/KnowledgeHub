@@ -64,7 +64,7 @@ describe("a healthy document (KH-S05)", () => {
     expect(within(status).getByText("검색 중: v1")).toBeTruthy();
     expect(within(status).getByText("새 버전: v1 · 완료")).toBeTruthy();
     expect(screen.getByRole("button", { name: "원본 교체" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "재색인" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "수동 재색인" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
     expect(screen.getByRole("button", { name: "문서 삭제" })).toBeTruthy();
   });
@@ -83,6 +83,40 @@ describe("a healthy document (KH-S05)", () => {
     await heading();
     expect(screen.queryByText(/새 버전:/)).toBeNull();
     expect(screen.queryByText("새 버전", { selector: "dt" })).toBeNull();
+  });
+});
+
+/** 행 안의 단추와 할 일 문장이 놓인 순서(SB-KH-S05-1440 6, 7, 8): 단추들이 먼저, 문장은 그 뒤 같은 줄. */
+function actionOrder() {
+  const row = screen.getAllByRole("button", { name: /^(다시 시도|원본 교체|수동 재색인)$/ })[0].parentElement as HTMLElement;
+  return Array.from(row.children).map((child) => child.textContent?.trim());
+}
+
+describe("the action row order (SB-KH-S05-1440)", () => {
+  it("puts [다시 시도] [원본 교체] [수동 재색인] first and the to-do sentence after them for a retry failure", async () => {
+    server.documents.push(doc({ id: "o1", target_job: { id: "job-o", status: "FAILED", version_no: 2, failure: failure("EMBEDDING_FAILED", "RETRY") } }));
+    mount("o1");
+    await heading();
+    expect(actionOrder()).toEqual(["다시 시도", "원본 교체", "수동 재색인", "잠시 뒤에 시도해 주세요."]);
+  });
+
+  it("puts [원본 교체] [수동 재색인] and then the sentence for a replace-file failure that still has a searchable version", async () => {
+    server.documents.push(doc({ id: "o2", target_job: { id: "job-o", status: "FAILED", version_no: 2, failure: failure("PDF_ENCRYPTED", "REPLACE_FILE") } }));
+    mount("o2");
+    await heading();
+    expect(actionOrder()).toEqual(["원본 교체", "수동 재색인", "암호를 푼 파일을 선택해 주세요."]);
+  });
+
+  it("is just [원본 교체] [수동 재색인] for a healthy document and while a job runs", async () => {
+    server.documents.push(doc({ id: "o3" }), doc({ id: "o4", target_job: { id: "job-p", status: "RUNNING", version_no: 2 } }));
+    const first = mount("o3");
+    await heading();
+    expect(actionOrder()).toEqual(["원본 교체", "수동 재색인"]);
+    first.unmount();
+
+    mount("o4");
+    await heading();
+    expect(actionOrder()).toEqual(["원본 교체", "수동 재색인"]);
   });
 });
 
@@ -113,7 +147,7 @@ describe("a failed new version (DR29, DR36)", () => {
     expect(await screen.findByText("새 버전: v3 · 대기")).toBeTruthy();
     expect(screen.getAllByText("새 버전 v3 작업이 끝나면 누를 수 있습니다.").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "원본 교체" }).getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByRole("button", { name: "재색인" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "수동 재색인" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
   });
 
@@ -129,7 +163,7 @@ describe("a failed new version (DR29, DR36)", () => {
     expect(screen.getByRole("button", { name: "원본 교체" }).className).toContain("bg-primary");
     expect(screen.getByText("암호를 푼 파일을 선택해 주세요.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "재색인" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "수동 재색인" })).toBeNull();
     expect(screen.getByText("검색 버전 없음")).toBeTruthy();
   });
 
@@ -289,7 +323,7 @@ describe("reindex and delete", () => {
     server.documents.push(doc({ id: "x1" }));
     mount("x1");
     await heading();
-    await userEvent.click(screen.getByRole("button", { name: "재색인" }));
+    await userEvent.click(screen.getByRole("button", { name: "수동 재색인" }));
     await waitFor(() => expect(server.requests.some((request) => request.path.endsWith("/documents/x1/reindex/") && request.key)).toBe(true));
     expect(await screen.findByText("새 버전: v2 · 대기")).toBeTruthy();
   });
@@ -299,7 +333,7 @@ describe("reindex and delete", () => {
     mount("x2");
     await heading();
     server.fail("POST", "/reindex/", () => "network");
-    await userEvent.click(screen.getByRole("button", { name: "재색인" }));
+    await userEvent.click(screen.getByRole("button", { name: "수동 재색인" }));
     expect(await screen.findByText("재색인을 요청하지 못했습니다.")).toBeTruthy();
     expect(screen.getByText("인터넷 연결을 확인한 뒤 다시 시도해 주세요.")).toBeTruthy();
   });
