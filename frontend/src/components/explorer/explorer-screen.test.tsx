@@ -87,7 +87,7 @@ describe("loading and layout (DR31, DR32, DR40)", () => {
     expect(active()).toBe(treeItem("구매 규정"));
   });
 
-  it("shows the empty state for an admin and offers a disabled 올리기 until issue 14", async () => {
+  it("shows the empty state for an admin and offers the 올리기 menu in it", async () => {
     const user = userEvent.setup();
     mount();
     await ready();
@@ -95,7 +95,11 @@ describe("loading and layout (DR31, DR32, DR40)", () => {
     await user.keyboard("{Enter}");
     await screen.findByText("이 폴더가 비어 있습니다.");
     expect(screen.getByText("파일이나 폴더를 끌어다 놓거나 새로 만들어 보세요.")).toBeTruthy();
-    expect((screen.getAllByRole("button", { name: "올리기" })[0] as HTMLButtonElement).disabled).toBe(true);
+    const buttons = screen.getAllByRole("button", { name: "올리기" });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[1]);
+    expect(screen.getByRole("menuitem", { name: "파일 올리기" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "폴더 올리기" })).toBeTruthy();
   });
 
   it("shows a failed list in place with a retry while the tree stays", async () => {
@@ -124,6 +128,7 @@ describe("keyboard only: open, rename, move (completion condition, D5)", () => {
     mount();
     await ready();
     await user.tab(); // [새로 만들기]
+    await user.tab(); // [올리기]
     await user.tab();
     expect(active()).toBe(treeItem("새봄유통"));
     await user.keyboard("{ArrowDown}{Enter}");

@@ -3,6 +3,8 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell/app-shell";
 import { Overlay } from "@/components/app-shell/overlay";
+import { UploadDialog } from "@/components/upload/upload-dialog";
+import { UploadProvider } from "@/components/upload/use-uploads";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { copy } from "./copy";
 import { DeleteDialog, MoveDialog, RefusalDialog } from "./explorer-dialogs";
@@ -70,7 +72,7 @@ export function ExplorerFrame({ children, ...shell }: FrameProps) {
   ) : null;
 
   return (
-    <>
+    <UploadProvider>
       <AppShell
         {...shell}
         variant="explorer"
@@ -83,13 +85,14 @@ export function ExplorerFrame({ children, ...shell }: FrameProps) {
           onClick: () => parentId && explorer.openFolder(parentId),
         }}
         onMenuDrawerChange={setMenuOpen}
-        menuExtra={(close) => (hasRail ? null : <ExplorerPanel onChoose={close} onDraft={close} />)}
+        menuExtra={(close) => (hasRail ? null : <ExplorerPanel onChoose={close} onDraft={close} compactTray />)}
       >
         {children}
       </AppShell>
       <DeleteDialog />
       <RefusalDialog />
       <MoveDialog />
-    </>
+      <UploadDialog />
+    </UploadProvider>
   );
 }

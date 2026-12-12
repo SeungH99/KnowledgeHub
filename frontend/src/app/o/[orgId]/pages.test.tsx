@@ -6,6 +6,7 @@ import AccessCheckPage from "./access-check/page";
 import AskPage from "./ask/page";
 import ConversationPage from "./ask/[conversationId]/page";
 import { ExplorerProvider } from "@/components/explorer/use-explorer";
+import { UploadProvider } from "@/components/upload/use-uploads";
 import DocumentsPage from "./documents/page";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -46,7 +47,9 @@ describe("KH-S04 탐색기 화면(불러오는 동안의 제목)", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
     inOrg(role, (
       <ExplorerProvider>
-        <DocumentsPage />
+        <UploadProvider>
+          <DocumentsPage />
+        </UploadProvider>
       </ExplorerProvider>
     ));
 

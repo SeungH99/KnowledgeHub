@@ -11,6 +11,11 @@ import { useFolderMenu } from "./folder-menu";
 import { FolderTree } from "./folder-tree";
 import { InlineName } from "./inline-name";
 import { Menu, type MenuItem } from "./row-menu";
+import { UploadMenu } from "@/components/upload/upload-menu";
+import { uploadCopy } from "@/components/upload/copy";
+import { trayView } from "@/components/upload/tray-state";
+import { UploadTray } from "@/components/upload/upload-tray";
+import { useUploads } from "@/components/upload/use-uploads";
 import { useExplorer } from "./use-explorer";
 
 type PanelProps = {
@@ -22,6 +27,8 @@ type PanelProps = {
   onCollapse?: () => void;
   /** 서랍 안이면 닫기 단추. */
   onClose?: () => void;
+  /** 768 미만 메뉴 서랍: 트레이를 접힌 한 줄로 둔다(세부 확정 16). */
+  compactTray?: boolean;
 };
 
 /** 트리 머리의 [새로 만들기 ▾]: 폴더 + 형식별 항목(편집 등급 한 줄, 형식 표에서 편집기가 있는 것만). */
@@ -74,7 +81,7 @@ function NewMenu({ onDraft }: { onDraft?: () => void }) {
 }
 
 /** 트리 칸의 내용(DR31): 머리([새로 만들기], [올리기], 접기), 폴더 트리(골격, 제자리 오류 포함). 칸 폭과 서랍은 감싸는 쪽이 정한다. */
-export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose }: PanelProps) {
+export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose, compactTray = false }: PanelProps) {
   const explorer = useExplorer();
   const menu = useFolderMenu();
   const { store, expanded } = explorer;
@@ -87,10 +94,7 @@ export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose }: PanelP
         {explorer.canCreate ? (
           <>
             <NewMenu onDraft={onDraft} />
-            {/* 올리기 메뉴와 확인 대화상자는 이슈 14가 연결한다. 그때까지 비활성이다. */}
-            <Button variant="secondary" size="icon" aria-label={copy.upload} disabled>
-              <Icon name="upload" />
-            </Button>
+            <UploadMenu variant="icon" onPicked={onDraft} />
           </>
         ) : null}
         <span className="ml-auto flex gap-space-xs">
@@ -156,17 +160,24 @@ export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose }: PanelP
           />
         )}
       </div>
+      <UploadTray compact={compactTray} />
     </div>
   );
 }
 
 /** 접힌 트리 칸(768~1279 항상, 1280 이상에서 접었을 때): 폴더 단추 하나. */
 export function CollapsedTree({ onOpen, expandLabel, className }: { onOpen: () => void; expandLabel: string; className?: string }) {
+  const uploads = useUploads();
+  // 접힌 상태의 올리기 진행은 폴더 단추 아래 "7/12"(DR47). 진행 중인 묶음의 합이다.
+  const running = uploads.batches.filter((batch) => batch.rows.some((row) => row.send === "queued" || row.send === "sending" || row.stage === "QUEUED" || row.stage === "RUNNING"));
+  const count = running.reduce((sum, batch) => sum + trayView(batch).count, 0);
+  const total = running.reduce((sum, batch) => sum + batch.total, 0);
   return (
     <div className={cn("flex flex-col items-center py-space-md", className)}>
       <Button variant="ghost" size="icon" aria-label={expandLabel} aria-haspopup="dialog" onClick={onOpen}>
         <Icon name="folder" />
       </Button>
+      {uploads.canUpload && running.length > 0 ? <span className="text-caption text-text-secondary tabular-nums">{uploadCopy.tray.folderButtonProgress(count, total)}</span> : null}
     </div>
   );
 }

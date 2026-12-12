@@ -1,4 +1,5 @@
 import { apiRequest } from "./client";
+import type { JobFailure } from "./failure-types";
 
 // 라이브러리 API(API 명세서 3절). 조직 경로 아래 폴더, 문서, 형식 표. 쓰기는 모두 Idempotency-Key가 필요하다(1절 쓰기 키).
 
@@ -26,7 +27,8 @@ export type DocumentItem = {
   visibility?: { type: "ORG" | "DEPARTMENTS"; departments: { id: string; name: string }[] };
   editing_by?: { display_name: string } | null;
   active_version?: { version_no: number } | null;
-  target_job?: { status: JobStatus; version_no: number } | null;
+  /** 최근 작업. failure는 실패일 때만 값이 있다. */
+  target_job?: { id?: string; status: JobStatus; version_no: number; failure?: JobFailure | null } | null;
 };
 
 export type FormatItem = {
@@ -35,6 +37,8 @@ export type FormatItem = {
   extensions: string[];
   edit_grade: "UPLOAD_ONLY" | "SOURCE_TEXT" | "RICH_TEXT" | "TABLE_VALUES" | "SLIDE_FORM";
   icon_key: string;
+  /** 형식별 파일 크기 상한(바이트). */
+  max_bytes?: number;
 };
 
 type Page<T> = { count: number; next: number | null; previous: number | null; results: T[] };

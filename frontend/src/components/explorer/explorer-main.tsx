@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils";
 import { copy } from "./copy";
 import { ExplorerList, ListSkeleton } from "./explorer-list";
 import { sortFolders } from "./tree-model";
+import { DropZone } from "@/components/upload/drop-zone";
+import { UploadMenu } from "@/components/upload/upload-menu";
 import { useExplorer } from "./use-explorer";
 
 /** 현재 위치(breadcrumb), 폴더 이름 h1, [이 폴더에 질문], 목록과 그 상태(DR40, DR35). */
@@ -76,6 +78,7 @@ export function ExplorerMain() {
           {explorer.failure.split("\n")[1]}
         </InlineAlert>
       ) : null}
+      <DropZone>
       {failed ? (
         <div className="flex flex-col items-start gap-space-md">
           <InlineAlert variant="danger" title={copy.listFailed.title}>
@@ -93,11 +96,7 @@ export function ExplorerMain() {
           <div className={cn("flex flex-col items-start gap-space-md rounded-md border border-border bg-surface p-space-lg")}>
             <strong className="font-medium text-text">{copy.emptyAdmin.title}</strong>
             <p className="m-0 text-text-secondary">{copy.emptyAdmin.body}</p>
-            {/* 올리기 흐름은 이슈 14가 연결한다. 그때까지 이 단추는 자리만 두고 비활성이다. */}
-            <Button variant="secondary" disabled>
-              <Icon name="upload" />
-              {copy.upload}
-            </Button>
+            <UploadMenu variant="text" />
           </div>
         ) : (
           <p className="m-0 text-text-secondary">{copy.emptyReader}</p>
@@ -105,6 +104,7 @@ export function ExplorerMain() {
       ) : (
         <ExplorerList folders={folders} documents={documents} />
       )}
+      </DropZone>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { ApiError } from "@/lib/api/client";
 import type { JobFailure } from "@/lib/api/failure-types";
+import { fetchDocument } from "@/lib/api/documents";
 import { WriteIntent } from "@/lib/api/idempotency";
 import type { FolderScope } from "@/lib/api/library";
 import {
@@ -25,6 +26,8 @@ export type UploadApi = {
   fetchBatch: (orgId: string, batchId: string, signal?: AbortSignal) => Promise<BatchSummary>;
   cancelBatch: (orgId: string, batchId: string, key: string) => Promise<BatchSummary>;
   sendFile: (orgId: string, documentId: string, file: File, key: string, options?: SendOptions) => Promise<unknown>;
+  /** 묶음 없이 채운 문서 하나의 단계를 읽는다. */
+  fetchDocument: (orgId: string, documentId: string) => Promise<{ stage: FileStage; failure: JobFailure | null; title: string }>;
 };
 
 export const defaultUploadApi: UploadApi = {
@@ -32,6 +35,12 @@ export const defaultUploadApi: UploadApi = {
   fetchBatch: fetchUploadBatch,
   cancelBatch: cancelUploadBatch,
   sendFile: sendDocumentFile,
+  async fetchDocument(orgId, documentId) {
+    const document = await fetchDocument(orgId, documentId);
+    const job = document.target_job;
+    const stage: FileStage = document.lifecycle === "UPLOAD_PENDING" ? "UPLOAD_PENDING" : (job?.status ?? "READY");
+    return { stage, failure: job?.failure ?? null, title: document.title };
+  },
 };
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -67,6 +76,8 @@ export type UploadBatch = {
   cancelling: boolean;
   /** 서버 요약을 읽지 못했다(새로고침 복구나 조회가 실패). */
   loadFailed: boolean;
+  /** [파일 채우기]로 문서 하나만 올린 트레이(서버 묶음이 아니고 새로고침 복구 대상도 아니다). */
+  standalone?: boolean;
 };
 
 type Stored = { id: string; label: string; targetFolderId: string; total: number };
@@ -75,6 +86,9 @@ type StartRequest = { folder: { id: string; name: string }; plan: UploadPlan; sc
 const storageKey = (orgId: string, userId: string) => `kh.upload-batches.${orgId}.${userId}`;
 const isLiveStage = (stage: FileStage) => stage === "QUEUED" || stage === "RUNNING";
 const rowLive = (row: UploadRow) => isLiveStage(row.stage) || row.send === "queued" || row.send === "sending";
+
+/** 5초 조회가 필요한 묶음이 있는가: 색인 중이거나 보내는 중인 파일, 요약을 못 읽은 묶음. */
+export const anyLive = (batches: readonly UploadBatch[]) => batches.some((batch) => batch.loadFailed || batch.rows.some(rowLive));
 
 function rowFromServer(file: BatchSummary["files"][number]): UploadRow {
   return { documentId: file.document_id, title: file.title, relativePath: null, size: null, stage: file.stage, failure: file.failure, send: "idle", progress: 0, sendError: null, hasFile: false };
@@ -116,7 +130,7 @@ export class UploadManager {
 
   private persist() {
     if (!this.storage) return;
-    const stored: Stored[] = this.batches.map(({ id, label, targetFolderId, total }) => ({ id, label, targetFolderId, total }));
+    const stored: Stored[] = this.batches.filter((batch) => !batch.standalone).map(({ id, label, targetFolderId, total }) => ({ id, label, targetFolderId, total }));
     try {
       this.storage.setItem(storageKey(this.orgId, this.userId), JSON.stringify(stored));
     } catch {
@@ -315,9 +329,8 @@ export class UploadManager {
     this.emit();
   }
 
-  /** 지금 5초 조회가 필요한가: 색인 중이거나 보내는 중인 파일이 있거나 요약을 못 읽은 묶음이 있다. */
   isActive(): boolean {
-    return this.batches.some((batch) => batch.loadFailed || batch.rows.some(rowLive));
+    return anyLive(this.batches);
   }
 
   async poll(): Promise<void> {
@@ -325,12 +338,56 @@ export class UploadManager {
     await Promise.all(
       targets.map(async (batch) => {
         try {
-          this.merge(batch, await this.api.fetchBatch(this.orgId, batch.id));
+          if (batch.standalone) await this.mergeDocument(batch);
+          else this.merge(batch, await this.api.fetchBatch(this.orgId, batch.id));
         } catch {
           // 이번 조회만 실패했다. 보이던 상태를 그대로 두고 다음 5초에 다시 읽는다.
         }
       }),
     );
+  }
+
+  private async mergeDocument(batch: UploadBatch) {
+    const row = batch.rows[0];
+    if (!row) return;
+    const found = await this.api.fetchDocument(this.orgId, row.documentId);
+    row.stage = found.stage;
+    row.failure = found.failure;
+    if (found.stage !== "UPLOAD_PENDING" && row.send !== "sending") {
+      row.send = "idle";
+      row.sendError = null;
+    }
+    this.emit();
+  }
+
+  /**
+   * [파일 채우기](세부 확정 17): 이미 트레이에 있는 문서면 그 행을 채우고, 아니면 이 문서만의 한 줄 트레이를 더한다.
+   * 형식 검사는 부르는 쪽이 한다(여기는 보내기만 한다).
+   */
+  fillDocument(document: { id: string; title: string; folderId: string }, file: File) {
+    const owner = this.batches.find((batch) => batch.rows.some((row) => row.documentId === document.id));
+    if (owner) {
+      this.fill(owner.id, document.id, file);
+      return;
+    }
+    this.files.set(document.id, file);
+    this.batches.push({
+      id: `fill:${document.id}`,
+      label: document.title,
+      targetFolderId: document.folderId,
+      total: 1,
+      status: "OPEN",
+      createdAt: "",
+      rows: [
+        { documentId: document.id, title: document.title, relativePath: null, size: file.size, stage: "UPLOAD_PENDING", failure: null, send: "queued", progress: 0, sendError: null, hasFile: true },
+      ],
+      skipped: [],
+      cancelling: false,
+      loadFailed: false,
+      standalone: true,
+    });
+    this.emit();
+    this.pump();
   }
 
   /** 새로고침 복구(DR36): 저장소의 묶음 id마다 서버 요약으로 트레이를 만든다. 서버가 모르는 묶음은 잊는다. */

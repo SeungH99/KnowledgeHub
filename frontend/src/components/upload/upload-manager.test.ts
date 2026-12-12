@@ -64,6 +64,11 @@ class FakeApi implements UploadApi {
     return { id: "batch-1", status: this.batchStatus, created_at: "2026-12-12T00:00:00Z", folders: [], files, skipped: this.skipped };
   }
 
+  async fetchDocument(_orgId: string, documentId: string) {
+    const stage = this.stages.get(documentId) ?? "UPLOAD_PENDING";
+    return { stage, failure: this.failures.get(documentId) ?? null, title: this.titles.get(documentId) ?? "x.pdf" };
+  }
+
   async cancelBatch(): Promise<BatchSummary> {
     this.cancelCalls += 1;
     this.batchStatus = "CANCELLED";
@@ -365,5 +370,45 @@ describe("refresh recovery", () => {
     upload.dismiss("batch-1");
     expect(upload.getSnapshot()).toEqual([]);
     expect(storage.data.get("kh.upload-batches.org.7")).toBe("[]");
+  });
+});
+
+describe("fillDocument (a waiting file filled from the list)", () => {
+  it("adds a one-file tray of its own that is sent, followed by the document, and not remembered across a refresh", async () => {
+    const upload = manager();
+    api.stages.set("doc-9", "UPLOAD_PENDING");
+    api.titles.set("doc-9", "표.pdf");
+
+    upload.fillDocument({ id: "doc-9", title: "표.pdf", folderId: "f" }, new File(["x"], "표.pdf"));
+    await upload.whenIdle();
+
+    const [batch] = upload.getSnapshot();
+    expect(batch.id).toBe("fill:doc-9");
+    expect(batch.label).toBe("표.pdf");
+    expect(batch.total).toBe(1);
+    expect(batch.rows.map((row) => row.stage)).toEqual(["QUEUED"]);
+    expect(api.sendLog).toHaveLength(1);
+
+    api.stages.set("doc-9", "READY");
+    await upload.poll();
+    expect(upload.getSnapshot()[0].rows[0].stage).toBe("READY");
+    expect(upload.isActive()).toBe(false);
+    expect(storage.data.get("kh.upload-batches.org.7") ?? "[]").toBe("[]");
+  });
+
+  it("fills the row of the batch it already belongs to instead of making a second tray", async () => {
+    const first = manager();
+    api.sendBehaviour = () => new NetworkError();
+    await first.start({ folder: FOLDER, plan: plan("a.pdf"), scope: SCOPE });
+    await first.whenIdle();
+    api.sendBehaviour = () => "ok";
+    const second = manager();
+    await second.restore();
+
+    second.fillDocument({ id: "doc-1", title: "a.pdf", folderId: "f" }, new File(["x"], "a.pdf"));
+    await second.whenIdle();
+
+    expect(second.getSnapshot()).toHaveLength(1);
+    expect(second.getSnapshot()[0].rows[0].stage).toBe("QUEUED");
   });
 });
