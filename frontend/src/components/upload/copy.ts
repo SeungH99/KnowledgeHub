@@ -140,7 +140,8 @@ export function sendErrorLines(error: unknown, context: SendErrorContext): strin
     }
     if (error.code === "PDF_ENCRYPTED") return [uploadCopy.sendError.encrypted];
     if (error.code === "FORMAT_MISMATCH") return [uploadCopy.sendError.formatMismatch];
-    if (error.code === "LIMIT_EXCEEDED") return [uploadCopy.confirm.limit];
+    // 파일 하나의 LIMIT_EXCEEDED는 쪽·장·행 수 초과(작업 실패 문구와 같다). 묶음 상한 문구는 확인 대화상자(reviewError)가 맡는다.
+    if (error.code === "LIMIT_EXCEEDED") return [`${FAILURE_TEXT.LIMIT_EXCEEDED.cause} ${FAILURE_TEXT.LIMIT_EXCEEDED.todo}`];
   }
   return [uploadCopy.sendError.failed, retryHint(error)];
 }

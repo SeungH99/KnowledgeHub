@@ -243,6 +243,32 @@ describe("replacing the original ([원본 교체])", () => {
     expect(server.requests.some((request) => request.path.endsWith("/versions/"))).toBe(false);
   });
 
+  it("says the extension is not a supported one, not that the format differs, when no format matches", async () => {
+    server.documents.push(doc({ id: "r4" }));
+    mount("r4");
+    await heading();
+
+    await userEvent.upload(screen.getByTestId("replace-input"), new File(["x"], "개정.hwp"));
+
+    const error = await screen.findByText(".pdf, .md, .txt만 올릴 수 있습니다.");
+    expect(error.closest("[role=alert]")).toBeTruthy();
+    expect(screen.queryByText(/같은 형식의 파일이 아닙니다/)).toBeNull();
+    expect((screen.getByRole("button", { name: "교체 요청" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("uses the confirmed job wording when the server refuses the replacement for its page, chapter or row count", async () => {
+    server.documents.push(doc({ id: "r5" }));
+    mount("r5");
+    await heading();
+    server.fail("POST", "/versions/", () => new Response(JSON.stringify({ status: 413, code: "LIMIT_EXCEEDED", next_action: "REPLACE_FILE" }), { status: 413, headers: { "Content-Type": "application/problem+json" } }));
+    await userEvent.upload(screen.getByTestId("replace-input"), new File(["x"], "개정.pdf"));
+
+    await userEvent.click(screen.getByRole("button", { name: "교체 요청" }));
+
+    expect(await screen.findByText("쪽·장·행 수가 처리할 수 있는 한도를 넘습니다. 문서를 나누거나 크기를 줄여 다시 선택해 주세요.")).toBeTruthy();
+    expect(screen.queryByText(/한 번에 올릴 수 있는 파일 수/)).toBeNull();
+  });
+
   it("shows the server's refusal under the file and the failure line when the request itself fails", async () => {
     server.documents.push(doc({ id: "r3" }));
     mount("r3");

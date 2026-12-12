@@ -205,9 +205,14 @@ function AdminDocumentDetail({ documentId }: { documentId: string }) {
   function choose(file: File) {
     setActionFailure(null);
     const format = formats.find((item) => item.extensions.includes(extensionOf(file.name)))?.format;
-    // 형식 표를 받았고 문서와 형식이 다르면 보내기 전에 거절한다(서버도 FORMAT_MISMATCH로 거절한다, 확장 D54).
-    const mismatch = formats.length > 0 && format !== document!.format;
-    setPicked({ file, error: mismatch ? uploadCopy.sendError.formatMismatch : null });
+    // 형식 표를 받았으면 보내기 전에 거절한다(서버도 FORMAT_MISMATCH로 거절한다, 확장 D54). 어떤 형식도 아니면 지원하지 않는 형식이고, 다른 형식이면 형식 불일치다.
+    const error =
+      formats.length === 0 || format === document!.format
+        ? null
+        : format === undefined
+          ? uploadCopy.skipReason.unsupported(formats.flatMap((item) => item.extensions))
+          : uploadCopy.sendError.formatMismatch;
+    setPicked({ file, error });
   }
 
   async function sendReplacement() {
