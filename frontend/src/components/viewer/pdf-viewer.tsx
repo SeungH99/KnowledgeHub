@@ -124,7 +124,6 @@ export function PdfViewer({ view, locators, onRefused, onPositioned }: Props) {
         onRendered={() => {
           if (positioned.current) return;
           positioned.current = true;
-          wrapper.current?.querySelector<HTMLElement>("[data-testid='pdf-highlight']")?.scrollIntoView?.({ block: "center" });
           latest.current.onPositioned();
         }}
       />

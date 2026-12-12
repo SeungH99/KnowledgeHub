@@ -1,4 +1,5 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { pageScale } from "./scale";
 
 // pdf.js(pdfjs-dist, Apache-2.0)를 감싼 얇은 층(화면정의서 DR22, API 명세서 5절). 일은 브라우저 안에서만 하므로 라이브러리는 처음 쓸 때 동적으로 읽는다.
 // 원문은 `file/` 경로를 `Range`로 읽는다(같은 오리진 세션 쿠키, 서버가 조각마다 판정한다). 자체 호스팅: 워커, CMap, 표준 글꼴, wasm, ICC는 모두
@@ -24,10 +25,12 @@ export type RenderTarget = {
   textLayer: HTMLElement;
 };
 
+export type RenderOptions = { fitWidth: number; minScale?: number };
+
 export interface PdfDocumentHandle {
   readonly numPages: number;
-  /** 쪽을 `fitWidth`(CSS px) 너비로 그린다. 중단하면 AbortError가 아니라 조용히 거절한다. */
-  renderPage(pageNumber: number, target: RenderTarget, fitWidth: number, signal?: AbortSignal): Promise<RenderedPage>;
+  /** 쪽을 `fitWidth`(CSS px) 너비에 맞춰 그린다. `minScale`보다 작아지면 그 배율로 그린다(상자 안에서 스크롤). 중단하면 조용히 거절한다. */
+  renderPage(pageNumber: number, target: RenderTarget, options: RenderOptions, signal?: AbortSignal): Promise<RenderedPage>;
   destroy(): Promise<void>;
 }
 
@@ -52,10 +55,10 @@ class Handle implements PdfDocumentHandle {
     return this.document.numPages;
   }
 
-  async renderPage(pageNumber: number, target: RenderTarget, fitWidth: number, signal?: AbortSignal): Promise<RenderedPage> {
+  async renderPage(pageNumber: number, target: RenderTarget, options: RenderOptions, signal?: AbortSignal): Promise<RenderedPage> {
     const page = await this.document.getPage(pageNumber);
     const natural = page.getViewport({ scale: 1 });
-    const scale = Math.max(fitWidth, 1) / natural.width;
+    const scale = pageScale({ fitWidth: options.fitWidth, naturalWidth: natural.width, minScale: options.minScale });
     const viewport = page.getViewport({ scale });
     const ratio = window.devicePixelRatio || 1;
     const { canvas, textLayer } = target;

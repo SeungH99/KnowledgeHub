@@ -52,6 +52,46 @@ describe("PdfPage (pdf.js 한 쪽 + 근거 강조)", () => {
     await waitFor(() => expect(seen).toBe(1));
   });
 
+  it("asks for the readable minimum scale and lets the page scroll inside a focusable box", async () => {
+    const doc = fakeDoc();
+    render(<PdfPage doc={doc} pageNumber={2} {...base} />);
+
+    await waitFor(() => expect(doc.renderPage).toHaveBeenCalled());
+    const options = vi.mocked(doc.renderPage).mock.calls[0][2];
+    expect(options).toMatchObject({ minScale: 1.25 });
+    const box = screen.getByRole("group", { name: "구매 승인 절차 원문 2쪽" });
+    expect(box.getAttribute("tabindex")).toBe("0");
+    expect(box.className).toContain("overflow-auto");
+  });
+
+  it("caps the box height only when asked (the panel), so the full document screen keeps one scroll", async () => {
+    const { rerender } = render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} />);
+    expect(screen.getByRole("group").className).not.toContain("max-h-");
+    rerender(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} capHeight />);
+    expect(screen.getByRole("group").className).toContain("max-h-[70dvh]");
+  });
+
+  it("scrolls the first highlight to the centre of the box after the page is drawn", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<PdfPage doc={fakeDoc()} pageNumber={2} {...base} highlights={[{ x0: 56, y0: 100, x1: 300, y1: 140 }, { x0: 56, y0: 300, x1: 300, y1: 340 }]} />);
+
+    await screen.findAllByTestId("pdf-highlight");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "center" });
+    expect(scroll.mock.contexts[0]).toBe(screen.getAllByTestId("pdf-highlight")[0]);
+  });
+
+  it("does not scroll when there is nothing to highlight", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const doc = fakeDoc();
+    render(<PdfPage doc={doc} pageNumber={2} {...base} />);
+    await waitFor(() => expect(doc.renderPage).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
   it("reports a refused range request (404) as a refusal and anything else as a failure", async () => {
     const onRefused = vi.fn();
     const onFailed = vi.fn();

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { highlightRect, type Bbox } from "@/lib/pdf/highlight";
 import type { PdfDocumentHandle, RenderedPage } from "@/lib/pdf/pdf-document";
+import { cn } from "@/lib/utils";
 import { isPdfRefusal } from "@/lib/pdf/pdf-errors";
+import { PDF_MIN_SCALE } from "@/lib/pdf/scale";
 
 type Props = {
   doc: PdfDocumentHandle;
@@ -14,6 +16,8 @@ type Props = {
   label: string;
   /** 강조 영역의 읽히는 이름("근거 문단"). */
   highlightLabel: string;
+  /** 상자 높이를 화면의 70%로 막는다(옆 패널). 문서 화면은 막지 않고 부모 스크롤 하나만 쓴다. */
+  capHeight?: boolean;
   /** 원문 범위 요청이 거절됐다(권한 철회, 삭제, 버전 교체). 화면이 근거를 가린다. */
   onRefused: () => void;
   /** 그 밖의 읽기·그리기 실패. */
@@ -28,7 +32,7 @@ const FALLBACK_WIDTH = 360;
  * pdf.js 한 쪽(DR22): 캔버스 + 글자 층 + 근거 강조. 글자 층을 켜서 원문을 접근성 트리에 내보낸다(role="img"로 가리지 않는다).
  * 강조는 `citation-passage` 면 + 1px `citation-marker` 테두리(세부 확정 7). 면만으로는 흰 쪽에서 3:1이 안 돼 테두리가 단서다. 면은 곱하기 혼합이라 글자가 가려지지 않는다.
  */
-export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabel, onRefused, onFailed, onRendered }: Props) {
+export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabel, capHeight = false, onRefused, onFailed, onRendered }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textLayer = useRef<HTMLDivElement>(null);
@@ -53,7 +57,7 @@ export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabe
     if (!width || !canvas.current || !textLayer.current) return;
     const controller = new AbortController();
     setRendered(null);
-    doc.renderPage(pageNumber, { canvas: canvas.current, textLayer: textLayer.current }, width, controller.signal).then(
+    doc.renderPage(pageNumber, { canvas: canvas.current, textLayer: textLayer.current }, { fitWidth: width, minScale: PDF_MIN_SCALE }, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         setRendered(result);
@@ -68,13 +72,15 @@ export function PdfPage({ doc, pageNumber, highlights = [], label, highlightLabe
     return () => controller.abort();
   }, [doc, pageNumber, width]);
 
-  // 강조가 DOM에 들어간 뒤에 알린다(받는 쪽이 강조로 스크롤한다).
+  // 강조가 DOM에 들어간 뒤에 첫 강조를 상자 가운데로 스크롤하고 알린다(좁은 패널에서는 쪽이 상자보다 커서 스크롤이 필요하다).
   useEffect(() => {
-    if (rendered) latest.current.onRendered?.(rendered);
+    if (!rendered) return;
+    box.current?.querySelector<HTMLElement>("[data-testid='pdf-highlight']")?.scrollIntoView?.({ block: "center", inline: "center" });
+    latest.current.onRendered?.(rendered);
   }, [rendered]);
 
   return (
-    <div ref={box} role="group" aria-label={label} className="w-full overflow-hidden rounded-sm border border-border bg-white">
+    <div ref={box} role="group" tabIndex={0} aria-label={label} className={cn("w-full overflow-auto rounded-sm border border-border bg-white", capHeight && "max-h-[70dvh]")}>
       <div className="relative" style={rendered ? { width: rendered.width, height: rendered.height } : { minHeight: 120 }}>
         <canvas ref={canvas} aria-hidden="true" className="block" />
         <div ref={textLayer} className="textLayer" />

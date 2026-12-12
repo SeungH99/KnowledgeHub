@@ -85,6 +85,7 @@ export function OriginalViewer({ chunk, onBack, onRefused, onFailed }: Props) {
         <PdfPage
           doc={doc}
           pageNumber={page}
+          capHeight
           highlights={highlightsOnPage(chunk, page)}
           label={sourceCopy.originalPageLabel(chunk.document.title, page)}
           highlightLabel={sourceCopy.highlightLabel}
