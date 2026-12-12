@@ -24,6 +24,10 @@ export const copy = {
   scopeDepartments: "지정한 부서",
   draftState: "저장 전",
   pendingState: "파일 대기",
+  expiredState: "업로드 안 됨",
+  statusFailed: "상태를 불러오지 못했습니다.",
+  recheck: "다시 조회",
+  recheckLabel: (name: string) => `${name} 다시 조회`,
   noValue: "-",
   listCaption: (folder: string) => `${folder} 안의 폴더와 문서`,
   // 상태
@@ -36,7 +40,7 @@ export const copy = {
   emptyReader: "아직 볼 수 있는 문서가 없습니다.",
   // 행 메뉴
   rowActions: (name: string) => `${name} 작업`,
-  menu: { open: "열기", rename: "이름 바꾸기", move: "옮기기...", remove: "지우기", ask: "이 폴더에 질문" },
+  menu: { open: "열기", rename: "이름 바꾸기", move: "옮기기...", remove: "지우기", ask: "이 폴더에 질문", detail: "상세" },
   // 인라인 이름(DR38)
   newDocumentName: "새 문서 이름",
   newFolderName: "새 폴더 이름",

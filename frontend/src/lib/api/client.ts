@@ -116,3 +116,79 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
     throw error;
   }
 }
+
+type UploadOptions = {
+  body: FormData;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  /** 보낸 비율(0~1). 브라우저가 올리는 바이트를 직접 안다(DR43). */
+  onProgress?: (fraction: number) => void;
+};
+
+function problemFromText(status: number, text: string): ApiError {
+  let problem: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object") problem = parsed as Record<string, unknown>;
+  } catch {
+    // JSON이 아니다(프록시나 edge가 낸 HTML). code는 UNKNOWN으로 남는다.
+  }
+  return new ApiError(status, problem);
+}
+
+/** fetch에는 업로드 진행 이벤트가 없어 XHR로 보낸다. 답은 상태와 본문 글자만 돌려준다. */
+function sendUpload(path: string, headers: Record<string, string>, options: UploadOptions): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const { signal } = options;
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const done = () => signal?.removeEventListener("abort", onAbort);
+    xhr.open("POST", `${API_BASE}${path}`);
+    // Content-Type은 브라우저가 multipart 경계와 함께 정한다. 직접 달지 않는다.
+    for (const [name, value] of Object.entries({ Accept: "application/json", ...headers })) xhr.setRequestHeader(name, value);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && event.total > 0) options.onProgress?.(event.loaded / event.total);
+    });
+    xhr.addEventListener("load", () => {
+      done();
+      resolve({ status: xhr.status, text: xhr.responseText });
+    });
+    xhr.addEventListener("error", () => {
+      done();
+      reject(new NetworkError());
+    });
+    xhr.addEventListener("timeout", () => {
+      done();
+      reject(new NetworkError());
+    });
+    xhr.addEventListener("abort", () => {
+      done();
+      reject(new DOMException("Aborted", "AbortError"));
+    });
+    xhr.send(options.body);
+  });
+}
+
+/** 파일 올리기(multipart). CSRF 토큰, 세션 만료 알림, 낡은 토큰 한 번 다시 보내기는 apiRequest와 같다. */
+export async function apiUpload<T = unknown>(path: string, options: UploadOptions): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    const headers = { ...options.headers, "X-CSRFToken": await ensureCsrfToken() };
+    const { status, text } = await sendUpload(path, headers, options);
+    if (status >= 200 && status < 300) return (status === 204 || !text ? undefined : JSON.parse(text)) as T;
+
+    const error = problemFromText(status, text);
+    if (error.code === "CSRF_FAILED" && attempt === 0) {
+      resetCsrfToken();
+      continue;
+    }
+    if (error.status === 401 && error.code === "AUTH_REQUIRED") {
+      for (const listener of unauthorizedListeners) listener();
+    }
+    throw error;
+  }
+}

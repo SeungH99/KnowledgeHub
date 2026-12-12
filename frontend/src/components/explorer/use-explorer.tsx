@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useOrg } from "@/components/app-shell/org-shell";
 import { ApiError } from "@/lib/api/client";
@@ -19,7 +19,8 @@ import {
   type FolderItem,
   type FormatItem,
 } from "@/lib/api/library";
-import { askInFolderPath } from "@/lib/routes";
+import { findFolderChain } from "@/lib/api/folder-path";
+import { askInFolderPath, documentsPath } from "@/lib/routes";
 import { copy } from "./copy";
 import { emptyStore, folderStoreReducer, type FolderStore } from "./folder-store";
 import { checkDocumentName, checkFolderName, type NameCheck } from "./tree-model";
@@ -27,7 +28,8 @@ import { checkDocumentName, checkFolderName, type NameCheck } from "./tree-model
 // 탐색기(KH-S04) 상태와 동작. 화면 조각(트리, 목록, 대화상자)은 이 컨텍스트만 읽는다.
 // 권한은 서버가 요청마다 다시 판정한다. 여기의 can*은 서버가 거절할 동작을 보이지 않게 하는 용도다(세션의 admin_scope, 폴더의 created_by_user_id).
 
-export type ListState = { status: "loading" } | { status: "error" } | { status: "ready"; documents: DocumentItem[] };
+/** stale: 5초 갱신이 실패해 상태를 새로 읽지 못했다(DR29 "상태를 불러오지 못했습니다." + [다시 조회]). */
+export type ListState = { status: "loading" } | { status: "error" } | { status: "ready"; documents: DocumentItem[]; stale?: boolean };
 export type FocusTarget = { area: "tree" | "list" | "heading"; id: string; nonce: number };
 export type Draft = { kind: "folder" } | { kind: "document"; format: FormatItem };
 /** 열린 대화상자. opener는 행동을 시작한 곳(트리 행 또는 목록)이다. */
@@ -65,6 +67,10 @@ type ExplorerApi = {
   retryRoot: () => void;
   retryChildren: (id: string) => void;
   retryList: () => void;
+  /** 목록을 골격 없이 다시 읽는다(5초 갱신, 올리기 뒤). 실패하면 보이던 목록을 두고 stale로 표시한다. */
+  refreshList: () => Promise<void>;
+  /** 폴더의 자식 폴더를 다시 읽는다(올리기가 폴더를 만든 뒤). 현재 폴더면 목록도 다시 읽는다. */
+  reloadFolder: (id: string) => Promise<void>;
   ensureChildren: (id: string) => void;
   askIn: (id: string) => void;
   /** 트리가 지금 화면에 보이는가를 틀이 알린다. 안 보이면 확정 뒤 포커스를 트리 대신 제목으로 보낸다. */
@@ -107,6 +113,7 @@ function fieldMessage(error: unknown, failedLine: string): string {
 export function ExplorerProvider({ children }: { children: ReactNode }) {
   const { org, session } = useOrg();
   const router = useRouter();
+  const folderParam = useSearchParams().get("folder");
   const orgId = org.id;
   const [store, dispatch] = useReducer(folderStoreReducer, emptyStore);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -157,6 +164,41 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     fetchFormats(orgId).then(setFormats, () => setFormats([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId]);
+
+  // 주소의 ?folder=가 있으면(문서 상세의 "← 문서 목록") 루트에서 내려가며 그 폴더를 찾아 연다. 찾지 못하면 루트에 머문다. 파라미터는 한 번 쓰고 지운다.
+  useEffect(() => {
+    if (!folderParam || store.rootStatus !== "ready" || !store.rootId) return;
+    const mine = generation.current;
+    const controller = new AbortController();
+    const done = () => {
+      if (mine !== generation.current) return;
+      router.replace(documentsPath(orgId));
+      // 문서 상세에서 돌아오거나 문서를 지운 뒤에는 포커스를 폴더 이름 제목에 둔다(DR28).
+      focusRow("heading", "title");
+    };
+    (async () => {
+      const found = await findFolderChain(orgId, folderParam, controller.signal);
+      // 취소된 찾기(효과 정리, StrictMode, 화면 이탈)는 끝난 것이 아니다. 파라미터를 지우지 않고 다음 실행에 맡긴다.
+      if (controller.signal.aborted || mine !== generation.current) return;
+      if (found) {
+        for (const [parentId, folders] of found.childrenByParent) dispatch({ type: "childrenLoaded", parentId, folders });
+        // 기억에서 답한 사슬은 형제 목록을 들고 있지 않다. 사슬을 따라 위에서 아래로 자식 폴더만 읽는다(깊이만큼의 요청).
+        for (const ancestor of found.chain.slice(0, -1)) {
+          if (found.childrenByParent.has(ancestor.id)) continue;
+          const folders = await fetchFolders(orgId, ancestor.id, controller.signal);
+          if (controller.signal.aborted || mine !== generation.current) return;
+          dispatch({ type: "childrenLoaded", parentId: ancestor.id, folders });
+        }
+        setExpanded((previous) => new Set([...previous, ...found.chain.map((folder) => folder.id)]));
+        setCurrentId(found.chain[found.chain.length - 1].id);
+      }
+      done();
+    })().catch(() => {
+      if (!controller.signal.aborted) done();
+    });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderParam, store.rootStatus, store.rootId, orgId]);
 
   async function loadRoot() {
     const mine = generation.current;
@@ -209,6 +251,32 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     );
     return () => controller.abort();
   }, [currentId, orgId, ensureChildren, listNonce]);
+
+  const refreshList = useCallback(async () => {
+    const id = currentRef.current;
+    if (!id) return;
+    const mine = generation.current;
+    try {
+      const documents = await fetchDocuments(orgId, id);
+      if (mine === generation.current && currentRef.current === id) setList({ status: "ready", documents });
+    } catch {
+      if (mine === generation.current && currentRef.current === id) setList((previous) => (previous.status === "ready" ? { ...previous, stale: true } : previous));
+    }
+  }, [orgId]);
+
+  const reloadFolder = useCallback(
+    async (id: string) => {
+      const mine = generation.current;
+      try {
+        const folders = await fetchFolders(orgId, id);
+        if (mine === generation.current && storeRef.current.nodes[id]) dispatch({ type: "childrenLoaded", parentId: id, folders });
+      } catch {
+        // 트리는 그대로 둔다. 사용자가 폴더를 펼치거나 다시 시도하면 다시 읽는다.
+      }
+      if (currentRef.current === id) await refreshList();
+    },
+    [orgId, refreshList],
+  );
 
   // 트리 행으로 보낸다. 트리가 화면에 없으면(768~1279의 닫힌 서랍, 접은 트리) 닫힌 곳으로 포커스가 사라지므로 제목으로 보낸다.
   function focusTreeRow(id: string) {
@@ -410,6 +478,8 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     retryRoot: () => void loadRoot(),
     retryChildren: (id) => void ensureChildren(id),
     retryList: () => setListNonce((value) => value + 1),
+    refreshList,
+    reloadFolder,
     ensureChildren: (id) => void ensureChildren(id),
     askIn: (id) => router.push(askInFolderPath(orgId, id)),
     setTreeVisible: (visible) => {

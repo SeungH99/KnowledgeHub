@@ -1,6 +1,9 @@
 import { vi } from "vitest";
 import { resetCsrfToken } from "@/lib/api/client";
+import { installFakeXhr } from "@/lib/api/fake-xhr";
+import { clearFolderCache } from "@/lib/api/folder-cache";
 import type { DocumentItem, FolderItem, FormatItem } from "@/lib/api/library";
+import { UploadState, handleUploadRoutes } from "./test-support-upload";
 
 // 탐색기 시험용 가짜 API(브라우저 fetch 자리). 서버 규칙 중 화면에 보이는 것만 흉내 낸다: 지연 로딩, 이름 충돌, 비어 있지 않은 폴더, 권한.
 export const ORG = "a1000000-0000-4000-8000-000000000001";
@@ -12,13 +15,13 @@ const problem = (status: number, code: string, extra: Record<string, unknown> = 
   });
 
 export const FORMATS: FormatItem[] = [
-  { format: "pdf", label: "PDF", extensions: [".pdf"], edit_grade: "UPLOAD_ONLY", icon_key: "file-text" },
-  { format: "md", label: "마크다운", extensions: [".md"], edit_grade: "SOURCE_TEXT", icon_key: "file-pen-line" },
-  { format: "txt", label: "텍스트", extensions: [".txt"], edit_grade: "SOURCE_TEXT", icon_key: "file" },
+  { format: "pdf", label: "PDF", extensions: [".pdf"], edit_grade: "UPLOAD_ONLY", icon_key: "file-text", max_bytes: 25 * 1024 * 1024 },
+  { format: "md", label: "마크다운", extensions: [".md"], edit_grade: "SOURCE_TEXT", icon_key: "file-pen-line", max_bytes: 2 * 1024 * 1024 },
+  { format: "txt", label: "텍스트", extensions: [".txt"], edit_grade: "SOURCE_TEXT", icon_key: "file", max_bytes: 2 * 1024 * 1024 },
 ];
 
 export type FakeFolder = { id: string; parent: string | null; name: string; createdBy?: string };
-export type FakeDoc = Partial<DocumentItem> & { id: string; title: string; format: string; folder_id: string; updated_at: string };
+export type FakeDoc = Partial<DocumentItem> & { expired?: boolean } & { id: string; title: string; format: string; folder_id: string; updated_at: string };
 
 export class FakeServer {
   folders: FakeFolder[] = [];
@@ -32,6 +35,9 @@ export class FakeServer {
   role: "ADMIN" | "MEMBER" | "DEMO" = "ADMIN";
   adminScope: "ORG_ALL" | "DEPARTMENT" | null = "ORG_ALL";
   userId = "7";
+  upload = new UploadState();
+  /** 올리기 묶음 접수가 열람 범위를 거절한다(DEPARTMENT 관리자 시험). */
+  scopeRefusal = false;
 
   hold(method: string, includes: string): () => void {
     let release = () => undefined as void;
@@ -61,10 +67,10 @@ export class FakeServer {
     const method = init.method ?? "GET";
     const [path, query = ""] = url.replace("/api/v1", "").split("?");
     const params = new URLSearchParams(query);
-    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body instanceof FormData ? init.body : undefined;
     const key = new Headers(init.headers).get("Idempotency-Key");
     if (path === "/auth/csrf/") return json({ csrf_token: "t" });
-    this.requests.push({ method, path: `${path}${query ? `?${query}` : ""}`, body, key });
+    this.requests.push({ method, path: `${path}${query ? `?${query}` : ""}`, body: body instanceof FormData ? { file: (body.get("file") as File | null)?.name } : body, key });
     const index = this.overrides.findIndex((item) => item.method === method && path.includes(item.includes));
     if (index >= 0) {
       const [hit] = this.overrides.splice(index, 1);
@@ -76,6 +82,8 @@ export class FakeServer {
 
     if (path.includes("/conversations/")) return json({ results: [], next: null });
     if (path.endsWith("/formats/")) return page(FORMATS);
+    const uploadAnswer = handleUploadRoutes(this, method, path, params, body, key);
+    if (uploadAnswer) return uploadAnswer;
     if (path.endsWith("/folders/") && method === "GET") {
       const parent = params.get("parent_id");
       return page(this.folders.filter((item) => item.parent === (parent ?? null)).map((item) => this.view(item)));
@@ -134,12 +142,22 @@ export class FakeServer {
 
   install() {
     resetCsrfToken();
+    clearFolderCache();
+    installFakeXhr(async (call) => {
+      const held = this.holds.find((item) => item.method === call.method && call.url.includes(item.includes));
+      if (held) await held.gate;
+      return this.handle(call.url, { method: call.method, headers: call.headers, body: call.body as BodyInit });
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         const method = init?.method ?? "GET";
         const held = this.holds.find((item) => item.method === method && url.includes(item.includes));
-        if (held) await held.gate;
+        if (held) {
+          // 보류 중에 요청이 취소되면(AbortSignal) 브라우저처럼 AbortError로 끝난다.
+          const aborted = new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+          await Promise.race([held.gate, aborted]);
+        }
         const answer = this.handle(url, init);
         if (answer === "network") throw new TypeError("network");
         return answer;

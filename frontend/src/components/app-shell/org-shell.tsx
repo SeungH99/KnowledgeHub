@@ -10,6 +10,7 @@ import { Icon } from "@/components/ui/icon";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { ExplorerFrame } from "@/components/explorer/explorer-frame";
 import { ExplorerProvider } from "@/components/explorer/use-explorer";
+import { UploadSessionProvider } from "@/components/upload/upload-session";
 import { AppShell } from "./app-shell";
 
 type OrgContextValue = { org: Organization; session: Session };
@@ -73,7 +74,8 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
     );
   }
 
-  const variant = pathname.startsWith(`/o/${orgId}/documents`) ? "explorer" : "chat";
+  // 탐색기 틀(레일 + 트리)은 문서 목록(/documents)만 쓴다. 문서 상세(/documents/{id})는 질의 화면과 같은 사이드바 배치다(SB-KH-S05).
+  const variant = pathname.replace(/\/+$/, "") === `/o/${orgId}/documents` ? "explorer" : "chat";
 
   const shellProps = {
     session,
@@ -101,16 +103,19 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
 
   return (
     <OrgContext.Provider value={{ org, session }}>
-      {variant === "explorer" ? (
-        // 탐색기는 폴더 트리 상태를 셸(트리 칸, 위 막대)과 본문이 나누므로 셸 바깥에 둔다.
-        <ExplorerProvider>
-          <ExplorerFrame {...shellProps}>{children}</ExplorerFrame>
-        </ExplorerProvider>
-      ) : (
-        <AppShell {...shellProps} variant="chat">
-          {children}
-        </AppShell>
-      )}
+      {/* 올리기 세션은 탐색기와 문서 상세 같은 조직 안 화면 전환 위에 하나다. 전송 큐와 조회가 화면 이동에 끊기지 않는다. */}
+      <UploadSessionProvider>
+        {variant === "explorer" ? (
+          // 탐색기는 폴더 트리 상태를 셸(트리 칸, 위 막대)과 본문이 나누므로 셸 바깥에 둔다.
+          <ExplorerProvider>
+            <ExplorerFrame {...shellProps}>{children}</ExplorerFrame>
+          </ExplorerProvider>
+        ) : (
+          <AppShell {...shellProps} variant="chat">
+            {children}
+          </AppShell>
+        )}
+      </UploadSessionProvider>
     </OrgContext.Provider>
   );
 }
