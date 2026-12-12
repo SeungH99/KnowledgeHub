@@ -53,7 +53,7 @@ export function DropZone({ children }: { children: ReactNode }) {
       {children}
       {dragging ? (
         <div data-testid="drop-target" className={cn("pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-border-control bg-surface/80")}>
-          <span className="text-body font-medium text-text">{uploadCopy.dropTarget(current.name)}</span>
+          <span className="sticky top-1/2 rounded-md border border-border-control bg-surface px-space-base py-space-sm text-body font-medium text-text">{uploadCopy.dropTarget(current.name)}</span>
         </div>
       ) : null}
     </div>
