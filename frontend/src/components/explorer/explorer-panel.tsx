@@ -82,7 +82,7 @@ export function ExplorerPanel({ onChoose, onDraft, onCollapse, onClose }: PanelP
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-space-sm border-b border-border p-space-md">
+      <div className="flex flex-nowrap items-center gap-space-xs border-b border-border p-space-sm">
         {explorer.canCreate ? (
           <>
             <NewMenu onDraft={onDraft} />
