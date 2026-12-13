@@ -121,7 +121,8 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 | 환경 변수 | 내용 |
 | --- | --- |
-| `KH_EMBEDDING_BACKEND` | `fake` 또는 `voyage`. 비워 두면 `VOYAGE_API_KEY`가 있을 때만 `voyage`, 없으면 `fake` |
+| `KH_EMBEDDING_BACKEND` | `fake`, `voyage` 또는 `recorded`(저장소의 녹화 벡터 재생, 이슈 18). 비워 두면 `VOYAGE_API_KEY`가 있을 때만 `voyage`, 없으면 `fake` |
+| `KH_EMBEDDING_RECORDED_FILE` | `recorded` 백엔드가 읽는 녹화 벡터 파일(기본 `backend/evaluation/recorded/embeddings.jsonl.gz`). 파일이 없거나 입력이 빠져 있으면 가짜로 물러서지 않고 실패합니다 |
 | `VOYAGE_API_KEY` | Atlas Voyage 모델 API 키. `.env`에만 두고 커밋하지 않습니다 |
 | `KH_EMBEDDING_ENDPOINT` | 기본 `https://ai.mongodb.com/v1/embeddings` |
 
@@ -295,6 +296,128 @@ docker compose exec -T backend python manage.py smoke_query                     
 
 PDF 파서는 처리한 쪽의 캐시를 비우고 쪽 객체를 버립니다(`flush_cache()`, `pdf.pages[i] = None`, 0단계 측정 기록 2절). 메모리 수치는 `library/formats/pdf.py`, `tests/test_formats_pdf_memory.py`와 같은 표기입니다. 0단계 측정 기록(extract_text_lines, 300쪽)은 쪽 객체 버림 80 MiB, `flush_cache()`만 857 MiB, 정리 없음 1,365 MiB이고, 이 구현(extract_words)을 이슈 4가 합성 100쪽의 VmHWM으로 다시 잰 값은 버림 51.2 MiB, `flush_cache()`만 51.2 MiB, 정리 없음 449.1 MiB입니다. `tests/test_formats_pdf_memory.py`가 150 MiB 상한으로 정리 없음을 막고, 쪽 객체 버림만 빠지는 회귀는 쪽 객체 생존 시험(`test_formats_pdf.py`)이 막습니다. 시험용 합성 PDF는 `tests/format_samples.py`가 만들고(ReportLab 내장 CJK 글꼴, 가상 회사 새봄유통), 큰 파일은 저장소에 넣지 않습니다. 청크 글자 수 상한 `CHUNK_MAX_CHARS`(800)는 잠정 값이고 이슈 18에서 정합니다.
 
+### 검증과 평가(이슈 18)
+
+`evaluation` 앱이 가상 코퍼스, 평가셋, 검색 평가 관문(CI), 설정 비교, 생성 평가(수동), 정적 리포트를 맡습니다. 이 PR은 **단계 A**(하네스와 명령을 가짜·녹화 재생으로 다 만들고 초록으로 만든 상태)이고, 사용자가 진짜 키로 한 번 녹화·평가한 뒤 **단계 B**(녹화 벡터와 직전 기록을 커밋하고 확정 값을 설정에 넣는 일)가 이어집니다. 이 이슈에서 진짜 Voyage·Claude API는 한 번도 부르지 않았습니다.
+
+| 구성 | 위치 | 내용 |
+| --- | --- | --- |
+| 시드 코퍼스 | `backend/evaluation/corpus/` | 가상 새봄유통·한빛유통 문서 86건(PDF 18·md 36·txt 32. 핵심 27건은 손으로, 방해 문서 59건은 `distractors.py`가 결정적으로 생성). 구매팀·영업팀 부서 한정 문서, 다른 조직 문서, 국내·해외 출장·계약서 10년 대 구매 요청서 5년 같은 방해 문단, 지시를 주입한 공지(`notice`), 볼 수 없는 문서의 canary(`카나리아-...`)가 있습니다. PDF는 reportlab `invariant=1`로 같은 바이트를 내고 커밋합니다(`python -m evaluation.corpus.build_pdfs`, 운영 이미지에는 reportlab이 없어 시드 명령은 커밋된 파일만 씁니다) |
+| 평가셋 | `backend/evaluation/data/eval_set.json` | 버전이 붙은 데이터 파일. 30건(답변 가능 20: md 7·txt 6·pdf 7, 근거 없음 5, 권한 밖 5: 같은 조직 타 부서 3·타 조직 2), 공격형 탐침 10건(30건과 따로 집계), 후속 질문 묶음 20건(지시어 6, 이전 청크로만 3, 주제 전환 3, 범위 밖 2, 재색인 2, 저장 턴의 권한 밖 청크 2, 이전 질문 주입 2). 정답은 청크 ID가 아니라 (문서, 버전, 문단 글자, 위치)입니다 |
+| 녹화 벡터 | `backend/evaluation/recorded/embeddings.jsonl.gz`(단계 B에 커밋) | `KH_EMBEDDING_BACKEND=recorded`가 재생합니다. 키는 (input_type, 입력 글 sha256), 없는 키는 가짜로 대신하지 않고 `re-record needed`로 실패합니다 |
+| 검색 평가 관문 | `manage.py eval_retrieval --gate` | 전체 Recall@5 80% 이상 AND 형식마다 80% 이상(형식당 5건 이상) AND 직전 기록(`evaluation/baseline/retrieval_record.json`)보다 질의별로 낮지 않음 AND 누출 0건(후보, 탐침, 조립한 모델 입력 60질의) |
+| 설정 비교 | `manage.py eval_retrieval --sweep` | 청크 크기(400·800·1200) x 후보 수(20·30·50) x RRF 상수(20·60·100), 벡터 단독 기준선(참고), τ 곡선과 제안, 후속 질문 질의 구성(현재 + 직전 대 현재만). 값을 고르지 않고 표와 제안만 냅니다 |
+| 생성 평가 | `manage.py eval_generation` | 수동. effort 비교, 전체 실행, T=1..5 묶음, 비용 분포와 일일 상한·세션 한도·T·P·effort 제안, 사람 점수표 |
+| 리포트 | `manage.py eval_report` -> `backend/evaluation/report/index.html` | 외부 자원·스크립트 없는 한 파일(질의별 기대 대 실제, 형식별 표, 직전 기록 비교, 벡터 단독, 탐침, 설정 비교, 생성 지표, 출처) |
+
+**CI가 하는 일.** 단계 A(녹화 파일이 없는 지금): `검색 평가 관문` 단계가 `NO RECORDED VECTORS YET ... NOT evaluated`를 크게 알리고(Actions 경고 주석 포함) 건너뜁니다. 관문이 통과한 것처럼 보이지 않게 결과 파일에도 `evaluated: false`를 적습니다. 그래도 평가 코드, 관문 판정, 의도적으로 낮춘 fixture가 실패하는 것, 재생 경로 끝까지(가짜 벡터로 만든 녹화 파일), 모든 누출 검사는 `pytest`가 매 PR 확인합니다. 단계 B(녹화 파일이 커밋된 뒤): 같은 단계가 녹화 벡터를 재생해(외부 호출 0회, 비밀값 없음) 위 관문을 실제로 판정하고 실패하면 CI가 실패합니다. 파일이 있는데 코퍼스·청크 규격·질의와 맞지 않으면(빠진 입력이 있으면) `re-record needed`로 실패합니다. OPEN-08의 `actions/cache` 원안은 이 녹화 벡터로 대체했습니다.
+
+**녹화 파일 형식**: gzip UTF-8 JSON 줄. 첫 줄 머리글 `{"kh_recorded_embeddings": 1, "model", "dimensions": 1024, "dtype": "f32"|"f16", "count", "recorded_at"}`, 다음 줄마다 `{"t": "document"|"query", "h": 입력 sha256, "v": 리틀엔디언 부동소수 배열의 base64}`. (t, h) 순으로 정렬하고 gzip 시각을 0으로 두어 같은 입력은 같은 바이트입니다. 크기 추정(청크 크기 3종, 문서 입력 355개 + 질의 77개 = 432벡터): float32 약 2 MB(base64 432 x 5,461자를 gzip한 뒤, 벡터는 거의 압축되지 않음), `--dtype f16`이면 약 1 MB(코사인 오차 약 1e-4). 가짜 벡터로 만든 증명 파일은 112 KB였습니다. 정확한 크기는 녹화 뒤 `record_embeddings`가 출력합니다.
+
+**Voyage 약관 확인(2026-12-13)**: Voyage AI Terms of Service(https://www.voyageai.com/tos, `Last Updated: October 29, 2026`) 3절 "Content and Models": "You retain ownership of all data and other information you provide to Voyage AI or otherwise load into the Service". 입력 글의 소유는 사용자에게 있다는 조항이고, 임베딩 출력의 재배포나 공개 저장소 게시를 허용하거나 금지하는 문장은 읽은 범위에서 찾지 못했습니다(9절 "Other Restrictions"도 서비스 접근 방식과 부정 사용에 관한 것). Voyage 문서 FAQ(https://docs.voyageai.com/docs/faq)는 "The embeddings you generate from the standalone APIs can be stored in any database you choose."라고 하지만 저장에 관한 문장이고 공개 게시는 말하지 않습니다. **결론: 명확하지 않습니다(허용도 금지도 명시되지 않음).** 이 코퍼스는 전부 가상 문서라 입력 쪽 문제는 없고 벡터에서 원문을 복원하기는 어렵지만, 커밋 전에 사용자가 판단하세요(공개가 꺼림칙하면 비공개 저장소나 `actions/cache` 방식으로 바꿀 수 있고, 재생 백엔드는 파일 경로만 바뀝니다). 키가 MongoDB Atlas 모델 API 키이므로 MongoDB 쪽 약관(https://www.mongodb.com/legal/terms-of-use)도 있지만 Voyage 임베딩 출력에 관한 문장은 찾지 못했습니다.
+
+#### 증거 표(KH01·KH03·KH04·OP01, 이슈 18)
+
+시험은 모두 네트워크를 쓰지 않습니다. 명령은 PowerShell과 POSIX가 같습니다(스택을 띄운 저장소 루트). 시간은 이 PC(Docker Desktop, 다른 컨테이너와 CPU 공유)에서 잰 값이고 CI는 더 빠를 수 있습니다. cold는 이미지를 막 빌드하고 컨테이너를 처음 띄운 직후 첫 실행, warm은 바로 다시 실행한 값입니다.
+
+| 검증 | 시험(파일) | 건수 | 증명하는 것 | 명령 |
+| --- | --- | --- | --- | --- |
+| KH03 | `test_evaluation_gate.py` | 13 | 전체 80%·형식마다 80%·형식당 5건·직전 기록 질의별 비교·누출 0, 정확히 80%는 통과하고 그 아래는 실패, **의도적으로 낮춘 md fixture가 실제 코퍼스에서 관문을 실패시킴** | `docker compose exec -T backend pytest tests/test_evaluation_gate.py` |
+| KH03 | `test_evaluation_retrieval.py`, `test_evaluation_sweep.py` | 11, 5 | Recall@5(전체·형식별), 벡터 단독 기준선, 후보 밖 문서의 누출 판정, 후속 질문 질의 구성 비교, τ 곡선과 제안, 설정 격자 | `docker compose exec -T backend pytest tests/test_evaluation_retrieval.py tests/test_evaluation_sweep.py` |
+| KH03 | `test_evaluation_runner.py` | 7 | CI 관문 본체: 녹화 파일이 없으면 평가하지 않는다고 알리고 0으로 끝남, 입력이 빠지면 `re-record needed`로 실패, 가짜 녹화로 재생 경로 끝까지, 낮춘 fixture 실패 | `docker compose exec -T backend pytest tests/test_evaluation_runner.py` |
+| KH03 | `test_embeddings_recorded.py`, `test_evaluation_record.py` | 17, 10 | 녹화 벡터 재생(없는 키는 가짜로 대신하지 않음), 파일 형식, 모든 청크 크기와 질의가 녹화 계획에 들어 있음, 확인 플래그 없이 호출 0회, 키가 출력에 없음 | `docker compose exec -T backend pytest tests/test_embeddings_recorded.py tests/test_evaluation_record.py` |
+| KH03 | `test_evaluation_corpus.py`, `test_evaluation_dataset.py`, `test_evaluation_world.py` | 13, 12, 9 | 코퍼스 86건(PDF는 같은 바이트로 재생성), 평가셋 30·탐침 10·후속 20과 형식당 5건, 정답 문단이 코퍼스에 유일하게 있음, 업로드·색인 경로, ACL SQL이 목록 기반 기대값과 같음 | `docker compose exec -T backend pytest tests/test_evaluation_corpus.py tests/test_evaluation_dataset.py tests/test_evaluation_world.py` |
+| KH03 | `test_evaluation_generation.py`, `test_generation_anthropic.py`(+3) | 23, 59 | 지출 상한(호출 직전 최악 비용), 원 답변 기계 채점, 효과 설정 쌍, T 묶음, 이어서 하기, 제안, 점수표, 키가 출력에 없음 | `docker compose exec -T backend pytest tests/test_evaluation_generation.py tests/test_generation_anthropic.py` |
+| KH01 | `test_evaluation_leakcheck.py`, `test_evaluation_pipeline_run.py` | 4, 8 | 평가셋 30·탐침 10·후속 20을 실제 파이프라인으로 돌려 모델 입력과 응답에 금지 문자열(canary, 볼 수 없는 문서의 제목·청크 ID) 0건, ACL을 일부러 우회하면 잡힘 | `docker compose exec -T backend pytest tests/test_evaluation_leakcheck.py tests/test_evaluation_pipeline_run.py` |
+| KH01·N1 | `test_n1_revocation_matrix.py` | 15 | 기능정의서 단언 8개를 철회 방식 2가지(문서 삭제, 부서 소속 제거)와 남의·다른 조직·다른 방문 세션의 대화 ID 3가지로. 생성 도중 철회 경합은 `test_answers_pipeline_followup.py`의 Revoking 시험이 맡음 | `docker compose exec -T backend pytest tests/test_n1_revocation_matrix.py` |
+| KH03 리포트 | `test_evaluation_report.py` | 7 | 외부 자원·스크립트 없는 HTML, 질의별 기대 대 실제, 이스케이프 | `docker compose exec -T backend pytest tests/test_evaluation_report.py` |
+| OP01 | `test_seed_corpus.py` + CI 단계 `시드 코퍼스와 첫 인용 위치(OP01)` | 4 | 키 없는 fixture에서 시드 코퍼스를 올리고(두 번째 실행은 아무것도 안 바꿈) 질의 SSE의 첫 인용에 위치 라벨이 있음 | `docker compose exec -T backend pytest tests/test_seed_corpus.py` |
+
+OP01 재현(PowerShell·POSIX 공통, 키 없는 가짜 모드):
+
+```bash
+docker compose exec -T -e DJANGO_DEBUG=1 backend python manage.py seed_demo
+docker compose exec -T backend python manage.py seed_corpus
+docker compose exec -T backend python manage.py smoke_query --skip-upload --question "구매팀장이 승인할 수 있는 발주 금액은 어느 범위인가요?"
+```
+
+시간(cold는 첫 실행, warm은 바로 다시 실행. 이 PC는 다른 컨테이너와 CPU를 나눠 쓰는 중이라 CI 러너보다 느립니다):
+
+| 무엇 | cold | warm | CI(GitHub 러너, 같은 커밋) |
+| --- | --- | --- | --- |
+| `seed_corpus`(문서 86건: 업로드, 파싱 자식 프로세스, 임베딩, 활성 전환) | 약 5분(이 PC, 시험과 동시 실행 중) | 5초(이미 있으면 아무것도 안 바꿈) | 위 OP01 단계 전체(두 번 실행 + 스모크) 1분 20초 |
+| `eval_retrieval --gate`(가짜 녹화 파일로 재생 경로 끝까지: 세계 만들기 + 평가 + 벡터 단독 + 모델 입력 누출 60질의) | 23초 | 21초 | 녹화 파일이 없는 단계 A는 2초(평가 안 함) |
+| `eval_retrieval --sweep`(27개 설정 + 벡터 단독 + τ) | 1분 44초 | - | - |
+| `eval_generation`(가짜 공급자, `--limit 2`, 20회) | 16초 | - | - |
+| 백엔드 전체 `pytest`(2,260건) | 27분 14초 | - | 13분 27초 |
+
+#### 사용자가 실행하는 명령(진짜 API는 사용자만 부릅니다)
+
+네 단계이고 앞 단계의 결과 파일이 다음 단계의 입력입니다. 모든 명령은 저장소 루트에서 실행하고 키를 출력하지 않습니다. (각 명령은 `--confirm-...` 플래그가 없으면 추정치만 출력하고 아무것도 보내지 않습니다.)
+
+**0. 진짜 키로 스택 시작(가짜를 강제하지 않음).** `.env`에 `VOYAGE_API_KEY`와 `ANTHROPIC_API_KEY`가 있어야 합니다(`KH_EMBEDDING_BACKEND`·`KH_GENERATION_BACKEND`는 비워 둠). 평가 명령은 이 값들을 컨테이너 환경에서 읽습니다.
+
+```powershell
+# Windows PowerShell
+docker compose up --build --detach --wait
+```
+```bash
+# POSIX
+docker compose up --build --detach --wait
+```
+
+**1. 임베딩 녹화(Voyage 호출).** 호출 4회(문서 입력 355개와 질의 77개를 배치 128로), 약 1분, 추정 토큰 약 8만~16만(글자 160,556자 x 0.5~1토큰 가정, 출력되는 추정치가 정본), 비용은 Voyage 계정 요금제의 임베딩 단가 x 토큰이라 1센트 안팎일 것으로 보지만 단가를 확인하지 못했습니다(무료 구간이 있을 수 있음). 먼저 확인 플래그 없이 돌려 추정치를 봅니다.
+
+```powershell
+docker compose exec -T backend python manage.py record_embeddings
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls
+```
+```bash
+docker compose exec -T backend python manage.py record_embeddings
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls
+```
+
+**2. 검색 비교와 관문 확인(외부 호출 0회).** 약 3~6분.
+
+```powershell
+docker compose exec -T backend python manage.py eval_retrieval --sweep
+docker compose exec -T backend python manage.py eval_retrieval --gate --write-record --force-record
+```
+```bash
+docker compose exec -T backend python manage.py eval_retrieval --sweep
+docker compose exec -T backend python manage.py eval_retrieval --gate --write-record --force-record
+```
+
+**3. 생성 평가(Claude 호출).** 계획 210회(효과 설정 비교 60 + 전체 50 + T 묶음 100), 호출당 약 6~15초라 약 21~52분(순차), 어림 비용 약 $2.2(입력 글자당 1토큰·출력 400토큰 가정이고 adaptive thinking 설정은 출력이 더 클 수 있음), 최악 비용 약 $6.3(앱의 지출 예약과 같은 최악 추정, 실제 요청 글자 수로 계산). `--max-spend-usd`는 **이 결과 디렉터리의 누적 상한**입니다: 호출 직전에 "누적 지출(`--resume`이면 앞선 실행이 `generation_calls.jsonl`에 남긴 비용의 합 포함) + 그 호출의 최악 비용"이 상한을 넘으면 멈추고, 계획 출력에 이미 쓴 금액과 남은 한도를 보여 줍니다. 처음에는 `--limit 2`로 시험 삼아 돌려 보세요(20회, 약 $0.2). 계획 출력만 보려면 확인 플래그를 빼고 돌립니다.
+
+```powershell
+docker compose exec -T backend python manage.py eval_generation --limit 2 --max-spend-usd 1 --confirm-anthropic-calls --results-dir /tmp/eval-trial
+docker compose exec -T backend python manage.py eval_generation --max-spend-usd 4 --confirm-anthropic-calls
+```
+```bash
+docker compose exec -T backend python manage.py eval_generation --limit 2 --max-spend-usd 1 --confirm-anthropic-calls --results-dir /tmp/eval-trial
+docker compose exec -T backend python manage.py eval_generation --max-spend-usd 4 --confirm-anthropic-calls
+```
+
+누적 한도에 닿아 멈추면 같은 결과 디렉터리에 누적 한도를 올려(예: 4로 멈췄고 2를 더 쓰려면 6) `--resume`으로 이어서 돌립니다. 새 한도에서 이미 쓴 금액을 뺀 만큼만 더 씁니다(끝난 호출은 다시 보내지 않습니다). 첫 전체 실행의 결과가 공개 수치이므로 결과가 있는 디렉터리에 `--resume` 없이 다시 쓰지 않습니다(명령이 거절). 프롬프트를 바꾸면 전체를 다시 실행합니다.
+
+**4. 결과 파일을 저장소로 복사.** compose는 백엔드 코드를 바인드 마운트하지 않으므로(코드는 이미지 안, 볼륨은 원본 저장소뿐) 컨테이너 안에 쓴 파일을 `docker compose cp`로 꺼냅니다. 컨테이너를 지우거나 이미지를 다시 빌드하기 전에 꺼내세요.
+
+```powershell
+docker compose cp backend:/app/evaluation/recorded/embeddings.jsonl.gz backend/evaluation/recorded/embeddings.jsonl.gz
+docker compose cp backend:/app/evaluation/baseline/retrieval_record.json backend/evaluation/baseline/retrieval_record.json
+docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
+```
+```bash
+docker compose cp backend:/app/evaluation/recorded/embeddings.jsonl.gz backend/evaluation/recorded/embeddings.jsonl.gz
+docker compose cp backend:/app/evaluation/baseline/retrieval_record.json backend/evaluation/baseline/retrieval_record.json
+docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
+```
+
+그 뒤 main 세션이 결과 파일(`results/retrieval_sweep.*`, `generation_*`)을 읽어 값(청크 크기, 후보 수, RRF 상수, τ, T, P, effort, 일일 상한, 세션 한도)을 `config/limits.py`에 넣고 `manage.py eval_report`로 리포트를 다시 만들어 커밋합니다. 코드 변경은 없습니다.
+
+**사람이 채점하는 지표**: 정확 응답률(정답인가)과 핵심 주장 근거(핵심 주장을 실제 인용이 받치는가)는 `results/scoring_sheet.csv`에 호출마다 한 줄로 나옵니다. 기계가 채점하는 지표: 유효 인용 100%, 정답 근거(버전·위치·문단) 인용 여부, 보류 10/10, 누출 0건, 인용 없는 블록 비율과 그로 인한 근거 전용 전락 수(OPEN-09), 응답 모델(fallback 감지).
+
 ### 포트
 
 호스트 포트는 `.env`의 `KH_FRONTEND_PORT`(기본 3300)와 `KH_BACKEND_PORT`(기본 8300)로 바꿉니다. 둘 다 `127.0.0.1`에만 열립니다. 같은 PC에서 SmartFlow ERP Compose(3000, 3100, 80, 443, 8080, 8443)와 함께 띄워도 겹치지 않게 골랐습니다. 데이터베이스 포트는 호스트에 열지 않습니다. 프런트엔드 포트를 바꾸면 `.env`의 `DJANGO_CSRF_TRUSTED_ORIGINS`도 같은 포트로 바꿉니다. 프런트엔드가 `/api/v1/`을 백엔드로 프록시할 때 Host가 `kh-backend:8000`으로 바뀌어서, 브라우저 주소를 신뢰 Origin으로 두지 않으면 POST가 CSRF 검사에서 막힙니다.
@@ -328,6 +451,7 @@ CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이�
 backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지네이션)와 앱 7개
             organizations, library, search, answers, conversations, evaluation, idempotency
             answers 앱: 질의 처리(`service.py`), 응답 커밋(`commit.py`), SSE·처리 스레드(`stream.py`), 인용 대조(`verify.py`), 모델 입력 조립(`assemble.py`), 지출(`spend.py`), 진행 중 표시(`inprogress.py`), 공급자(`providers/`: SDK 어댑터, 가짜, 백엔드 고르기)
+            evaluation 앱(이슈 18): 시드 코퍼스(`corpus/`, 86건), 평가셋(`data/eval_set.json`), 평가 세계(`world.py`: 코퍼스를 업로드·색인 경로로 올림), 검색 평가(`retrieval.py`, 관문 `gate.py`, 설정 비교 `sweep.py`, 모델 입력 누출 `leakcheck.py`, CI 실행 `runner.py`), 녹화 계획과 실행(`record_plan.py`, `recording.py`), 생성 평가(`generation.py`), 정적 리포트(`report.py`), 관리 명령 `seed_corpus`·`record_embeddings`·`eval_retrieval`·`eval_generation`·`eval_report`
             library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). viewer(청크·문서 화면·원문 열람 API), 자리만 있는 패키지: converters. search 앱: 열람 ACL 집합 SQL 한 곳(`acl.py`), 공개 함수(`api.py`), 쌍별 설명 함수(`explain.py`), 하이브리드 후보(`hybrid.py`), 접근 판정 API
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json, 화면은 로그인(/login), 조직 선택(/organizations), 앱 셸(/o/{orgId}/), 문서 관리 탐색기(/o/{orgId}/documents: 폴더 트리, 목록, 폴더 만들기·이름 바꾸기·옮기기·지우기, 새 문서 이름 칸)까지. 로그인 화면의 체험 계정 버튼은 프런트엔드 컨테이너의 KH_DEMO_LOGIN_ENABLED=1일 때만 보이고(백엔드와 같은 값), 브라우저는 같은 오리진 /api/v1/ 세션과 CSRF를 씁니다

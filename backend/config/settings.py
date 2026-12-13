@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -34,6 +35,8 @@ ORIGINAL_STORAGE_ROOT = os.getenv("KH_ORIGINAL_STORAGE_ROOT", "/data/originals")
 VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
 EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
 EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
+# recorded 백엔드가 재생하는 녹화 벡터 파일(library/embeddings/recorded.py). 기본은 저장소에 커밋하는 evaluation/recorded/embeddings.jsonl.gz다.
+EMBEDDING_RECORDED_FILE = os.getenv("KH_EMBEDDING_RECORDED_FILE") or str(Path(__file__).resolve().parent.parent / "evaluation" / "recorded" / "embeddings.jsonl.gz")
 
 # 생성 백엔드(answers/providers/backend.py): fake(결정적 가짜, 시험·CI·키 없는 fixture 모드의 기본) 또는 anthropic(공식 SDK, claude-sonnet-5-5).
 # 비워 두면 ANTHROPIC_API_KEY가 있을 때만 anthropic이다. 키는 환경 변수로만 주고 저장소와 로그에 넣지 않는다.

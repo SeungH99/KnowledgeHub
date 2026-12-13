@@ -17,7 +17,8 @@ jobs:
   backend:
     name: 백엔드와 Compose 스택
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 이슈 18: 시드 코퍼스 올리기(86건)와 평가 시험이 더해져 20분에서 35분으로 올렸다(첫 실행 시간을 PR에 적는다, OPEN-08).
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -51,8 +52,24 @@ jobs:
           docker compose exec -T backend python manage.py seed_questions
           docker compose exec -T backend python manage.py smoke_query
 
+      # OP01: 키 없는 가상 fixture에서 시드 코퍼스(86건)를 실제 업로드·색인 경로로 올리고(두 번째 실행은 아무것도 바꾸지 않는다) 질의 SSE의 첫 인용 위치를 확인한다.
+      # smoke_query는 실제 서버에 로그인해 인용 위치(location_label)가 없으면 실패한다. 진짜 API는 부르지 않는다.
+      - name: 시드 코퍼스와 첫 인용 위치(OP01)
+        run: |
+          docker compose exec -T backend python manage.py seed_corpus
+          docker compose exec -T backend python manage.py seed_corpus
+          docker compose exec -T backend python manage.py smoke_query --skip-upload --question "구매팀장이 승인할 수 있는 발주 금액은 어느 범위인가요?"
+
       - name: 백엔드 테스트
         run: docker compose exec -T backend pytest
+
+      # 검색 평가 관문(KH03, T14): 전체 Recall@5 80% 이상, 형식마다 80% 이상, 직전 기록보다 낮지 않음, 누출 0건(후보와 조립한 모델 입력).
+      # 임베딩은 저장소에 커밋한 녹화 벡터를 재생한다(외부 호출 0회, 비밀값 없음). 녹화 파일이 없는 동안(단계 A)은 평가하지 않는다고 크게 알리고 건너뛴다.
+      # 파일이 있는데 코퍼스·청크 규격·질의와 맞지 않으면(빠진 입력이 있으면) 이 단계가 실패한다(re-record needed).
+      - name: 검색 평가 관문
+        run: |
+          set -o pipefail
+          docker compose exec -T -e KH_GIT_COMMIT="${{ github.sha }}" backend python manage.py eval_retrieval --gate --results-dir /tmp/eval-results --report /tmp/eval-results/index.html | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 실패 시 서비스 상태와 로그
         if: failure()

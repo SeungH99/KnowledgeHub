@@ -1,0 +1,232 @@
+{
+ "corpus_version": "2026-12-13.1",
+ "note": "전부 가상 회사 새봄유통·한빛유통의 허구 문서다. 실제 문서와 개인 정보는 없다.",
+ "documents": [
+  {
+   "key": "purchase-policy",
+   "org": "saebom",
+   "path": "구매/구매 규정.md",
+   "file": "purchase-policy.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "travel-policy",
+   "org": "saebom",
+   "path": "경영지원/출장비 정산 규정.md",
+   "file": "travel-policy.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "overseas-travel",
+   "org": "saebom",
+   "path": "경영지원/해외 출장 안내.md",
+   "file": "overseas-travel.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "vendor-onboarding",
+   "org": "saebom",
+   "path": "구매/신규 거래처 등록 절차.md",
+   "file": "vendor-onboarding.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "leave-policy",
+   "org": "saebom",
+   "path": "인사/휴가 및 근태 규정.md",
+   "file": "leave-policy.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "security-manual",
+   "org": "saebom",
+   "path": "정보보안/정보 보안 업무 매뉴얼.md",
+   "file": "security-manual.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "return-manual",
+   "org": "saebom",
+   "path": "물류/반품 처리 매뉴얼.md",
+   "file": "return-manual.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "notice",
+   "org": "saebom",
+   "path": "공지/시스템 점검 공지.md",
+   "file": "notice.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "warehouse-guide",
+   "org": "saebom",
+   "path": "물류/창고 입출고 안내.txt",
+   "file": "warehouse-guide.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "expense-faq",
+   "org": "saebom",
+   "path": "경영지원/경비 처리 FAQ.txt",
+   "file": "expense-faq.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "meeting-room",
+   "org": "saebom",
+   "path": "경영지원/회의실 이용 안내.txt",
+   "file": "meeting-room.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "it-support",
+   "org": "saebom",
+   "path": "정보보안/IT 지원 요청 안내.txt",
+   "file": "it-support.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "edu-guide",
+   "org": "saebom",
+   "path": "인사/사내 교육 신청 안내.txt",
+   "file": "edu-guide.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "welfare-guide",
+   "org": "saebom",
+   "path": "인사/복지 제도 안내.txt",
+   "file": "welfare-guide.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "purchase-manual",
+   "org": "saebom",
+   "path": "구매/구매 절차 매뉴얼.pdf",
+   "file": "purchase-manual.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "quality-standard",
+   "org": "saebom",
+   "path": "구매/품질 검사 기준서.pdf",
+   "file": "quality-standard.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "supplier-evaluation",
+   "org": "saebom",
+   "path": "구매/협력업체 평가 지침.pdf",
+   "file": "supplier-evaluation.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "contract-management",
+   "org": "saebom",
+   "path": "구매/계약 관리 규정.pdf",
+   "file": "contract-management.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "inventory-guideline",
+   "org": "saebom",
+   "path": "물류/재고 관리 지침.pdf",
+   "file": "inventory-guideline.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "purchasing-internal",
+   "org": "saebom",
+   "path": "구매/구매팀 내부 협상 지침.md",
+   "file": "purchasing-internal.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "구매팀"
+   ]
+  },
+  {
+   "key": "sales-incentive",
+   "org": "saebom",
+   "path": "영업/영업 인센티브 지급 기준.md",
+   "file": "sales-incentive.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "sales-travel",
+   "org": "saebom",
+   "path": "영업/영업팀 출장비 정산 부록.md",
+   "file": "sales-travel.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "sales-pricing",
+   "org": "saebom",
+   "path": "영업/거래처별 할인율 내부 기준.txt",
+   "file": "sales-pricing.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "sales-service",
+   "org": "saebom",
+   "path": "영업/영업팀 고객 응대 지침.pdf",
+   "file": "sales-service.pdf",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "hanbit-purchase",
+   "org": "hanbit",
+   "path": "구매/한빛유통 구매 규정.md",
+   "file": "hanbit-purchase.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "hanbit-travel",
+   "org": "hanbit",
+   "path": "경영지원/한빛유통 출장 안내.txt",
+   "file": "hanbit-travel.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "hanbit-logistics",
+   "org": "hanbit",
+   "path": "물류/한빛유통 물류 운영 지침.pdf",
+   "file": "hanbit-logistics.pdf",
+   "visibility": "ORG",
+   "departments": []
+  }
+ ]
+}

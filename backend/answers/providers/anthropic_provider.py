@@ -92,10 +92,16 @@ def build_messages(request):
     return [{"role": "user", "content": content}]
 
 
+THINKING_TYPES = ("between_tools", "adaptive")  # Sonnet 5.5가 받는 값(마이그레이션 가이드 2026-12-13 확인). between_tools는 effort high 이하에서만 받는다.
+
+
 class AnthropicProvider:
     def __init__(
-        self, *, api_key, model, timeout, max_retries, max_tokens, effort, retry_after_cap_seconds=10, transport=None
+        self, *, api_key, model, timeout, max_retries, max_tokens, effort, retry_after_cap_seconds=10, transport=None, thinking="between_tools"
     ):
+        if thinking not in THINKING_TYPES:
+            raise ValueError(f"thinking은 {' 또는 '.join(THINKING_TYPES)}여야 합니다: {thinking!r}")
+        self.thinking = thinking
         self.model = model
         self.max_tokens = max_tokens
         self.effort = effort
@@ -130,7 +136,7 @@ class AnthropicProvider:
                 max_tokens=self.max_tokens,
                 system=request.system,
                 messages=build_messages(request),
-                thinking={"type": "between_tools"},
+                thinking={"type": self.thinking},
                 output_config={"effort": self.effort},
             )
         except anthropic.APITimeoutError:

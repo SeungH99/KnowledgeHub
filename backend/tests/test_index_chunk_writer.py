@@ -100,3 +100,28 @@ def test_a_failure_in_the_middle_leaves_no_partial_set(claim):
 def test_an_empty_document_writes_no_chunks_and_still_records_the_job(claim):
     assert write(claim, chunks=[], vectors=[]) == 0
     assert Chunk.objects.count() == 0
+
+
+def test_a_first_write_for_a_job_issues_no_delete_statements(claim):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as queries:
+        write(claim)
+
+    assert not [q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("DELETE")]
+
+
+def test_a_retry_after_a_partial_attempt_still_clears_the_earlier_rows(claim):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    write(claim)
+    first_ids = set(Chunk.objects.filter(index_job_id=claim.job_id).values_list("id", flat=True))
+
+    with CaptureQueriesContext(connection) as queries:
+        write(claim)
+
+    assert [q for q in queries if q["sql"].lstrip().upper().startswith("DELETE")]
+    assert not first_ids & set(Chunk.objects.filter(index_job_id=claim.job_id).values_list("id", flat=True))
+    assert Chunk.objects.filter(index_job_id=claim.job_id).count() == 2

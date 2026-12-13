@@ -404,3 +404,34 @@ def test_a_provider_instance_does_not_leak_attempt_counts_between_calls():
 
 def test_a_successful_response_is_not_flagged():
     assert provider_with(respond(200, CITED)).generate(make_request()).possibly_billed is False
+
+
+# 평가의 effort·thinking 비교(이슈 18, OPEN-14): 같은 공급자가 thinking 종류를 바꿔 보낼 수 있다. 기본은 between_tools다.
+
+def sent_bodies(**options):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx2.Response(200, json=CITED)
+
+    provider_with(handler, **options).generate(make_request())
+    return sent[0]
+
+
+def test_the_default_thinking_is_between_tools_with_the_configured_effort():
+    body = sent_bodies()
+
+    assert body["thinking"] == {"type": "between_tools"} and body["output_config"] == {"effort": "medium"}
+
+
+def test_adaptive_thinking_can_be_requested_for_the_evaluation_without_extra_fields():
+    body = sent_bodies(thinking="adaptive")
+
+    assert body["thinking"] == {"type": "adaptive"}
+    assert "fallbacks" not in body and "temperature" not in body
+
+
+def test_an_unknown_thinking_type_is_refused_before_any_request():
+    with pytest.raises(ValueError):
+        provider_with(respond(), thinking="disabled")

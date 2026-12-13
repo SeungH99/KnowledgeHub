@@ -1,0 +1,495 @@
+{
+ "note": "distractors.py가 결정적으로 만든 가상 방해 문서. 손으로 고치지 않는다.",
+ "documents": [
+  {
+   "key": "d00-office-supply",
+   "org": "saebom",
+   "path": "총무/사무용품 신청 안내.md",
+   "file": "d00-office-supply.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d01-name-card",
+   "org": "saebom",
+   "path": "총무/명함 제작 안내.txt",
+   "file": "d01-name-card.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d02-company-car",
+   "org": "saebom",
+   "path": "총무/사내 차량 이용 안내.md",
+   "file": "d02-company-car.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d03-facility-repair",
+   "org": "saebom",
+   "path": "총무/시설 보수 요청 안내.txt",
+   "file": "d03-facility-repair.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d04-cleaning-duty",
+   "org": "saebom",
+   "path": "총무/사무실 청소 당번 안내.pdf",
+   "file": "d04-cleaning-duty.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d05-fire-safety",
+   "org": "saebom",
+   "path": "총무/소방 안전 점검 안내.md",
+   "file": "d05-fire-safety.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d06-visitor-guide",
+   "org": "saebom",
+   "path": "총무/방문객 응대 안내.txt",
+   "file": "d06-visitor-guide.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d07-mail-parcel",
+   "org": "saebom",
+   "path": "구매/우편과 택배 수발신 안내.md",
+   "file": "d07-mail-parcel.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "구매팀"
+   ]
+  },
+  {
+   "key": "d08-translation",
+   "org": "saebom",
+   "path": "영업/문서 번역 요청 안내.txt",
+   "file": "d08-translation.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "d09-library",
+   "org": "hanbit",
+   "path": "운영/한빛유통 사내 도서관 이용 안내.pdf",
+   "file": "d09-library.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d10-lounge",
+   "org": "saebom",
+   "path": "총무/휴게실 이용 안내.md",
+   "file": "d10-lounge.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d11-asset-disposal",
+   "org": "saebom",
+   "path": "총무/비품 폐기 안내.txt",
+   "file": "d11-asset-disposal.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d12-access-card",
+   "org": "saebom",
+   "path": "총무/건물 출입 카드 안내.md",
+   "file": "d12-access-card.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d13-event-ops",
+   "org": "saebom",
+   "path": "총무/사내 행사 운영 안내.txt",
+   "file": "d13-event-ops.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d14-phone-guide",
+   "org": "saebom",
+   "path": "총무/전화와 내선 번호 안내.pdf",
+   "file": "d14-phone-guide.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d15-notice-writing",
+   "org": "saebom",
+   "path": "총무/사내 공지 작성 안내.md",
+   "file": "d15-notice-writing.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d16-interview-guide",
+   "org": "saebom",
+   "path": "총무/채용 면접 진행 안내.txt",
+   "file": "d16-interview-guide.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d17-copier",
+   "org": "saebom",
+   "path": "총무/복사기와 인쇄기 사용 안내.md",
+   "file": "d17-copier.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d18-report-format",
+   "org": "saebom",
+   "path": "영업/프로젝트 보고서 양식 안내.txt",
+   "file": "d18-report-format.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "d19-monthly-meeting",
+   "org": "hanbit",
+   "path": "운영/한빛유통 월간 회의 운영 안내.pdf",
+   "file": "d19-monthly-meeting.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d20-survey",
+   "org": "saebom",
+   "path": "총무/고객 설문 운영 안내.md",
+   "file": "d20-survey.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d21-packaging",
+   "org": "saebom",
+   "path": "총무/포장재 사용 안내.txt",
+   "file": "d21-packaging.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d22-cold-storage",
+   "org": "saebom",
+   "path": "총무/냉장 보관 관리 안내.md",
+   "file": "d22-cold-storage.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d23-display",
+   "org": "saebom",
+   "path": "총무/매장 상품 진열 안내.txt",
+   "file": "d23-display.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d24-price-tag",
+   "org": "saebom",
+   "path": "총무/가격표 부착 안내.pdf",
+   "file": "d24-price-tag.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d25-seasonal",
+   "org": "saebom",
+   "path": "총무/계절 상품 운영 안내.md",
+   "file": "d25-seasonal.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d26-warehouse-safety",
+   "org": "saebom",
+   "path": "총무/물류센터 안전 수칙.txt",
+   "file": "d26-warehouse-safety.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d27-forklift",
+   "org": "saebom",
+   "path": "총무/지게차 운행 안내.md",
+   "file": "d27-forklift.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d28-truck-check",
+   "org": "saebom",
+   "path": "영업/배송 차량 점검 안내.txt",
+   "file": "d28-truck-check.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "d29-temperature-log",
+   "org": "hanbit",
+   "path": "운영/한빛유통 온도 기록 관리 안내.pdf",
+   "file": "d29-temperature-log.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d30-pallet",
+   "org": "saebom",
+   "path": "총무/파레트 관리 안내.md",
+   "file": "d30-pallet.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d31-barcode",
+   "org": "saebom",
+   "path": "총무/바코드 라벨 발행 안내.txt",
+   "file": "d31-barcode.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d32-pickup",
+   "org": "saebom",
+   "path": "구매/고객 방문 수령 안내.md",
+   "file": "d32-pickup.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "구매팀"
+   ]
+  },
+  {
+   "key": "d33-sample",
+   "org": "saebom",
+   "path": "총무/견본 제공 안내.txt",
+   "file": "d33-sample.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d34-promotion",
+   "org": "saebom",
+   "path": "총무/판촉물 관리 안내.pdf",
+   "file": "d34-promotion.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d35-newsletter",
+   "org": "saebom",
+   "path": "총무/사내 소식지 안내.md",
+   "file": "d35-newsletter.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d36-name-plate",
+   "org": "saebom",
+   "path": "총무/책상 명패 안내.txt",
+   "file": "d36-name-plate.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d37-lockers",
+   "org": "saebom",
+   "path": "총무/개인 사물함 안내.md",
+   "file": "d37-lockers.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d38-plant",
+   "org": "saebom",
+   "path": "영업/사무실 화분 관리 안내.txt",
+   "file": "d38-plant.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "d39-recycle",
+   "org": "hanbit",
+   "path": "운영/한빛유통 분리배출 안내.pdf",
+   "file": "d39-recycle.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d40-energy",
+   "org": "saebom",
+   "path": "총무/에너지 절약 안내.md",
+   "file": "d40-energy.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d41-emergency-contact",
+   "org": "saebom",
+   "path": "총무/비상 연락망 안내.txt",
+   "file": "d41-emergency-contact.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d42-onboarding-kit",
+   "org": "saebom",
+   "path": "총무/신규 입사자 준비물 안내.md",
+   "file": "d42-onboarding-kit.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d43-mentoring",
+   "org": "saebom",
+   "path": "총무/멘토링 운영 안내.txt",
+   "file": "d43-mentoring.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d44-language-class",
+   "org": "saebom",
+   "path": "총무/외국어 강좌 안내.pdf",
+   "file": "d44-language-class.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d45-proposal",
+   "org": "saebom",
+   "path": "총무/개선 제안 제도 안내.md",
+   "file": "d45-proposal.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d46-archive",
+   "org": "saebom",
+   "path": "총무/문서 이관 안내.txt",
+   "file": "d46-archive.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d47-signage",
+   "org": "saebom",
+   "path": "총무/사내 안내판 안내.md",
+   "file": "d47-signage.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d48-microwave",
+   "org": "saebom",
+   "path": "영업/탕비실 이용 안내.txt",
+   "file": "d48-microwave.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  },
+  {
+   "key": "d49-bike",
+   "org": "hanbit",
+   "path": "운영/한빛유통 자전거 보관 안내.pdf",
+   "file": "d49-bike.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d50-blood-donation",
+   "org": "saebom",
+   "path": "총무/헌혈 행사 안내.md",
+   "file": "d50-blood-donation.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d51-shuttle",
+   "org": "saebom",
+   "path": "총무/통근 버스 안내.txt",
+   "file": "d51-shuttle.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d52-label-printer",
+   "org": "saebom",
+   "path": "총무/라벨 프린터 사용 안내.md",
+   "file": "d52-label-printer.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d53-handover",
+   "org": "saebom",
+   "path": "총무/업무 인수인계 안내.txt",
+   "file": "d53-handover.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d54-weekly-report",
+   "org": "saebom",
+   "path": "총무/주간 업무 보고 안내.pdf",
+   "file": "d54-weekly-report.pdf",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d55-holiday-duty",
+   "org": "saebom",
+   "path": "총무/명절 당직 안내.md",
+   "file": "d55-holiday-duty.md",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d56-customer-voice",
+   "org": "saebom",
+   "path": "총무/고객의 소리 처리 안내.txt",
+   "file": "d56-customer-voice.txt",
+   "visibility": "ORG",
+   "departments": []
+  },
+  {
+   "key": "d57-supply-delivery",
+   "org": "saebom",
+   "path": "구매/공급 일정 공유 안내.md",
+   "file": "d57-supply-delivery.md",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "구매팀"
+   ]
+  },
+  {
+   "key": "d58-brand-guide",
+   "org": "saebom",
+   "path": "영업/브랜드 로고 사용 안내.txt",
+   "file": "d58-brand-guide.txt",
+   "visibility": "DEPARTMENTS",
+   "departments": [
+    "영업팀"
+   ]
+  }
+ ]
+}
