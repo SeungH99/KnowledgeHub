@@ -217,6 +217,10 @@ def execute(world, data, embedder, call, *, provider_factory, guard):
             raise _Rollback
     except _Rollback:
         pass
+    finally:
+        if follow:
+            for key in follow.reindex:  # 재색인은 되돌렸지만 파이썬 쪽 문서 객체의 활성 포인터는 되돌아오지 않으므로 다시 읽는다
+                world.documents[key].refresh_from_db()
     return record
 
 
@@ -357,7 +361,7 @@ def propose(summary, *, budget_usd, reserved_usd, public_days, sessions_per_day)
         "T": turns,
         "P": math.ceil(prior) if prior is not None else None,
         "effort": {"arm": chosen, "arms": ARMS[chosen].__dict__ if chosen else None, "needs_human_scoring": True},
-        "worst_case_single_call_usd": (summary["overall_cost_micro"]["max"] or 0) / MICRO,
+        "max_single_call_usd": (summary["overall_cost_micro"]["max"] or 0) / MICRO,
     }
 
 

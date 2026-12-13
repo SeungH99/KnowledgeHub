@@ -365,3 +365,14 @@ def test_the_fake_provider_option_runs_the_whole_flow_without_a_key_and_labels_t
     summary = json.loads((tmp_path / "generation_summary.json").read_text(encoding="utf-8"))
     assert summary["summary"]["calls"] == 2 and "local proof" in summary["provenance"]["embedding"]
     assert "공개 수치가 아니다" in out.getvalue()
+
+
+@pytest.mark.django_db
+def test_a_call_that_reindexes_a_document_leaves_the_world_usable_for_the_next_call(world, data):
+    guard = generation.SpendGuard(cap_micro=10**9)
+    factory = lambda arm: FakeProvider()  # noqa: E731
+
+    generation.execute(world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "F16", None), provider_factory=factory, guard=guard)  # travel-policy를 재색인하고 되돌린다
+    record = generation.execute(world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "F01", None), provider_factory=factory, guard=guard)  # 같은 문서의 이전 청크를 다시 찾는다
+
+    assert record["status"] in ("answered", "evidence_only", "withheld") and record["prior_questions"]
