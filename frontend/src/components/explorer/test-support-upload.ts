@@ -87,7 +87,7 @@ function summary(server: FakeServer, batch: FakeBatch) {
   };
 }
 
-function detail(server: FakeServer, doc: FakeDoc) {
+export function detail(server: FakeServer, doc: FakeDoc) {
   const folder = server.folders.find((item) => item.id === doc.folder_id);
   return {
     id: doc.id,

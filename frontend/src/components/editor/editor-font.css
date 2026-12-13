@@ -1,0 +1,9 @@
+/* D2Coding 1.4.0(NAVER, SIL OFL 1.1, Reserved Font Name "D2Coding"): 원문 편집기와 줄 번호에서만 쓴다(DR44). 자체 호스팅, 가볍게 줄이지 않은 원본 그대로
+   (줄이면 Modified Version이라 이름을 쓸 수 없다). 이 파일을 가져오는 편집기 화면에서만 글꼴 파일을 받는다. 굵은 글꼴은 두지 않는다. 라이선스: /fonts/d2coding/OFL.txt */
+@font-face {
+  font-family: "D2Coding";
+  src: url("/fonts/d2coding/D2Coding-Regular-1.4.0.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
