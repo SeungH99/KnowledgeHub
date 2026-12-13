@@ -8,3 +8,6 @@ class EmbeddingFailed(JobFailure):
 
     code = "EMBEDDING_FAILED"
     next_action = "RETRY"
+    # 공급자가 HTTP 상태로 거절했을 때만 채운다. 운영 문구(str)에는 싣지 않고 녹화 명령이 읽는다(이슈 18: 429가 어떤 상한인지 사용자에게 보인다).
+    status_code = None
+    provider_detail = None

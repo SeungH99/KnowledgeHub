@@ -121,7 +121,7 @@ def run_command(*args):
 def test_the_command_prints_the_estimate_and_makes_no_call_without_the_confirm_flag(monkeypatch, settings, tmp_path):
     settings.VOYAGE_API_KEY = SECRET
     called = []
-    monkeypatch.setattr(recording, "make_voyage_embedder", lambda: called.append(1))
+    monkeypatch.setattr(recording, "make_voyage_embedder", lambda **options: called.append(1))
 
     out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"))
 
@@ -133,9 +133,9 @@ def test_the_command_prints_the_estimate_and_makes_no_call_without_the_confirm_f
 def test_the_command_with_the_flag_calls_the_provider_and_never_prints_the_key(monkeypatch, settings, tmp_path):
     settings.VOYAGE_API_KEY = SECRET
     embedder, transport = stub_voyage()
-    monkeypatch.setattr(recording, "make_voyage_embedder", lambda: embedder)
+    monkeypatch.setattr(recording, "make_voyage_embedder", lambda **options: embedder)
 
-    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--confirm-voyage-calls")
+    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--confirm-voyage-calls", "--pause-seconds", "0")
 
     assert error is None and (tmp_path / "x.jsonl.gz").exists() and transport.requests
     assert SECRET not in out + err
@@ -156,3 +156,112 @@ def test_the_fake_provider_option_writes_a_clearly_labelled_local_proof_file(tmp
     assert error is None
     assert "fake" in out.lower() and "local proof" in out.lower()
     assert recorded.RecordedEmbedder.load(tmp_path / "f.jsonl.gz").model_key == FakeEmbedder.model_key
+
+
+# 속도 조절 옵션(이슈 18): 첫 실제 실행이 HTTP 429로 실패한 뒤 넣었다.
+
+class Throttling:
+    """처음 N번 요청을 429로 거절하는 가짜 전송. 받은 요청의 글 수와 input_type을 적는다."""
+
+    def __init__(self, reject_first=0, detail="Rate limit exceeded: 3 RPM and 10K TPM"):
+        self.requests, self.reject_first, self.detail = [], reject_first, detail
+
+    def __call__(self, url, headers, body, timeout):
+        payload = json.loads(body)
+        self.requests.append((payload["input_type"], len(payload["input"]), sum(len(t) for t in payload["input"])))
+        if len(self.requests) <= self.reject_first:
+            return 429, json.dumps({"detail": self.detail}).encode()
+        rows = [{"index": i, "embedding": [1.0] + [0.0] * (embeddings.DIMENSIONS - 1)} for i, _ in enumerate(payload["input"])]
+        return 200, json.dumps({"data": rows, "usage": {"total_tokens": 1}}).encode()
+
+
+def throttled_voyage(monkeypatch, transport):
+    """운영 설정 값(재시도 1회 등)을 그대로 두고 전송만 가짜로 바꾼 클라이언트를 만든다. 명령이 넘기는 인자(max_retries, 배치 상한)를 그대로 따른다."""
+
+    def make(max_retries=None, batch_max_texts=None, batch_max_chars=None):
+        return VoyageEmbedder(
+            api_key=SECRET, endpoint="https://stub.example.test", model="voyage-4", transport=transport, sleep=lambda s: None,
+            max_retries=1 if max_retries is None else max_retries, batch_max_texts=batch_max_texts or 128, batch_max_chars=batch_max_chars or 200_000,
+        )
+
+    monkeypatch.setattr(recording, "make_voyage_embedder", make)
+    monkeypatch.setattr(recording, "sleep", lambda seconds: None)
+
+
+def test_the_estimate_shows_the_new_batch_count_and_the_expected_time_of_the_pauses(monkeypatch, settings, tmp_path):
+    settings.VOYAGE_API_KEY = SECRET
+
+    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--batch-max-chars", "8000", "--pause-seconds", "21")
+
+    assert "--confirm-voyage-calls" in (error or "")
+    assert "배치" in out and "예상 시간" in out and "21초" in out
+    assert not (tmp_path / "x.jsonl.gz").exists()
+
+
+def test_the_batch_options_make_smaller_requests_and_the_progress_lines_are_printed(monkeypatch, settings, tmp_path):
+    settings.VOYAGE_API_KEY = SECRET
+    transport = Throttling()
+    throttled_voyage(monkeypatch, transport)
+
+    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--confirm-voyage-calls", "--batch-max-chars", "3000", "--batch-max-texts", "5", "--pause-seconds", "0")
+
+    assert error is None
+    assert all(texts <= 5 and chars <= 3000 or texts == 1 for _, texts, chars in transport.requests)
+    assert len(transport.requests) > 40 and "[1/" in out and "누적" in out
+
+
+def test_a_429_is_waited_out_with_the_operational_retry_off_and_the_provider_explanation_is_shown_without_the_key(monkeypatch, settings, tmp_path):
+    settings.VOYAGE_API_KEY = SECRET
+    transport = Throttling(reject_first=1)
+    throttled_voyage(monkeypatch, transport)
+
+    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--confirm-voyage-calls", "--pause-seconds", "0")
+
+    assert error is None
+    assert transport.requests[0] == transport.requests[1]  # 429 뒤 같은 배치를 한 번만 다시 보냈다(운영 재시도가 끼지 않았다)
+    assert "HTTP 429" in out and "Rate limit exceeded: 3 RPM and 10K TPM" in out and SECRET not in out + err
+
+
+def test_a_429_that_never_clears_stops_with_the_explanation_a_partial_file_and_the_resume_hint_then_resume_finishes(monkeypatch, settings, tmp_path):
+    settings.VOYAGE_API_KEY = SECRET
+    output = tmp_path / "x.jsonl.gz"
+    transport = Throttling(reject_first=10_000)
+    throttled_voyage(monkeypatch, transport)
+
+    out, err, error = run_command("--output", str(output), "--confirm-voyage-calls", "--pause-seconds", "0", "--max-rate-limit-retries", "1")
+
+    assert "429" in error and "Rate limit exceeded: 3 RPM" in error and "--resume" in error and SECRET not in out + err + error
+    assert not output.exists()
+
+    transport = Throttling()
+    throttled_voyage(monkeypatch, transport)
+    out, err, error = run_command("--output", str(output), "--confirm-voyage-calls", "--pause-seconds", "0", "--resume")
+
+    assert error is None and output.exists() and not recording.partial_path(output).exists()
+
+
+def test_a_first_resume_with_no_partial_file_just_starts_from_the_beginning(monkeypatch, settings, tmp_path):
+    settings.VOYAGE_API_KEY = SECRET
+    throttled_voyage(monkeypatch, Throttling())
+
+    out, err, error = run_command("--output", str(tmp_path / "x.jsonl.gz"), "--confirm-voyage-calls", "--pause-seconds", "0", "--resume")
+
+    assert error is None and (tmp_path / "x.jsonl.gz").exists()
+
+
+@pytest.mark.parametrize("option", ["--batch-max-chars", "--batch-max-texts", "--max-rate-limit-retries"])
+def test_the_pacing_numbers_must_be_positive_and_the_waits_not_negative(option, tmp_path):
+    out, err, error = run_command("--provider", "fake", "--output", str(tmp_path / "x.jsonl.gz"), option, "0")
+    assert error is not None and "1 이상" in error
+
+    out, err, error = run_command("--provider", "fake", "--output", str(tmp_path / "x.jsonl.gz"), "--pause-seconds", "-1")
+    assert error is not None and "0 이상" in error
+
+
+def test_the_fake_provider_does_not_wait_between_batches(tmp_path, monkeypatch):
+    waited = []
+    monkeypatch.setattr(recording, "sleep", waited.append)
+
+    out, err, error = run_command("--provider", "fake", "--output", str(tmp_path / "f.jsonl.gz"))
+
+    assert error is None and waited == []
