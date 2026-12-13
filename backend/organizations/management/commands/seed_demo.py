@@ -42,10 +42,59 @@ ACCOUNTS = {
 }
 
 
+@transaction.atomic
+def seed_world(password):
+    """가상 조직·부서·계정을 get_or_create로 만든다(이미 있는 행은 바꾸지 않는다). (만든 행 수, 조직, 부서, 사용자) 딕셔너리를 돌려준다.
+
+    `seed_demo` 명령과 평가 도구(evaluation)가 같은 세계를 쓰려고 함수로 뺐다. 체험(DEMO) 계정은 비밀번호가 없고, 나머지는 password를 해시해 쓴다.
+    """
+    created = 0
+    organizations = {}
+    for key, (org_id, name) in ORGANIZATIONS.items():
+        organizations[key], was_created = Organization.objects.get_or_create(pk=org_id, defaults={"name": name})
+        created += was_created
+    departments = {}
+    for key, names in DEPARTMENTS.items():
+        for name in names:
+            departments[key, name], was_created = Department.objects.get_or_create(org=organizations[key], name=name)
+            created += was_created
+
+    users = {}
+    for username, (display_name, org_key, role, department_name, scope) in ACCOUNTS.items():
+        org = organizations[org_key]
+        demo = role == Role.DEMO
+        users[username], was_created = User.objects.get_or_create(
+            username=username,
+            defaults={
+                "first_name": display_name,
+                "email": f"{username}@example.test",
+                "password": make_password(None) if demo else make_password(password),
+            },
+        )
+        user = users[username]
+        created += was_created
+        # 철회된 멤버십은 되살리지 않는다. 되살리는 일은 grant_membership의 몫이다.
+        _, was_created = Membership.objects.get_or_create(org=org, user=user, defaults={"role": role})
+        created += was_created
+        if department_name:
+            _, was_created = DepartmentMembership.objects.get_or_create(
+                org=org, department=departments[org_key, department_name], user=user
+            )
+            created += was_created
+        if scope == "ORG_ALL":
+            _, was_created = AdminScope.objects.get_or_create(org=org, user=user, scope_type=ScopeType.ORG_ALL, department=None)
+            created += was_created
+        elif scope:
+            _, was_created = AdminScope.objects.get_or_create(
+                org=org, user=user, scope_type=ScopeType.DEPARTMENT, department=departments[org_key, scope]
+            )
+            created += was_created
+    return created, organizations, departments, users
+
+
 class Command(BaseCommand):
     help = "Create the fictional organizations, departments and accounts for the local demo."
 
-    @transaction.atomic
     def handle(self, *args, **options):
         password = os.getenv("DEMO_PASSWORD", "")
         if not password.strip():
@@ -55,50 +104,6 @@ class Command(BaseCommand):
                 "DEMO_PASSWORD is the public example value from .env.example. "
                 "Choose your own before seeding (the example is only allowed with DJANGO_DEBUG=1 and demo login off)."
             )
-
-        created = 0
-        organizations = {}
-        for key, (org_id, name) in ORGANIZATIONS.items():
-            organizations[key], was_created = Organization.objects.get_or_create(pk=org_id, defaults={"name": name})
-            created += was_created
-        departments = {}
-        for key, names in DEPARTMENTS.items():
-            for name in names:
-                departments[key, name], was_created = Department.objects.get_or_create(
-                    org=organizations[key], name=name
-                )
-                created += was_created
-
-        for username, (display_name, org_key, role, department_name, scope) in ACCOUNTS.items():
-            org = organizations[org_key]
-            demo = role == Role.DEMO
-            user, was_created = User.objects.get_or_create(
-                username=username,
-                defaults={
-                    "first_name": display_name,
-                    "email": f"{username}@example.test",
-                    "password": make_password(None) if demo else make_password(password),
-                },
-            )
-            created += was_created
-            # 철회된 멤버십은 되살리지 않는다. 되살리는 일은 grant_membership의 몫이다.
-            _, was_created = Membership.objects.get_or_create(org=org, user=user, defaults={"role": role})
-            created += was_created
-            if department_name:
-                _, was_created = DepartmentMembership.objects.get_or_create(
-                    org=org, department=departments[org_key, department_name], user=user
-                )
-                created += was_created
-            if scope == "ORG_ALL":
-                _, was_created = AdminScope.objects.get_or_create(
-                    org=org, user=user, scope_type=ScopeType.ORG_ALL, department=None
-                )
-                created += was_created
-            elif scope:
-                _, was_created = AdminScope.objects.get_or_create(
-                    org=org, user=user, scope_type=ScopeType.DEPARTMENT, department=departments[org_key, scope]
-                )
-                created += was_created
-
+        created = seed_world(password)[0]
         self.stdout.write(self.style.SUCCESS("Demo organizations and accounts are ready."))
         self.stdout.write(f"Rows: {created} created.")
