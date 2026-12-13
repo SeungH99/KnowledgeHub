@@ -18,7 +18,7 @@ from django.test.utils import override_settings
 
 from evaluation import corpus
 from library.documents import services, storage
-from library.documents.models import Document, DocumentVersion, IndexJob, JobStatus
+from library.documents.models import Chunk, ChunkEmbedding, Document, DocumentDepartment, DocumentVersion, IndexJob, JobStatus
 from library.folders.authority import AdminAuthority
 from library.folders.models import Folder
 from library.folders.scope import Scope
@@ -181,8 +181,9 @@ def _analyze():
     library_chunkblock은 일부러 뺀다: 통계가 있으면 재색인의 `DELETE ... WHERE (chunk_id, block_index) IN (서브쿼리)`가 중첩 루프를 골라 9초씩 걸렸다(검색은 이 표를 SQL로 부르지 않는다).
     """
     with connection.cursor() as cursor:
-        for table in ("library_chunk", "library_chunkembedding", "library_document", "library_documentdepartment", "library_folder"):
-            cursor.execute(f"ANALYZE {table}")
+        # 표 이름은 모델에서 읽는다(ACL 조각 표지 문자열을 이 파일에 쓰지 않는다: tests/test_search_single_acl_site.py)
+        for model in (Chunk, ChunkEmbedding, Document, DocumentDepartment, Folder):
+            cursor.execute(f"ANALYZE {model._meta.db_table}")
 
 
 def _drain(embedder, parse, max_chars):

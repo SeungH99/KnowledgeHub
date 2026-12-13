@@ -23,9 +23,11 @@ def lock_leased_job(claim):
 def write_chunks(claim, chunks, vectors, *, model_key, parser_version, chunk_spec):
     """청크 목록과 같은 순서의 벡터 목록을 쓰고 쓴 청크 수를 돌려준다. 이 작업이 앞서 남긴 청크는 먼저 지운다."""
     job = lock_leased_job(claim)
-    ChunkEmbedding.objects.filter(chunk__index_job_id=job.id).delete()
-    ChunkBlock.objects.filter(chunk__index_job_id=job.id).delete()
-    Chunk.objects.filter(index_job_id=job.id).delete()
+    # 앞 시도가 남긴 청크가 있을 때만 지운다. 새 작업은 지울 것이 없고, 지우는 문장(하위 질의가 낀 DELETE)은 표가 크면 느리다(색인 작업마다 한 번씩 물었다).
+    if Chunk.objects.filter(index_job_id=job.id).exists():
+        ChunkEmbedding.objects.filter(chunk__index_job_id=job.id).delete()
+        ChunkBlock.objects.filter(chunk__index_job_id=job.id).delete()
+        Chunk.objects.filter(index_job_id=job.id).delete()
 
     rows = [
         Chunk(org_id=job.org_id, document_id=job.document_id, version_id=job.version_id, index_job_id=job.id, ordinal=chunk.ordinal, text=chunk.text)

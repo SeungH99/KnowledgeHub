@@ -10,10 +10,12 @@ from dataclasses import dataclass, field
 from unittest import mock
 
 from answers.service import process_query, start_query
-from conversations.models import Conversation, Turn
+from conversations import citations
+from conversations.models import ResultStatus, TurnStatus
+from conversations.services import TurnResult, append_turn
 from conversations.subject import Subject
 from evaluation.dataset import squash
-from library.documents.models import ChunkBlock
+from library.documents.models import Chunk, ChunkBlock
 from library.documents.services import reindex_document
 from library.indexing import queue
 from library.indexing.processor import process_job
@@ -72,19 +74,20 @@ def chunks_hold(chunk_ids, evidence_list):
 
 
 def seed_history(world, username, turns):
-    """완료한 이전 턴들을 가진 새 대화. 턴마다 인용 청크 ID를 심는다(권한 밖 문서의 청크도 그대로 심는다: 철회 뒤 상황이다)."""
+    """완료한 이전 턴들을 가진 새 대화. 대화 서비스(`append_turn`)로 턴마다 인용 청크 ID와 인용 사본을 심는다(권한 밖 문서의 청크도 그대로 심는다: 철회 뒤 상황이다)."""
     subject = _subject(world, username)
-    conversation = Conversation.unscoped.create(org_id=subject.org_id, user_id=subject.user_id, title=turns[0].question[:60])
-    for position, turn in enumerate(turns):
-        Turn.objects.create(
-            org_id=subject.org_id,
-            conversation=conversation,
-            position=position,
+    conversation = None
+    for turn in turns:
+        chunk_ids = resolve_chunk_ids(world, turn.cited)
+        snapshots = [citations.build_snapshot(Chunk.objects.get(pk=chunk_id), f"c{index}") for index, chunk_id in enumerate(chunk_ids, start=1)]
+        result = TurnResult(
             question=turn.question,
-            status="done",
-            result_status="answered" if turn.cited else "withheld",
-            cited_chunk_ids=resolve_chunk_ids(world, turn.cited),
+            status=TurnStatus.DONE,
+            result_status=ResultStatus.ANSWERED if chunk_ids else ResultStatus.WITHHELD,
+            cited_chunk_ids=chunk_ids,
+            citation_snapshots=snapshots,
         )
+        conversation = append_turn(subject, conversation, result).conversation
     return conversation
 
 
