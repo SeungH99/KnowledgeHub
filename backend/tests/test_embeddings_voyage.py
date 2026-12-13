@@ -416,3 +416,50 @@ def test_many_queries_are_sent_together_as_input_type_query_in_batches():
     assert [request["body"]["input_type"] for request in transport.requests] == ["query", "query"]
     assert [request["body"]["input"] for request in transport.requests] == [["질문 하나", "질문 둘"], ["질문 셋"]]
     assert result == [vector(0), vector(1), vector(2)]
+
+
+# 녹화 속도 조절(이슈 18): 429를 가려내고 공급자가 말한 이유를 오류 속성으로 남긴다. 운영 문구는 그대로다.
+
+def rejected(status, detail):
+    return status, json.dumps({"detail": detail}).encode()
+
+
+def test_a_429_keeps_the_operational_message_and_carries_the_status_and_the_provider_explanation_as_attributes():
+    transport = FakeTransport(rejected(429, "Rate limit exceeded: 3 RPM and 10K TPM for this account."))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    assert str(caught.value) == "임베딩 공급자가 HTTP 429로 거절했습니다."  # 운영 문구(작업 실패 문구와 프런트 매핑의 기준)는 바뀌지 않는다
+    assert caught.value.status_code == 429
+    assert caught.value.provider_detail == "Rate limit exceeded: 3 RPM and 10K TPM for this account."
+
+
+def test_the_provider_explanation_is_cut_to_200_characters_and_never_contains_the_key_or_headers():
+    long_text = f"한도 초과 {KEY} " + "가" * 400
+    transport = FakeTransport(rejected(429, long_text))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    detail = caught.value.provider_detail
+    assert len(detail) <= 200 and KEY not in detail and "Authorization" not in detail
+
+
+@pytest.mark.parametrize("body", [b"<html>429</html>", b"", b'{"error": 3}', b'{"detail": ["a", "b"]}'])
+def test_a_rejection_without_a_readable_text_explanation_has_no_provider_detail(body):
+    transport = FakeTransport((429, body))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    assert caught.value.status_code == 429 and caught.value.provider_detail is None
+
+
+def test_other_failures_have_no_status_code_attribute_value_other_than_their_own():
+    transport = FakeTransport((400, b'{"detail": "bad input"}'))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    assert caught.value.status_code == 400 and caught.value.provider_detail == "bad input"

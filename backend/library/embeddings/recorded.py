@@ -56,7 +56,7 @@ def _unpack(encoded, dtype, dimensions):
     return list(struct.unpack(f"<{dimensions}{DTYPES[dtype]}", raw))
 
 
-def write_file(path, *, model, entries, recorded_at, dtype="f32"):
+def write_file(path, *, model, entries, recorded_at, dtype="f32", extra=None):
     """entries는 (input_type, 글, 벡터)의 반복 가능한 값. 같은 키는 하나만 남기고 (t, h) 순으로 쓴다. 쓴 항목 수를 돌려주는 대신 경로를 돌려준다."""
     if dtype not in DTYPES:
         raise RecordedFileError(f"알 수 없는 dtype입니다: {dtype!r}")
@@ -74,6 +74,7 @@ def write_file(path, *, model, entries, recorded_at, dtype="f32"):
         "dtype": dtype,
         "count": len(rows),
         "recorded_at": recorded_at,
+        **(extra or {}),  # 부분 파일이 계획 sha256을 적는 자리(완성 파일은 비운다). 읽는 쪽은 모르는 키를 무시한다
     }
     lines = [json.dumps(header, ensure_ascii=False)]
     for (input_type, sha), vector in sorted(rows.items()):
@@ -87,9 +88,10 @@ def write_file(path, *, model, entries, recorded_at, dtype="f32"):
 class RecordedEmbedder:
     """파일에 있는 벡터만 돌려주는 임베더. `embed_documents`·`embed_query`는 `FakeEmbedder`·`VoyageEmbedder`와 같은 모양이다."""
 
-    def __init__(self, model, vectors, recorded_at=None):
+    def __init__(self, model, vectors, recorded_at=None, header=None):
         self.model_key = model
         self.recorded_at = recorded_at
+        self.header = header or {}
         self._vectors = vectors
 
     @property
@@ -114,7 +116,7 @@ class RecordedEmbedder:
         if header.get("count") != len(body):
             raise RecordedFileError(f"녹화 파일이 잘렸습니다: 머리글 count {header.get('count')}, 실제 {len(body)}.")
         vectors = {(row["t"], row["h"]): _unpack(row["v"], dtype, dimensions) for row in body}
-        return cls(header["model"], vectors, header.get("recorded_at"))
+        return cls(header["model"], vectors, header.get("recorded_at"), header)
 
     def missing(self, inputs):
         """inputs는 (input_type, 글)의 반복 가능한 값. 녹화에 없는 것만 순서대로 돌려준다."""

@@ -164,9 +164,22 @@ class VoyageEmbedder:
             self._sleep(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
         raise AssertionError("unreachable")  # pragma: no cover
 
+    def _provider_detail(self, payload):
+        """응답 본문의 `detail`(글자일 때만)을 200자 안으로 줄여 돌려준다. 키 값은 가리고 헤더는 읽지 않는다. 읽을 수 없으면 None."""
+        try:
+            detail = json.loads(payload)["detail"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        if not isinstance(detail, str) or not detail.strip():
+            return None
+        return " ".join((detail.replace(self._api_key, "[key]") if self._api_key else detail).split())[:200]
+
     def _vectors(self, status, payload, expected):
         if status != 200:
-            raise EmbeddingFailed(f"임베딩 공급자가 HTTP {status}로 거절했습니다.")
+            error = EmbeddingFailed(f"임베딩 공급자가 HTTP {status}로 거절했습니다.")
+            error.status_code = status
+            error.provider_detail = self._provider_detail(payload)
+            raise error
         try:
             rows = sorted(json.loads(payload)["data"], key=lambda row: row["index"])
             vectors = [[float(value) for value in row["embedding"]] for row in rows]
