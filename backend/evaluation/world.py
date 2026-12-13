@@ -7,6 +7,7 @@
 
 import hashlib
 import secrets
+import uuid
 from dataclasses import dataclass, field
 
 from django.contrib.auth.hashers import make_password
@@ -25,7 +26,7 @@ from library.indexing import queue
 from library.indexing.parse_runner import ParseOutput, run_parse
 from library.indexing.processor import process_job
 from library.upload_batch.services import create_upload_batch
-from organizations.management.commands.seed_demo import ORGANIZATIONS, seed_world
+from organizations.management.commands.seed_demo import ACCOUNTS, ORGANIZATIONS, seed_world
 from organizations.models import Membership, Role, User
 
 # 한빛유통에는 seed_demo의 관리자 계정이 없어 문서를 올릴 계정을 따로 둔다(비밀번호 없음, 로그인할 수 없다).
@@ -37,13 +38,19 @@ WORKER = "eval-worker"
 class World:
     organizations: dict
     departments: dict
-    users: dict
+    users: dict  # 접두 없는 계정 이름 -> User
     documents: dict = field(default_factory=dict)  # 코퍼스 키 -> Document
+    username_prefix: str = ""
+
+    def membership(self, username):
+        """계정의 멤버십(seed_demo가 정한 조직의 것. 개발 DB에는 같은 계정이 다른 조직에도 있을 수 있다)."""
+        org_key = ACCOUNTS[username][1] if username in ACCOUNTS else next(k for k, name in UPLOADERS.items() if name == username)
+        return Membership.objects.get(org=self.organizations[org_key], user=self.users[username], revoked_at__isnull=True)
 
     def scope(self, username, folder_id=None):
         from search.scope import AccessScope
 
-        membership = Membership.objects.get(user=self.users[username], revoked_at__isnull=True)
+        membership = self.membership(username)
         return AccessScope(org_id=membership.org_id, user_id=membership.user_id, folder_id=folder_id)
 
 
@@ -65,8 +72,9 @@ def _ensure_uploader(world, org_key):
     username = UPLOADERS[org_key]
     org = world.organizations[org_key]
     if username not in world.users:
+        real = f"{world.username_prefix}{username}"
         user, _ = User.objects.get_or_create(
-            username=username, defaults={"first_name": "가상 관리자", "email": f"{username}@example.test", "password": make_password(None)}
+            username=real, defaults={"first_name": "가상 관리자", "email": f"{real}@example.test", "password": make_password(None)}
         )
         Membership.objects.get_or_create(org=org, user=user, defaults={"role": Role.ADMIN})
         world.users[username] = user
@@ -131,9 +139,13 @@ def _drain(embedder, parse, max_chars):
             process_job(claim, embedder, parse=parse)
 
 
-def build_world(embedder, *, max_chars=None, parse=None, password=None):
-    """조직·계정을 만들고(이미 있으면 그대로) 코퍼스를 올린다. parse를 안 주면 프로세스 안 파서(청크 크기 max_chars)다."""
-    _, organizations, departments, users = seed_world(password or secrets.token_urlsafe(16))
-    built = World(dict(organizations), dict(departments), dict(users))
-    assert set(ORGANIZATIONS) <= set(built.organizations)
+def build_world(embedder, *, max_chars=None, parse=None, password=None, isolated=True):
+    """조직·계정을 만들고(이미 있으면 그대로) 코퍼스를 올린다. parse를 안 주면 프로세스 안 파서(청크 크기 max_chars)다.
+
+    isolated(기본)는 무작위 조직 ID와 `eval-` 계정 접두로 개발 DB의 다른 데이터와 섞이지 않는 세계를 만든다(평가 도구와 시험). 시드 명령은 isolated=False로 시연 조직에 올린다.
+    """
+    prefix = "eval-" if isolated else ""
+    organizations = {key: (uuid.uuid4(), name) for key, (_, name) in ORGANIZATIONS.items()} if isolated else None
+    _, orgs, departments, users = seed_world(password or secrets.token_urlsafe(16), organizations=organizations, username_prefix=prefix)
+    built = World(dict(orgs), dict(departments), dict(users), username_prefix=prefix)
     return load_documents(built, embedder, parse=parse or in_process_parse(max_chars), max_chars=max_chars)

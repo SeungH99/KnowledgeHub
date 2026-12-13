@@ -43,14 +43,16 @@ ACCOUNTS = {
 
 
 @transaction.atomic
-def seed_world(password):
+def seed_world(password, *, organizations=None, username_prefix=""):
     """가상 조직·부서·계정을 get_or_create로 만든다(이미 있는 행은 바꾸지 않는다). (만든 행 수, 조직, 부서, 사용자) 딕셔너리를 돌려준다.
 
     `seed_demo` 명령과 평가 도구(evaluation)가 같은 세계를 쓰려고 함수로 뺐다. 체험(DEMO) 계정은 비밀번호가 없고, 나머지는 password를 해시해 쓴다.
+    평가 도구는 개발 DB의 데이터와 섞이지 않게 `organizations`(키 -> (조직 ID, 이름))와 `username_prefix`를 바꿔 따로 만든다. 돌려주는 사용자 딕셔너리의 키는 접두 없는 계정 이름이다.
     """
     created = 0
+    specs = organizations or ORGANIZATIONS
     organizations = {}
-    for key, (org_id, name) in ORGANIZATIONS.items():
+    for key, (org_id, name) in specs.items():
         organizations[key], was_created = Organization.objects.get_or_create(pk=org_id, defaults={"name": name})
         created += was_created
     departments = {}
@@ -64,10 +66,10 @@ def seed_world(password):
         org = organizations[org_key]
         demo = role == Role.DEMO
         users[username], was_created = User.objects.get_or_create(
-            username=username,
+            username=f"{username_prefix}{username}",
             defaults={
                 "first_name": display_name,
-                "email": f"{username}@example.test",
+                "email": f"{username_prefix}{username}@example.test",
                 "password": make_password(None) if demo else make_password(password),
             },
         )

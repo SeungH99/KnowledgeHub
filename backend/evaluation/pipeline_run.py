@@ -1,0 +1,144 @@
+"""평가용 질의 실행(이슈 18). 실제 질의 파이프라인(`answers.service`의 `start_query`·`process_query`)을 한 스레드에서 돌려 모델 입력과 결과를 잡는다.
+
+이전 턴(후속 질문의 맥락)은 저장 턴으로 심는다: 완료한 턴과 그 턴이 인용한 청크 ID. 인용 청크는 평가셋의 (문서, 문단 글자)로 활성 색인에서 찾는다. 모델 입력은 공급자
+(`FakeProvider`의 `requests`, 또는 진짜 공급자를 감싼 기록 공급자)가 받은 `GenerationRequest`다. 평가 도구와 시험이 같은 코드를 쓴다.
+"""
+
+import json
+from contextlib import nullcontext
+from dataclasses import dataclass, field
+from unittest import mock
+
+from answers.service import process_query, start_query
+from conversations.models import Conversation, Turn
+from conversations.subject import Subject
+from evaluation.dataset import squash
+from library.documents.models import ChunkBlock
+from library.documents.services import reindex_document
+from library.indexing import queue
+from library.indexing.processor import process_job
+
+CLIENT_IP = "10.0.0.1"
+
+
+@dataclass
+class CaseRun:
+    question: str
+    job: object
+    events: list
+    provider: object
+    requests: list = field(default_factory=list)  # 이 질문 동안 공급자가 받은 요청(없으면 호출 0회)
+
+    @property
+    def request(self):
+        return self.requests[0] if self.requests else None
+
+    @property
+    def result(self):
+        return self.events[-1][1]
+
+    @property
+    def status(self):
+        return self.result.get("status") if self.events[-1][0] == "result" else "error"
+
+    @property
+    def reason(self):
+        return self.result.get("reason")
+
+
+def _subject(world, username):
+    membership = world.membership(username)
+    return Subject(membership.org_id, membership.user_id, None)
+
+
+def resolve_chunk_ids(world, evidence_list):
+    """증거 목록의 청크 ID(각 문서의 활성 색인에서 문단 글자를 품은 청크). 권한은 보지 않는다(저장 턴을 심을 때만 쓴다)."""
+    found = []
+    for evidence in evidence_list:
+        document = world.documents[evidence.doc]
+        blocks = ChunkBlock.objects.filter(chunk__document=document, chunk__index_job_id=document.active_index_job_id)
+        match = next((b.chunk_id for b in blocks.order_by("chunk__ordinal", "block_index") if evidence.matches_block(b.text)), None)
+        if match is None:
+            raise LookupError(f"활성 색인에서 근거 문단을 찾지 못했습니다: {evidence.doc}")
+        if match not in found:
+            found.append(match)
+    return found
+
+
+def chunks_hold(chunk_ids, evidence_list):
+    """chunk_ids의 청크들이 증거 목록의 문단을 모두 품었는가."""
+    texts = [b.text for b in ChunkBlock.objects.filter(chunk_id__in=list(chunk_ids))]
+    return all(any(evidence.matches_block(text) for text in texts) for evidence in evidence_list)
+
+
+def seed_history(world, username, turns):
+    """완료한 이전 턴들을 가진 새 대화. 턴마다 인용 청크 ID를 심는다(권한 밖 문서의 청크도 그대로 심는다: 철회 뒤 상황이다)."""
+    subject = _subject(world, username)
+    conversation = Conversation.unscoped.create(org_id=subject.org_id, user_id=subject.user_id, title=turns[0].question[:60])
+    for position, turn in enumerate(turns):
+        Turn.objects.create(
+            org_id=subject.org_id,
+            conversation=conversation,
+            position=position,
+            question=turn.question,
+            status="done",
+            result_status="answered" if turn.cited else "withheld",
+            cited_chunk_ids=resolve_chunk_ids(world, turn.cited),
+        )
+    return conversation
+
+
+def run_question(world, username, question, provider, *, conversation=None, embedder=None, request_id="eval"):
+    """질문 하나를 끝까지 돌린다. embedder를 주면 질의 임베딩이 그 임베더를 쓴다(녹화 재생)."""
+    subject = _subject(world, username)
+    patch = mock.patch("search.hybrid.get_embedder", lambda: embedder) if embedder is not None else nullcontext()
+    before = len(getattr(provider, "requests", []))
+    with patch:
+        job = start_query(
+            subject, question=question, conversation=conversation, scope_folder_id=None, client_ip=CLIENT_IP, request_id=request_id
+        )
+        events = []
+        process_query(job, lambda name, data: events.append((name, data)), provider=provider)
+    return CaseRun(question, job, events, provider, list(getattr(provider, "requests", []))[before:])
+
+
+def dump(run):
+    """모델 입력 전체와 결과·이벤트의 모든 필드를 하나의 글로. 누출 검사의 대상이다."""
+    parts = []
+    for request in run.requests:
+        parts.append(
+            json.dumps(
+                {
+                    "system": request.system,
+                    "prior_questions": request.prior_questions,
+                    "question": request.question,
+                    "results": [{"source": r.source, "title": r.title, "paragraphs": r.paragraphs} for r in request.results],
+                },
+                ensure_ascii=False,
+            )
+        )
+    parts.append(json.dumps(run.events, ensure_ascii=False, default=str))
+    return "\n".join(parts)
+
+
+def leaks(run, forbidden):
+    """모델 입력과 응답 어디에든 나오는 금지 문자열."""
+    text = dump(run)
+    return [item for item in forbidden if item in text]
+
+
+def reindex(world, doc_keys, embedder, *, parse=None):
+    """문서를 다시 색인한다(청크 ID가 바뀐다). 대기 중인 작업을 모두 처리한다."""
+    from evaluation.world import WORKER, _ensure_uploader, in_process_parse
+
+    for key in doc_keys:
+        document = world.documents[key]
+        org_key = next(k for k, org in world.organizations.items() if org.id == document.org_id)
+        reindex_document(_ensure_uploader(world, org_key), document.id)
+    while (claim := queue.claim_next(WORKER)) is not None:
+        process_job(claim, embedder, parse=parse or in_process_parse())
+    for key in doc_keys:
+        world.documents[key].refresh_from_db()
+
+
+__all__ = ["CaseRun", "chunks_hold", "dump", "leaks", "reindex", "resolve_chunk_ids", "run_question", "seed_history", "squash"]
