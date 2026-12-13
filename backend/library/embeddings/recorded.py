@@ -87,8 +87,9 @@ def write_file(path, *, model, entries, recorded_at, dtype="f32"):
 class RecordedEmbedder:
     """파일에 있는 벡터만 돌려주는 임베더. `embed_documents`·`embed_query`는 `FakeEmbedder`·`VoyageEmbedder`와 같은 모양이다."""
 
-    def __init__(self, model, vectors):
+    def __init__(self, model, vectors, recorded_at=None):
         self.model_key = model
+        self.recorded_at = recorded_at
         self._vectors = vectors
 
     @property
@@ -113,7 +114,7 @@ class RecordedEmbedder:
         if header.get("count") != len(body):
             raise RecordedFileError(f"녹화 파일이 잘렸습니다: 머리글 count {header.get('count')}, 실제 {len(body)}.")
         vectors = {(row["t"], row["h"]): _unpack(row["v"], dtype, dimensions) for row in body}
-        return cls(header["model"], vectors)
+        return cls(header["model"], vectors, header.get("recorded_at"))
 
     def missing(self, inputs):
         """inputs는 (input_type, 글)의 반복 가능한 값. 녹화에 없는 것만 순서대로 돌려준다."""

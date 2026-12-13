@@ -77,6 +77,11 @@ def pdf_pages(key):
     return all_pdf_sources()[key]
 
 
+def core_keys():
+    """손으로 쓴 핵심 문서의 키(평가셋의 모든 정답과 권한 밖 문서가 여기 있다). 방해 문서를 뺀 가벼운 세계가 필요한 시험이 쓴다."""
+    return {d["key"] for d in _manifest()["documents"]}
+
+
 def by_key():
     return {document.key: document for document in documents()}
 

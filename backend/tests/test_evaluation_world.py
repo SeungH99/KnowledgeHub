@@ -4,7 +4,7 @@ import pytest
 from django.db.models import Count
 
 from evaluation import corpus, world
-from tests.evaluation_helpers import module_world, world as shared_world  # noqa: F401
+from tests.evaluation_helpers import full_world, module_full_world  # noqa: F401
 from library.documents.models import Chunk, ChunkBlock, ChunkEmbedding, Document, DocumentVersion, IndexJob
 from library.embeddings.fake import FakeEmbedder
 from search.api import allowed_documents
@@ -14,8 +14,8 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def loaded(shared_world):
-    return shared_world
+def loaded(full_world):
+    return full_world
 
 
 def test_every_corpus_document_ends_ready_with_an_active_index_and_chunks_with_embeddings(loaded):
@@ -77,3 +77,35 @@ def test_the_pdfs_are_indexed_per_page_and_the_text_files_by_line_locators(loade
     txt = loaded.documents["meeting-room"]
     first = ChunkBlock.objects.filter(chunk__document=txt).order_by("chunk__ordinal", "block_index").first()
     assert first.locator["kind"] == "line"
+
+
+def test_the_planner_statistics_are_refreshed_after_loading_so_searches_stay_fast(loaded):
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT reltuples FROM pg_class WHERE relname IN ('library_chunk', 'library_chunkembedding')")
+        counts = [row[0] for row in cursor.fetchall()]
+
+    assert counts and all(count >= Chunk.objects.count() * 0.9 for count in counts)  # 방금 쓴 청크 수가 통계에 반영돼 있다(없으면 -1이나 0이다)
+
+
+def test_a_failed_index_job_is_reported_instead_of_leaving_a_half_loaded_corpus():
+    from library.indexing.parse_runner import ParseFailed
+
+    def failing(format_name, path, *, heartbeat=None):
+        raise ParseFailed("PDF_CORRUPTED", "REPLACE_FILE", "시험용 실패")
+
+    with pytest.raises(world.IndexingFailed, match="PDF_CORRUPTED"):
+        world.build_world(FakeEmbedder(), parse=failing)
+
+
+def test_documents_another_worker_is_still_indexing_are_awaited_until_the_timeout(monkeypatch):
+    from library.indexing import queue
+
+    monkeypatch.setattr(queue, "claim_next", lambda owner: None)  # 이 프로세스는 아무것도 못 가져가고, 다른 워커가 처리 중인 상황
+    sleeps = []
+
+    with pytest.raises(world.IndexingTimeout):
+        world.build_world(FakeEmbedder(), wait_seconds=3, sleep=lambda seconds: sleeps.append(seconds))
+
+    assert sleeps and sum(sleeps) >= 3

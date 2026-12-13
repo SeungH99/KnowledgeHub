@@ -173,3 +173,9 @@ def test_missing_keys_can_be_listed_before_running(tmp_path):
     missing = embedder.missing([("document", "가"), ("document", "나"), ("query", "가")])
 
     assert missing == [("document", "나"), ("query", "가")]
+
+
+def test_the_loaded_embedder_knows_when_the_file_was_recorded(tmp_path):
+    path = write(tmp_path / "v.jsonl.gz", [("document", "가", unit(1))])
+
+    assert recorded.RecordedEmbedder.load(path).recorded_at == "2026-12-13T00:00:00Z"

@@ -6,18 +6,19 @@
 """
 
 import hashlib
+import time
 import uuid
 from pathlib import Path
 from dataclasses import dataclass, field
 
 from django.contrib.auth.hashers import make_password
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.test.utils import override_settings
 
 from evaluation import corpus
 from library.documents import services, storage
-from library.documents.models import Document, DocumentVersion
+from library.documents.models import Document, DocumentVersion, IndexJob, JobStatus
 from library.folders.authority import AdminAuthority
 from library.folders.models import Folder
 from library.folders.scope import Scope
@@ -27,7 +28,7 @@ from library.indexing.parse_runner import ParseOutput, run_parse
 from library.indexing.processor import process_job
 from library.upload_batch.services import create_upload_batch
 from organizations.management.commands.seed_demo import ACCOUNTS, ORGANIZATIONS, seed_world
-from organizations.models import Membership, Role, User
+from organizations.models import Department, Membership, Organization, Role, User
 
 # 한빛유통에는 seed_demo의 관리자 계정이 없어 문서를 올릴 계정을 따로 둔다(비밀번호 없음, 로그인할 수 없다).
 UPLOADERS = {"saebom": "admin-all", "hanbit": "seed-hanbit-admin"}
@@ -100,9 +101,48 @@ def _upload(authority, file_format, path, content):
     return storage.store(authority.org_id, SimpleUploadedFile(path.rsplit("/", 1)[-1], content))
 
 
-def load_documents(world, embedder, *, parse=run_parse, max_chars=None):
-    """코퍼스 문서를 올리고 대기 중인 색인 작업을 모두 처리한다. world.documents를 채운다. max_chars는 이 처리 동안 설정 CHUNK_MAX_CHARS를 바꾼다(작업에 규격이 기록된다)."""
+def existing_world():
+    """`seed_demo`가 만든 시연 조직·부서·계정을 읽는다(시드 명령용). 조직이 없으면 LookupError."""
+    organizations = {}
+    for key, (org_id, _) in ORGANIZATIONS.items():
+        organizations[key] = Organization.objects.filter(pk=org_id).first()
+        if organizations[key] is None:
+            raise LookupError(key)
+    departments = {(key, d.name): d for key, org in organizations.items() for d in Department.objects.filter(org=org)}
+    users = {username: User.objects.get(username=username) for username in ACCOUNTS}
+    return World(organizations, departments, users)
+
+
+class IndexingFailed(Exception):
+    """색인 작업이 실패해 코퍼스가 일부만 올라갔다. 메시지에 실패 코드와 문서 이름을 담는다."""
+
+
+class IndexingTimeout(Exception):
+    """다른 워커가 처리 중인 색인 작업이 제한 시간 안에 끝나지 않았다."""
+
+
+def _await_indexed(documents, embedder, parse, max_chars, wait_seconds, sleep):
+    """올린 문서의 색인 작업이 모두 끝날 때까지 기다린다. 이 프로세스가 가져갈 수 있는 작업은 처리하고, 다른 워커가 쥔 작업은 끝나기를 기다린다. 실패한 작업이 있으면 IndexingFailed다."""
+    waited = 0
+    while True:
+        jobs = IndexJob.objects.filter(document_id__in=[d.pk for d in documents])
+        failed = list(jobs.filter(status=JobStatus.FAILED).values_list("failure_code", "document__title"))
+        if failed:
+            raise IndexingFailed("; ".join(f"{code}: {title}" for code, title in failed))
+        if not jobs.filter(status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).exists():
+            return
+        if waited >= wait_seconds:
+            raise IndexingTimeout(f"색인 작업 {jobs.filter(status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).count()}개가 {wait_seconds}초 안에 끝나지 않았습니다.")
+        sleep(1)
+        waited += 1
+        _drain(embedder, parse, max_chars)
+
+
+def load_documents(world, embedder, *, parse=run_parse, max_chars=None, keys=None, wait_seconds=0, sleep=time.sleep):
+    """코퍼스 문서(keys가 있으면 그 키만)를 올리고 대기 중인 색인 작업을 모두 처리한다. world.documents를 채운다. max_chars는 이 처리 동안 설정 CHUNK_MAX_CHARS를 바꾼다(작업에 규격이 기록된다)."""
     for entry in corpus.documents():
+        if keys is not None and entry.key not in keys:
+            continue
         org = world.organizations[entry.org]
         authority = _ensure_uploader(world, entry.org)
         content = entry.path_on_disk.read_bytes()
@@ -128,9 +168,21 @@ def load_documents(world, embedder, *, parse=run_parse, max_chars=None):
             services.attach_file(authority, document.id, stored, entry.format)
         world.documents[entry.key] = document
     _drain(embedder, parse, max_chars)
+    _await_indexed(list(world.documents.values()), embedder, parse, max_chars, wait_seconds, sleep)
+    _analyze()
     for key, document in world.documents.items():
         world.documents[key] = Document.objects.get(pk=document.pk)
     return world
+
+
+def _analyze():
+    """방금 쓴 행의 플래너 통계를 갱신한다. 하지 않으면 새로 채운 테이블에서 검색 한 번이 0.3초 이상 걸린다(갱신하면 12배 빠르다).
+
+    library_chunkblock은 일부러 뺀다: 통계가 있으면 재색인의 `DELETE ... WHERE (chunk_id, block_index) IN (서브쿼리)`가 중첩 루프를 골라 9초씩 걸렸다(검색은 이 표를 SQL로 부르지 않는다).
+    """
+    with connection.cursor() as cursor:
+        for table in ("library_chunk", "library_chunkembedding", "library_document", "library_documentdepartment", "library_folder"):
+            cursor.execute(f"ANALYZE {table}")
 
 
 def _drain(embedder, parse, max_chars):
@@ -143,7 +195,7 @@ def _drain(embedder, parse, max_chars):
             process_job(claim, embedder, parse=parse)
 
 
-def build_world(embedder, *, max_chars=None, parse=None, password=None, isolated=True):
+def build_world(embedder, *, max_chars=None, parse=None, password=None, isolated=True, wait_seconds=0, sleep=time.sleep, keys=None):
     """조직·계정을 만들고(이미 있으면 그대로) 코퍼스를 올린다. parse를 안 주면 프로세스 안 파서(청크 크기 max_chars)다.
 
     isolated(기본)는 무작위 조직 ID와 `eval-` 계정 접두로 개발 DB의 다른 데이터와 섞이지 않는 세계를 만든다(평가 도구와 시험). 시드 명령은 isolated=False로 시연 조직에 올린다.
@@ -153,4 +205,4 @@ def build_world(embedder, *, max_chars=None, parse=None, password=None, isolated
     # 평가 세계의 계정은 로그인하지 않으므로 비밀번호를 해시하지 않는다(password=None은 쓸 수 없는 비밀번호).
     _, orgs, departments, users = seed_world(password, organizations=organizations, username_prefix=prefix)
     built = World(dict(orgs), dict(departments), dict(users), username_prefix=prefix)
-    return load_documents(built, embedder, parse=parse or in_process_parse(max_chars), max_chars=max_chars)
+    return load_documents(built, embedder, parse=parse or in_process_parse(max_chars), max_chars=max_chars, wait_seconds=wait_seconds, sleep=sleep, keys=keys)
