@@ -165,14 +165,36 @@ class VoyageEmbedder:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _provider_detail(self, payload):
-        """응답 본문의 `detail`(글자일 때만)을 200자 안으로 줄여 돌려준다. 키 값은 가리고 헤더는 읽지 않는다. 읽을 수 없으면 None."""
+        """오류 본문에서 사람이 읽을 설명을 200자 안으로 돌려준다. 키 값은 `[key]`로 가리고 헤더는 읽지 않는다.
+
+        공급자(MongoDB Atlas 엔드포인트)의 오류 본문 모양을 확인하지 못해, 알려진 모양을 차례로 찾고 없으면 본문 전체를 쓴다:
+        `detail`(글자), `message`(글자), `error`(글자 또는 그 안의 `message`), 그다음 본문 전체(JSON이 아니어도).
+        본문이 비어 있으면 None.
+        """
+        text = payload.decode("utf-8", errors="replace") if isinstance(payload, (bytes, bytearray)) else str(payload)
+        found = self._explanation_in(text)
+        if found is None:
+            found = text
+        if self._api_key:
+            found = found.replace(self._api_key, "[key]")
+        found = " ".join(found.split())[:200]
+        return found or None
+
+    @staticmethod
+    def _explanation_in(text):
         try:
-            detail = json.loads(payload)["detail"]
-        except (ValueError, KeyError, TypeError):
+            body = json.loads(text)
+        except ValueError:
             return None
-        if not isinstance(detail, str) or not detail.strip():
+        if not isinstance(body, dict):
             return None
-        return " ".join((detail.replace(self._api_key, "[key]") if self._api_key else detail).split())[:200]
+        candidates = [body.get("detail"), body.get("message")]
+        error = body.get("error")
+        candidates.append(error.get("message") if isinstance(error, dict) else error)
+        for candidate in candidates:
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate
+        return None
 
     def _vectors(self, status, payload, expected):
         if status != 200:

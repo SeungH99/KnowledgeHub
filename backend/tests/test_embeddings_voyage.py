@@ -446,14 +446,57 @@ def test_the_provider_explanation_is_cut_to_200_characters_and_never_contains_th
     assert len(detail) <= 200 and KEY not in detail and "Authorization" not in detail
 
 
-@pytest.mark.parametrize("body", [b"<html>429</html>", b"", b'{"error": 3}', b'{"detail": ["a", "b"]}'])
-def test_a_rejection_without_a_readable_text_explanation_has_no_provider_detail(body):
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (json.dumps({"error": {"message": "Too many tokens per minute"}}).encode(), "Too many tokens per minute"),
+        (json.dumps({"message": "Slow down"}).encode(), "Slow down"),
+        (json.dumps({"error": "rate_limited"}).encode(), "rate_limited"),
+        (json.dumps({"detail": "first", "message": "second", "error": "third"}).encode(), "first"),  # 순서: detail, message, error
+        (json.dumps({"message": "second", "error": {"message": "third"}}).encode(), "second"),
+        (json.dumps({"detail": ["a"], "error": {"message": "from error"}}).encode(), "from error"),  # detail이 글자가 아니면 다음 키
+        ("Too  Many\nRequests (분당 상한)".encode(), "Too Many Requests (분당 상한)"),  # JSON이 아니면 본문 전체를 공백 정리
+        (b"<html>429</html>", "<html>429</html>"),
+        (b'{"error": 3}', '{"error": 3}'),  # 쓸 글자가 하나도 없으면 본문 전체
+        (b'{"detail": ["a", "b"]}', '{"detail": ["a", "b"]}'),
+    ],
+)
+def test_the_provider_explanation_is_found_in_the_usual_error_shapes_or_else_the_whole_body(body, expected):
     transport = FakeTransport((429, body))
 
     with pytest.raises(EmbeddingFailed) as caught:
         make(transport, max_retries=0).embed_documents(["가"])
 
-    assert caught.value.status_code == 429 and caught.value.provider_detail is None
+    assert caught.value.status_code == 429 and caught.value.provider_detail == expected
+
+
+def test_an_empty_body_has_no_provider_detail():
+    transport = FakeTransport((429, b"  \n"))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    assert caught.value.provider_detail is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps({"message": f"bad key {KEY} given"}).encode(),
+        json.dumps({"error": {"message": f"bad key {KEY}"}}).encode(),
+        f"plain text with {KEY} inside".encode(),
+        json.dumps({"detail": ["x"], "echo": KEY}).encode(),
+        ("x" * 190 + KEY).encode(),  # 키가 200자 경계에 걸쳐도 일부가 새지 않는다
+    ],
+)
+def test_the_key_is_hidden_in_every_shape_and_the_text_is_cut_to_200_characters(body):
+    transport = FakeTransport((429, body + b" " + "가".encode() * 300))
+
+    with pytest.raises(EmbeddingFailed) as caught:
+        make(transport, max_retries=0).embed_documents(["가"])
+
+    detail = caught.value.provider_detail
+    assert KEY not in detail and len(detail) <= 200
 
 
 def test_other_failures_have_no_status_code_attribute_value_other_than_their_own():
