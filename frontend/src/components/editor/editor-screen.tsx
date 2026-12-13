@@ -152,7 +152,7 @@ function AdminEditor({ documentId }: { documentId: string }) {
   const label = editorCopy.editorLabel(detail.title);
   const sourcePane = (
     <section aria-label={editorCopy.sourceHeading} hidden={!wide && tab !== "source"} className="flex min-h-0 min-w-0 flex-1 flex-col gap-space-xs">
-      <h2 className="m-0 font-head text-label text-text">{editorCopy.sourceHeading}</h2>
+      <h2 className={cn("m-0 font-head text-label text-text", !wide && "sr-only")}>{editorCopy.sourceHeading}</h2>
       <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border-control bg-surface">
         <CodeEditor value={model.initial.text} docKey={model.initial.key} shape={model.shape} readOnly={readOnly} label={label} onChange={model.onChange} autoFocus />
       </div>
@@ -161,7 +161,7 @@ function AdminEditor({ documentId }: { documentId: string }) {
   const previewPane = (
     <section aria-label={editorCopy.previewHeading} hidden={!wide && tab !== "preview"} className="flex min-h-0 min-w-0 flex-1 flex-col gap-space-xs">
       <div className="flex flex-wrap items-baseline gap-space-md">
-        <h2 className="m-0 font-head text-label text-text">{editorCopy.previewHeading}</h2>
+        <h2 className={cn("m-0 font-head text-label text-text", !wide && "sr-only")}>{editorCopy.previewHeading}</h2>
         <span className="text-caption text-text-muted">{editorCopy.previewNote}</span>
       </div>
       <div className="min-h-0 flex-1">
@@ -192,29 +192,34 @@ function AdminEditor({ documentId }: { documentId: string }) {
             </>
           ) : null}
         </div>
-        <div className="ml-auto flex items-center gap-space-sm">
-          <Button variant="secondary" onClick={() => void model.close()}>
-            <Icon name="x" />
-            {editorCopy.close}
-          </Button>
-          {editing ? (
-            <Button ref={saveButton} busy={model.saving} onClick={() => void model.save()}>
-              {model.saving ? editorCopy.saving : editorCopy.save}
-            </Button>
+        <div className="ml-auto flex max-w-full flex-col items-end gap-space-sm">
+          {/* 저장·임시 저장 거절 알림은 저장 단추 바로 위다(SB-KH-S09-1440-states ③). 입력은 그대로 남는다. */}
+          {alertLines ? (
+            <InlineAlert variant="danger" title={alertLines[0]} className="w-full min-w-72 max-w-md">
+              {alertLines[1]}
+            </InlineAlert>
           ) : null}
+          <div className="flex items-center gap-space-sm">
+            <Button variant="secondary" onClick={() => void model.close()}>
+              <Icon name="x" />
+              {editorCopy.close}
+            </Button>
+            {editing ? (
+              <Button ref={saveButton} busy={model.saving} onClick={() => void model.save()}>
+                {model.saving ? editorCopy.saving : editorCopy.save}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
 
-      {alertLines ? (
-        <InlineAlert variant="danger" title={alertLines[0]} className="max-w-prose">
-          {alertLines[1]}
-        </InlineAlert>
-      ) : null}
       {showNotice ? (
         <InlineAlert variant="info" title={model.notice!} className="max-w-prose" />
       ) : null}
       {model.savedVersion !== null ? (
-        <InlineAlert variant="success" title={editorCopy.saved(model.savedVersion)} className="max-w-prose" />
+        <InlineAlert variant="success" title={editorCopy.saved(model.savedVersion)[0]} className="max-w-prose">
+          {editorCopy.saved(model.savedVersion)[1]}
+        </InlineAlert>
       ) : null}
       {lockBand ? (
         <div role="status" className="flex flex-wrap items-center gap-space-md rounded-md bg-info-bg px-3.5 py-3 text-info-text">

@@ -45,7 +45,7 @@ export const editorCopy = {
   narrowView: "열람 화면에서 보기", // 가안
 
   // 저장 완료(DR39)와 저장·임시 저장 거절
-  saved: (version: number) => `새 버전 v${version}를 저장했습니다. 색인이 끝나면 검색에 쓰입니다.`,
+  saved: (version: number) => [`새 버전 v${version}를 저장했습니다.`, "색인이 끝나면 검색에 쓰입니다."] as const, // 두 줄로 나눠 그린다(SB). 읽을 때는 한 문장이다
   tooLarge: "문서가 너무 커서 저장하지 못했습니다. 내용을 나누어 저장해 주세요.", // 세부 확정 25
   schemaViolation: ["저장할 수 없는 내용이 들어 있어 저장하지 못했습니다.", "운영자에게 문의해 주세요."], // (2026-12-13 확정)
   saveFailed: "새 버전을 저장하지 못했습니다.", // 둘째 줄은 retryHint (2026-12-13 확정)

@@ -26,6 +26,8 @@ export function ExplorerFrame({ children, editor = false, ...shell }: FrameProps
   const hasRail = useMediaQuery("(min-width: 768px)");
   const wide = useMediaQuery("(min-width: 1280px)");
   const [collapsed, setCollapsed] = useState(editor);
+  // 목록과 편집기는 같은 틀을 이어 쓰므로(주소만 바뀐다) 편집기로 들어가면 접고 목록으로 돌아오면 펼친다.
+  useEffect(() => setCollapsed(editor), [editor]);
   const [drawer, setDrawer] = useState(false);
   // 서랍 안 트리는 처음 열 때 그린다(닫힌 서랍은 퇴장 애니메이션을 위해 남겨 두지만 트리가 둘 있을 이유는 없다).
   const [drawerUsed, setDrawerUsed] = useState(false);

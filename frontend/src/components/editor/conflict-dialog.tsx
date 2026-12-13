@@ -31,11 +31,11 @@ export function ConflictDialog({ conflict, onConvert, onKeep, onViewPrevious }: 
           </InlineAlert>
         ) : null}
         <div className="flex flex-col gap-space-sm">
-          <Button busy={conflict?.busy} onClick={onConvert}>
-            {copy.copyAndOpen}
-          </Button>
           <Button variant="secondary" onClick={onKeep} disabled={conflict?.busy}>
             {copy.keepViewing}
+          </Button>
+          <Button busy={conflict?.busy} onClick={onConvert}>
+            {copy.copyAndOpen}
           </Button>
         </div>
       </div>

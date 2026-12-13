@@ -117,4 +117,25 @@ describe("the tree inside the editor frame", () => {
     await user.keyboard("{Enter}");
     expect(push).toHaveBeenCalledWith(`/o/${ORG}/documents?folder=sales`);
   });
+
+  it("folds when the same frame goes from the explorer to the editor (same shell, route change) and opens again on the way back", async () => {
+    server.install();
+    const org: Organization = { id: ORG, name: "새봄유통", role: "ADMIN", admin_scope: "ORG_ALL" };
+    const session: Session = { user_id: "7", user: { display_name: "김서연" }, organizations: [org] };
+    const frame = (editor: boolean) => (
+      <OrgContext.Provider value={{ org, session }}>
+        <ExplorerProvider editor={editor}>
+          <ExplorerFrame session={session} org={org} editor={editor} onSignOut={async () => undefined} onSwitchDemo={async () => undefined}>
+            <p>본문</p>
+          </ExplorerFrame>
+        </ExplorerProvider>
+      </OrgContext.Provider>
+    );
+    const view = render(frame(false));
+    await screen.findByRole("tree");
+    view.rerender(frame(true));
+    await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+    view.rerender(frame(false));
+    await screen.findByRole("tree");
+  });
 });

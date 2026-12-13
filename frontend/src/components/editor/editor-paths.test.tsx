@@ -76,7 +76,10 @@ describe("path 1: the autosave fails", () => {
     await open();
     type("x".repeat(2 * 1024 * 1024 + 1));
     await settle(2000);
-    expect(screen.getByText("문서가 너무 커서 저장하지 못했습니다. 내용을 나누어 저장해 주세요.")).toBeTruthy();
+    const alert = screen.getByText("문서가 너무 커서 저장하지 못했습니다. 내용을 나누어 저장해 주세요.").closest("[role=alert]") as HTMLElement;
+    // 알림은 저장 단추 바로 위, 같은 오른쪽 칸에 있다(SB-KH-S09-1440-states ③).
+    expect(alert.compareDocumentPosition(saveButton()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(alert.parentElement).toBe(saveButton()!.parentElement!.parentElement);
     expect(status().textContent).toContain("임시 저장 실패");
     expect(text().length).toBeGreaterThan(2 * 1024 * 1024);
   });
@@ -187,8 +190,9 @@ describe("path 3: another version was saved first (conflict)", () => {
     const dialog = screen.getByRole("alertdialog", { name: "다른 버전이 먼저 저장되었습니다" });
     expect(within(dialog).getByText("내 내용은 임시 저장으로 남아 있습니다.")).toBeTruthy();
     const buttons = within(dialog).getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["내 내용 복사하고 최신 버전 열기", "내 내용 계속 보기"]);
-    expect(buttons[0].className).toContain("bg-primary");
+    // 세로로 쌓은 순서는 화면설계서(SB-KH-S09-1440-states ④)대로 [계속 보기] 위, primary 아래다.
+    expect(buttons.map((button) => button.textContent)).toEqual(["내 내용 계속 보기", "내 내용 복사하고 최신 버전 열기"]);
+    expect(buttons[1].className).toContain("bg-primary");
     expect(buttons[0].parentElement?.className).toContain("flex-col");
     expect(within(dialog).queryByText("이전 충돌 사본을 이번 내용으로 바꿉니다.")).toBeNull();
   });
@@ -321,7 +325,8 @@ describe("a document that was never saved (DR38, DR53)", () => {
     expect(saves).toHaveLength(1);
     expect((saves[0].body as { scope: unknown }).scope).toEqual({ visibility: "ORG", department_ids: [] });
     expect(server.editing.doc("n1").versions[0].content).toBe("# 새 글");
-    expect(screen.getByText("새 버전 v1를 저장했습니다. 색인이 끝나면 검색에 쓰입니다.")).toBeTruthy();
+    expect(screen.getByText("새 버전 v1를 저장했습니다.")).toBeTruthy();
+    expect(screen.getByText("색인이 끝나면 검색에 쓰입니다.")).toBeTruthy();
     // 두 번째 저장부터는 묻지 않는다
     type(" 더");
     fireEvent.click(screen.getByRole("button", { name: "저장해 새 버전 만들기" }));

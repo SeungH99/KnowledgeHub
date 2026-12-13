@@ -150,8 +150,9 @@ describe("saving a new version", () => {
     const order = server.requests.filter((item) => item.path.includes("/draft/") || item.path.includes("/save/")).map((item) => item.method);
     expect(order).toEqual(["PUT", "POST"]);
     expect(server.editing.doc("m1").versions[3].content).toBe(BOM + MD_BODY + "끝");
-    const band = screen.getByText("새 버전 v4를 저장했습니다. 색인이 끝나면 검색에 쓰입니다.");
-    expect(band.closest("[role=status]")).toBeTruthy();
+    const band = screen.getByText("새 버전 v4를 저장했습니다.").closest("[role=status]") as HTMLElement;
+    expect(band).toBeTruthy();
+    expect(within(band).getByText("색인이 끝나면 검색에 쓰입니다.")).toBeTruthy();
     await settle(5000);
     expect(screen.getByText("새 버전: v4 · 대기")).toBeTruthy();
   });
