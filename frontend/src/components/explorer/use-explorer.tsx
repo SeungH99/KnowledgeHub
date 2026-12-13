@@ -20,6 +20,7 @@ import {
   type FormatItem,
 } from "@/lib/api/library";
 import { findFolderChain } from "@/lib/api/folder-path";
+import { runLeaveGuard } from "@/lib/leave-guard";
 import { askInFolderPath, documentsPath, editPath } from "@/lib/routes";
 import { copy } from "./copy";
 import { emptyStore, folderStoreReducer, type FolderStore } from "./folder-store";
@@ -317,7 +318,10 @@ export function ExplorerProvider({ children, editor = false }: { children: React
   const openFolder = useCallback(
     (id: string) => {
       if (editor) {
-        router.push(`${documentsPath(orgId)}?folder=${id}`);
+        // 편집기의 트리: 저장되지 않은 변경이 있으면 편집기가 먼저 임시 저장을 비우고 안 되면 묻는다(링크와 같은 규칙).
+        const href = `${documentsPath(orgId)}?folder=${id}`;
+        const go = () => router.push(href);
+        if (!runLeaveGuard(href, go)) go();
         return;
       }
       setCurrentId(id);

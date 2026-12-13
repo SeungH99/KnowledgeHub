@@ -17,6 +17,7 @@ import {
 import { retryHint } from "@/lib/api/failure";
 import { WriteIntent } from "@/lib/api/idempotency";
 import { fetchFormats, type FolderScope } from "@/lib/api/library";
+import { registerLeaveGuard } from "@/lib/leave-guard";
 import { documentsPath } from "@/lib/routes";
 import { Autosaver, type AutosaveState } from "./autosave";
 import { editorCopy } from "./copy";
@@ -106,7 +107,9 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
     alive.current = true;
     return () => {
       alive.current = false;
-      autosaver.current?.stop();
+      // 화면을 떠나는 길(트리, 뒤로 가기, 닫기)에서 2초를 기다리던 마지막 입력을 버리지 않는다: 편집 중이면 한 번 더 보내고 멈춘다.
+      if (latest.current.mode === "editing") autosaver.current?.finish();
+      else autosaver.current?.stop();
     };
   }, []);
 
@@ -455,6 +458,36 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
     setFocusSave((value) => value + 1);
   }, []);
 
+  // 보내지 못한 변경이 있는가. 잠금을 잃은 뒤에도 자동 저장기는 마지막 글자를 기억한다. 남이 쥔 읽기 전용은 내가 고친 적이 있을 때만 센다.
+  const hasUnsaved = useCallback(() => {
+    if (!(autosaver.current?.hasUnsaved() ?? false)) return false;
+    return latest.current.mode !== "locked" || edited.current;
+  }, []);
+
+  /** 떠나도 되는가: 먼저 임시 저장을 비운다. 잠금을 잃었거나 저장이 안 되면 false(묻는다). */
+  const settleBeforeLeaving = useCallback(async (): Promise<boolean> => {
+    if (!hasUnsaved()) return true;
+    if (latest.current.mode === "editing") {
+      const ok = (await autosaver.current?.flush()) ?? true;
+      if (ok) return true;
+    }
+    return !hasUnsaved();
+  }, [hasUnsaved]);
+
+  /** 이동 하나(링크, 트리의 폴더 단추). 보낼 것이 없으면 false, 있으면 비우고 가거나 묻는다(구현 결정 1). */
+  const leaveVia = useCallback(
+    (href: string, go: () => void): boolean => {
+      if (!hasUnsaved()) return false;
+      void settleBeforeLeaving().then((ok) => {
+        if (!alive.current) return go();
+        if (ok) go();
+        else setLeave({ href });
+      });
+      return true;
+    },
+    [hasUnsaved, settleBeforeLeaving],
+  );
+
   // ---- 닫기, 이동 ----
   const listPath = useCallback(
     (withRow: boolean) => {
@@ -469,16 +502,14 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
   );
 
   const close = useCallback(async () => {
-    if (latest.current.mode === "editing") {
-      const ok = (await autosaver.current?.flush()) ?? true;
-      if (!alive.current) return;
-      if (!ok && autosaver.current?.hasUnsaved()) {
-        setLeave({ href: listPath(true) });
-        return;
-      }
+    const ok = await settleBeforeLeaving();
+    if (!alive.current) return;
+    if (!ok) {
+      setLeave({ href: listPath(true) });
+      return;
     }
     router.push(listPath(true));
-  }, [router, listPath]);
+  }, [router, listPath, settleBeforeLeaving]);
 
   const confirmLeave = useCallback(() => {
     const target = leave?.href;
@@ -487,8 +518,6 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
   }, [leave, router]);
 
   const stayEditing = useCallback(() => setLeave(null), []);
-
-  const hasUnsaved = useCallback(() => latest.current.mode === "editing" && (autosaver.current?.hasUnsaved() ?? false), []);
 
   // 저장되지 않은 변경이 있을 때만 다른 화면으로 가는 링크를 멈추고 묻는다(대화상자 표 "편집 중 이동"). 브라우저 닫기·새로고침은 브라우저 경고를 쓴다.
   useEffect(() => {
@@ -502,7 +531,8 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
       if (url.origin !== window.location.origin) return;
       event.preventDefault();
       event.stopPropagation();
-      setLeave({ href: `${url.pathname}${url.search}${url.hash}` });
+      const href = `${url.pathname}${url.search}${url.hash}`;
+      leaveVia(href, () => router.push(href));
     }
     function onBeforeUnload(event: BeforeUnloadEvent) {
       if (hasUnsaved()) event.preventDefault();
@@ -513,12 +543,14 @@ export function useEditorSession(input: { orgId: string; documentId: string; use
     document.addEventListener("click", onClick, true);
     window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("pagehide", onPageHide);
+    const unregister = registerLeaveGuard((href, go) => leaveVia(href, go));
     return () => {
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("pagehide", onPageHide);
+      unregister();
     };
-  }, [open.kind, hasUnsaved]);
+  }, [open.kind, hasUnsaved, leaveVia, router]);
 
   // ---- 남의 잠금 ----
   const editingBy = detail?.editing_by?.display_name ?? null;

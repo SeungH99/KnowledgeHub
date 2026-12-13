@@ -194,6 +194,52 @@ describe("flush", () => {
   });
 });
 
+describe("one request at a time, whatever the timers do", () => {
+  it("never has two requests in flight when the user keeps typing during a request and then saves (flush)", async () => {
+    let live = 0;
+    let peak = 0;
+    const log: string[] = [];
+    make((content) => {
+      live += 1;
+      peak = Math.max(peak, live);
+      log.push(content);
+      return new Promise<void>((resolve) => gate.push({ resolve: () => ((live -= 1), resolve()), reject: () => undefined }));
+    });
+    auto.change("하나");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS); // 1번 요청이 날아간다
+    auto.change("둘");
+    const done = auto.flush(); // 저장을 누른 것: 날아가는 요청 뒤에 최신 내용을 보내야 한다
+    gate[0].resolve(); // 1번이 돌아오면 성공 처리가 타이머를 다시 건다
+    await settle();
+    expect(log).toEqual(["하나", "둘"]);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_MS); // 옛 타이머가 있었다면 여기서 3번 요청이 겹쳐 나간다
+    expect(peak).toBe(1);
+    gate[1].resolve();
+    await expect(done).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_MS);
+    expect(log).toEqual(["하나", "둘"]); // 다 저장된 뒤 타이머는 아무것도 보내지 않는다
+    expect(peak).toBe(1);
+  });
+
+  it("a timer that fires while a request is in flight waits, and one that fires with nothing unsaved sends nothing", async () => {
+    make();
+    auto.change("하나");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(sent).toHaveLength(1);
+    auto.change("둘");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_MS * 2); // 타이머가 여러 번 만료돼도 1번이 안 돌아왔으니 더 안 나간다
+    expect(sent).toHaveLength(1);
+    gate[0].resolve();
+    await settle();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(sent.map((item) => item.content)).toEqual(["하나", "둘"]);
+    gate[1].resolve();
+    await settle();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MAX_MS * 2);
+    expect(sent).toHaveLength(2);
+  });
+});
+
 describe("leaving the page", () => {
   it("makes one last send with keepalive when something is unsent", () => {
     make();

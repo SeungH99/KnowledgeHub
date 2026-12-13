@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOM, MD_BODY, doc, mount, push, replace, requestsTo, seededServer, settle, text, type, viewport } from "./editor-test-support";
 import type { FakeServer } from "@/components/explorer/test-support";
+import { runLeaveGuard } from "@/lib/leave-guard";
 import { OTHER } from "./test-support-editing";
 
 // 완료 조건의 세 경로(임시 저장 실패, 잠금 풀림, 충돌)와 그 밖의 거절. 모두 "내 내용이 남는다"를 같이 본다(가짜 API 위의 화면 통합 시험).
@@ -418,26 +419,46 @@ describe("closing and leaving", () => {
     expect(text()).toBe(MD_BODY + "!");
   });
 
-  it("stops other links with the same question while text is unsaved, and lets them go when everything is saved", async () => {
-    await open();
+  async function clickLink(): Promise<MouseEvent> {
     const link = document.createElement("a");
     link.href = "/o/a1000000-0000-4000-8000-000000000001/ask";
     link.textContent = "질의";
     document.body.append(link);
-    const first = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(first);
-    expect(first.defaultPrevented).toBe(false); // 저장되지 않은 변경이 없다
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    link.remove();
+    return event;
+  }
 
+  it("lets a link go at once when everything is saved", async () => {
+    await open();
+    const event = await clickLink();
+    expect(event.defaultPrevented).toBe(false);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("saves text that is only waiting for the 2 s timer first and then goes, asking nothing", async () => {
+    await open();
     type("!");
-    const second = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(second);
-    expect(second.defaultPrevented).toBe(true);
+    const event = await clickLink();
+    expect(event.defaultPrevented).toBe(true);
     await settle();
+    expect(server.editing.draft("m1")!.content).toBe(BOM + MD_BODY + "!");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(push).toHaveBeenCalledWith("/o/a1000000-0000-4000-8000-000000000001/ask");
+  });
+
+  it("asks the same question as [닫기] only when the text could not be saved", async () => {
+    await open();
+    server.fail("PUT", "/draft/", () => "network", false);
+    type("!");
+    await clickLink();
+    await settle();
+    expect(push).not.toHaveBeenCalled();
     const dialog = screen.getByRole("alertdialog", { name: "편집을 멈추고 나갈까요?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "나가기" }));
     await settle(300);
     expect(push).toHaveBeenCalledWith("/o/a1000000-0000-4000-8000-000000000001/ask");
-    link.remove();
   });
 
   it("asks the browser to warn before unloading only while text is unsaved", async () => {
@@ -453,3 +474,135 @@ describe("closing and leaving", () => {
 });
 
 void act;
+
+describe("leaving while text is on its way (review 1, 3, 4)", () => {
+  const HREF = "/o/a1000000-0000-4000-8000-000000000001/documents?folder=sales";
+
+  it("unmounting the editor with text still waiting for the timer sends it once with keepalive instead of dropping it", async () => {
+    const view = mount(server, "m1");
+    await settle();
+    await settle(200);
+    const calls: RequestInit[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (calls.push(init ?? {}), real(url, init))));
+    type("!");
+    view.unmount();
+    await settle();
+    const puts = calls.filter((init) => init.method === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(puts[0].keepalive).toBe(true);
+    expect(server.editing.draft("m1")!.content).toBe(BOM + MD_BODY + "!");
+  });
+
+  it("unmounting while a request is on its way sends the newest text right after it", async () => {
+    const view = mount(server, "m1");
+    await settle();
+    await settle(200);
+    const release = server.hold("PUT", "/draft/");
+    type("a");
+    await settle(2000);
+    type("b");
+    view.unmount();
+    release();
+    await settle();
+    expect(requestsTo(server, "PUT", "/draft/")).toHaveLength(2);
+    expect(server.editing.draft("m1")!.content).toBe(BOM + MD_BODY + "ab");
+  });
+
+  it("a folder chosen in the editor's tree goes through the same rule: nothing to save means no stop", async () => {
+    await open();
+    const go = vi.fn();
+    expect(runLeaveGuard(HREF, go)).toBe(false);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("a folder chosen in the tree saves the pending text first and then goes", async () => {
+    await open();
+    type("!");
+    const go = vi.fn();
+    expect(runLeaveGuard(HREF, go)).toBe(true);
+    await settle();
+    expect(server.editing.draft("m1")!.content).toBe(BOM + MD_BODY + "!");
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("a folder chosen in the tree asks when the text could not be saved, and goes only on 나가기", async () => {
+    await open();
+    server.fail("PUT", "/draft/", () => "network", false);
+    type("!");
+    const go = vi.fn();
+    expect(runLeaveGuard(HREF, go)).toBe(true);
+    await settle();
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "편집을 멈추고 나갈까요?" })).getByRole("button", { name: "나가기" }));
+    await settle(300);
+    expect(push).toHaveBeenCalledWith(HREF);
+  });
+
+  async function loseWithUnsentText() {
+    await open();
+    const release = server.hold("PUT", "/draft/");
+    type("a");
+    await settle(2000); // 1번 요청이 날아가 있다
+    type("b"); // 아직 못 보낸 글자
+    server.editing.otherTakesLease(server, "m1");
+    release();
+    await settle();
+  }
+
+  it("after the lease is lost, text typed since the last successful save still asks before [닫기]", async () => {
+    await loseWithUnsentText();
+    expect(screen.getByRole("alert", { name: "임시 저장 상태" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    await settle();
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog", { name: "편집을 멈추고 나갈까요?" })).toBeTruthy();
+    expect(text()).toBe(MD_BODY + "ab");
+  });
+
+  it("after the lease is lost, links and the tree ask too, and the browser warns before unloading", async () => {
+    await loseWithUnsentText();
+    const link = document.createElement("a");
+    link.href = "/o/a1000000-0000-4000-8000-000000000001/ask";
+    document.body.append(link);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    link.remove();
+    expect(click.defaultPrevented).toBe(true);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    await settle();
+    expect(screen.getByRole("alertdialog", { name: "편집을 멈추고 나갈까요?" })).toBeTruthy();
+  });
+
+  it("after the lease is lost with everything already on the server, [닫기] goes without asking", async () => {
+    await open();
+    server.editing.otherTakesLease(server, "m1");
+    fireEvent.click(screen.getByRole("button", { name: "저장해 새 버전 만들기" }));
+    await settle();
+    expect(screen.getByRole("alert", { name: "임시 저장 상태" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("while somebody else holds the lock and I never edited, nothing asks", async () => {
+    server.editing.otherTakesLease(server, "m1");
+    await open();
+    const link = document.createElement("a");
+    link.href = "/o/a1000000-0000-4000-8000-000000000001/ask";
+    document.body.append(link);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    link.remove();
+    expect(click.defaultPrevented).toBe(false);
+    expect(runLeaveGuard(HREF, vi.fn())).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+});

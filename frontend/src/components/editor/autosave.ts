@@ -85,7 +85,23 @@ export class Autosaver {
     void this.start(true);
   }
 
-  /** 편집 잠금을 잃었거나 화면을 닫을 때. 이후 입력은 보내지 않는다. */
+  /**
+   * 화면을 떠날 때: 보내지 못한 변경이 있으면 keepalive로 한 번 보내고 멈춘다. 날아가는 요청이 있으면 그것이 끝난 뒤 보낸다
+   * (화면이 사라진 뒤에도 이 객체는 그 한 번을 마친다).
+   */
+  finish(): void {
+    if (this.stopped) return;
+    this.cancelTimer();
+    const last = () => {
+      if (this.stopped) return;
+      if (this.hasUnsaved()) void this.start(true).then(() => this.stop());
+      else this.stop();
+    };
+    if (this.inFlight) void this.inFlight.then(last);
+    else last();
+  }
+
+  /** 편집 잠금을 잃었을 때. 이후 입력은 보내지 않는다(보내지 못한 글자는 hasUnsaved()로 남는다). */
   stop(): void {
     this.stopped = true;
     this.cancelTimer();
@@ -102,11 +118,15 @@ export class Autosaver {
     const due = Math.min(this.lastEditAt + AUTOSAVE_IDLE_MS, this.dirtySince + AUTOSAVE_MAX_MS);
     this.timer = setTimeout(() => {
       this.timer = null;
+      // 한 번에 요청 하나: 날아가는 요청이 있으면 그 성공 처리가 다시 건다. 보낼 것이 없으면(flush가 이미 보냈다) 아무것도 안 한다.
+      if (this.stopped || this.inFlight || !this.hasUnsaved()) return;
       void this.start(false);
     }, Math.max(0, due - Date.now()));
   }
 
   private start(keepalive: boolean): Promise<boolean> {
+    // 직접 보내는 길(flush, 떠나기)은 걸려 있던 타이머를 거둔다. 남기면 이 요청이 도는 동안 타이머가 또 보낸다.
+    this.cancelTimer();
     const content = this.latest;
     this.onState({ kind: "saving" });
     const request = this.send(content, { keepalive }).then(

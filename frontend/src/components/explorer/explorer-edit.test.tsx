@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Organization, Session } from "@/lib/api/auth";
 import { OrgContext } from "@/components/app-shell/org-shell";
+import { registerLeaveGuard } from "@/lib/leave-guard";
 import { ExplorerFrame } from "./explorer-frame";
 import { ExplorerScreen } from "./explorer-screen";
 import { FakeServer, ORG, seededServer } from "./test-support";
@@ -137,5 +138,31 @@ describe("the tree inside the editor frame", () => {
     await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
     view.rerender(frame(false));
     await screen.findByRole("tree");
+  });
+
+  it("in the editor frame a chosen folder goes through the leave guard first, and only goes when the guard lets it", async () => {
+    server.install();
+    const org: Organization = { id: ORG, name: "새봄유통", role: "ADMIN", admin_scope: "ORG_ALL" };
+    const session: Session = { user_id: "7", user: { display_name: "김서연" }, organizations: [org] };
+    const taken: Array<{ href: string; go: () => void }> = [];
+    const unregister = registerLeaveGuard((href, go) => (taken.push({ href, go }), true));
+    render(
+      <OrgContext.Provider value={{ org, session }}>
+        <ExplorerProvider editor>
+          <ExplorerFrame session={session} org={org} editor onSignOut={async () => undefined} onSwitchDemo={async () => undefined}>
+            <p>편집기 자리</p>
+          </ExplorerFrame>
+        </ExplorerProvider>
+      </OrgContext.Provider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "폴더 트리 펼치기" }));
+    (await screen.findByRole("treeitem", { name: "영업 매뉴얼" })).focus();
+    await user.keyboard("{Enter}");
+    expect(push).not.toHaveBeenCalled();
+    expect(taken.map((item) => item.href)).toEqual([`/o/${ORG}/documents?folder=sales`]);
+    taken[0].go();
+    expect(push).toHaveBeenCalledWith(`/o/${ORG}/documents?folder=sales`);
+    unregister();
   });
 });
