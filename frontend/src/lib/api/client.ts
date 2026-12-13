@@ -46,6 +46,8 @@ type RequestOptions = {
   expectUnauthorized?: boolean;
   /** 응답을 브라우저 캐시에 읽지도 쓰지도 않는다. 열람 응답(청크, 문서 화면, 원문)은 서버도 `no-store, private`이고 요청마다 판정한다(확장 D57). */
   noStore?: boolean;
+  /** 페이지를 떠나는 중에도 브라우저가 요청을 끝내게 한다(편집기의 마지막 임시 저장). 본문은 64 KiB까지만 허용된다. */
+  keepalive?: boolean;
 };
 
 let csrfToken: string | null = null;
@@ -103,7 +105,7 @@ export async function apiRequest<T = unknown>(path: string, options: RequestOpti
       body = JSON.stringify(options.body);
     }
 
-    const response = await send(path, { method, headers, body, signal: options.signal, ...(options.noStore ? { cache: "no-store" as const } : {}) });
+    const response = await send(path, { method, headers, body, signal: options.signal, ...(options.noStore ? { cache: "no-store" as const } : {}), ...(options.keepalive ? { keepalive: true } : {}) });
     if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
 
     const error = await readProblem(response);
