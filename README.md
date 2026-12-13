@@ -366,15 +366,21 @@ docker compose up --build --detach --wait
 docker compose up --build --detach --wait
 ```
 
-**1. 임베딩 녹화(Voyage 호출).** 호출 4회(문서 입력 355개와 질의 77개를 배치 128로), 약 1분, 추정 토큰 약 8만~16만(글자 160,556자 x 0.5~1토큰 가정, 출력되는 추정치가 정본), 비용은 Voyage 계정 요금제의 임베딩 단가 x 토큰이라 1센트 안팎일 것으로 보지만 단가를 확인하지 못했습니다(무료 구간이 있을 수 있음). 먼저 확인 플래그 없이 돌려 추정치를 봅니다.
+**1. 임베딩 녹화(Voyage 호출).** 문서 입력 355개와 질의 77개(글자 160,556자, 추정 토큰 약 8만~16만, 출력되는 추정치가 정본)를 **작은 배치로 나눠 천천히** 보냅니다. 기본값은 배치당 8,000자 이하, 배치 22회, 배치 사이 21초 대기라 **약 8분**(대기 합계 441초 + 요청 시간)입니다. HTTP 429가 나면 60초 기다렸다 같은 배치를 다시 보내고(배치마다 최대 5번), 공급자가 알려 준 이유(응답 본문의 `detail`, 200자 이내, 키 제외)를 출력합니다. 중간에 멈춰도 받은 벡터는 `출력 경로.partial`에 남고 같은 명령에 `--resume`을 붙이면 이어서 받습니다(계획 sha256과 모델이 같을 때만. 끝나면 지웁니다). 첫 실제 실행이 배치 128개·약 16만 자를 한꺼번에 보내다 HTTP 429로 실패해 넣었습니다. 비용은 Voyage 계정 요금제의 임베딩 단가 x 토큰이라 1센트 안팎일 것으로 보지만 단가를 확인하지 못했습니다(무료 구간이 있을 수 있음).
+
+**속도 상한은 확인하지 못했습니다.** Voyage 문서(https://docs.voyageai.com/docs/rate-limits, 2026-12-13 확인)는 사용 등급 1(결제 수단 등록) 계정의 voyage-4 기본 상한을 분당 8M 토큰·2,000 요청으로 적습니다. 결제 수단이 없는 계정의 상한은 그 문서에 없고, 지금 계정의 상한은 알 수 없습니다. 그래서 기본값이 보수적입니다. 429 설명에 상한이 나오면 옵션으로 조절하세요: `--batch-max-chars`(배치 글자 수), `--batch-max-texts`, `--pause-seconds`(배치 사이 대기), `--rate-limit-wait-seconds`(429 뒤 대기), `--max-rate-limit-retries`(429 재시도 횟수). 먼저 확인 플래그 없이 돌리면 배치 수와 예상 시간을 보여 줍니다.
 
 ```powershell
-docker compose exec -T backend python manage.py record_embeddings
-docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls
+docker compose exec -T backend python manage.py record_embeddings --dtype f16
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls --dtype f16
+# 중간에 멈췄다면(429 등) 받은 것은 남아 있으니 같은 명령에 --resume
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls --dtype f16 --resume
 ```
 ```bash
-docker compose exec -T backend python manage.py record_embeddings
-docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls
+docker compose exec -T backend python manage.py record_embeddings --dtype f16
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls --dtype f16
+# 중간에 멈췄다면(429 등) 받은 것은 남아 있으니 같은 명령에 --resume
+docker compose exec -T backend python manage.py record_embeddings --confirm-voyage-calls --dtype f16 --resume
 ```
 
 **2. 검색 비교와 관문 확인(외부 호출 0회).** 약 3~6분.
