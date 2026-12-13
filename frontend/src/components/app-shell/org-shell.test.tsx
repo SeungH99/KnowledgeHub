@@ -139,6 +139,20 @@ describe("OrgShell wiring", () => {
     expect(second.container.querySelector("[data-shell=sidebar]")).toBeNull();
   });
 
+  it("uses the explorer layout for the editor (rail + folded tree), but the chat layout for the document detail", async () => {
+    pathname = `/o/${A}/documents/d1/edit`;
+    const editor = mount();
+    await screen.findByRole("heading", { name: /새봄유통/ });
+    expect(editor.container.querySelector("[data-slot=explorer-tree]")).not.toBeNull();
+    expect(editor.container.querySelector("[data-shell=sidebar]")).toBeNull();
+    editor.unmount();
+
+    pathname = `/o/${A}/documents/d1`;
+    const detail = mount();
+    await screen.findByRole("heading", { name: /새봄유통/ });
+    expect(detail.container.querySelector("[data-shell=sidebar]")).not.toBeNull();
+  });
+
   it("signing out ends the session and goes to the login screen", async () => {
     mount();
     await screen.findByRole("heading", { name: /새봄유통/ });

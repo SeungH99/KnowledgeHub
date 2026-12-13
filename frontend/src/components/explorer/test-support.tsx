@@ -3,6 +3,7 @@ import { resetCsrfToken } from "@/lib/api/client";
 import { installFakeXhr } from "@/lib/api/fake-xhr";
 import { clearFolderCache } from "@/lib/api/folder-cache";
 import type { DocumentItem, FolderItem, FormatItem } from "@/lib/api/library";
+import { EditingState } from "@/components/editor/test-support-editing";
 import { UploadState, handleUploadRoutes } from "./test-support-upload";
 
 // 탐색기 시험용 가짜 API(브라우저 fetch 자리). 서버 규칙 중 화면에 보이는 것만 흉내 낸다: 지연 로딩, 이름 충돌, 비어 있지 않은 폴더, 권한.
@@ -36,6 +37,7 @@ export class FakeServer {
   adminScope: "ORG_ALL" | "DEPARTMENT" | null = "ORG_ALL";
   userId = "7";
   upload = new UploadState();
+  editing = new EditingState();
   /** 올리기 묶음 접수가 열람 범위를 거절한다(DEPARTMENT 관리자 시험). */
   scopeRefusal = false;
 
@@ -82,6 +84,8 @@ export class FakeServer {
 
     if (path.includes("/conversations/")) return json({ results: [], next: null });
     if (path.endsWith("/formats/")) return page(FORMATS);
+    const editingAnswer = this.editing.handle(this, method, path, body);
+    if (editingAnswer) return editingAnswer;
     const uploadAnswer = handleUploadRoutes(this, method, path, params, body, key);
     if (uploadAnswer) return uploadAnswer;
     if (path.endsWith("/folders/") && method === "GET") {

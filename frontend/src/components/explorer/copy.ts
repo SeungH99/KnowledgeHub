@@ -40,7 +40,7 @@ export const copy = {
   emptyReader: "아직 볼 수 있는 문서가 없습니다.",
   // 행 메뉴
   rowActions: (name: string) => `${name} 작업`,
-  menu: { open: "열기", rename: "이름 바꾸기", move: "옮기기...", remove: "지우기", ask: "이 폴더에 질문", detail: "상세" },
+  menu: { open: "열기", rename: "이름 바꾸기", move: "옮기기...", remove: "지우기", ask: "이 폴더에 질문", detail: "상세", edit: "편집" },
   // 인라인 이름(DR38)
   newDocumentName: "새 문서 이름",
   newFolderName: "새 폴더 이름",

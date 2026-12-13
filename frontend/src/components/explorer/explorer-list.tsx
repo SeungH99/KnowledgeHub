@@ -10,9 +10,9 @@ import { FORMAT_ICON_NAMES, FormatIcon, Icon, type FormatIconKey } from "@/compo
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DocumentItem, FolderItem } from "@/lib/api/library";
 import { FillButton } from "@/components/upload/fill-button";
-import { documentPath, viewPath } from "@/lib/routes";
+import { documentPath, editPath, viewPath } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-import { copy } from "./copy";
+import { CREATABLE_GRADES, copy } from "./copy";
 import { useFolderMenu } from "./folder-menu";
 import { InlineName } from "./inline-name";
 import { Menu } from "./row-menu";
@@ -72,12 +72,15 @@ function RowActions({ folder, body }: { folder: FolderItem; body: React.RefObjec
   );
 }
 
-/** 행 끝 [⋯]와 그 메뉴(문서 행, 관리 범위 안 문서만). 편집은 이슈 17이 더한다. */
+/** 행 끝 [⋯]와 그 메뉴(문서 행, 관리 범위 안 문서만). 원문 편집기가 있는 형식은 "편집"이 먼저다(KH-S09). */
 function DocumentActions({ document }: { document: DocumentItem }) {
   const router = useRouter();
-  const { orgId } = useExplorer();
+  const { orgId, formats } = useExplorer();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  // 편집은 원문 편집기가 있는 형식(형식 표의 편집 등급)이고 내용이 있거나 저장 전인 문서만이다. 파일 대기 문서는 편집할 내용이 없다.
+  const editable = document.lifecycle !== "UPLOAD_PENDING" && CREATABLE_GRADES.includes(formats.find((item) => item.format === document.format)?.edit_grade ?? "UPLOAD_ONLY");
+  const items = [...(editable ? [{ id: "edit", label: copy.menu.edit }] : []), { id: "detail", label: copy.menu.detail }];
   return (
     <div className="relative shrink-0">
       <Button ref={trigger} variant="ghost" size="icon" aria-label={copy.rowActions(document.title)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
@@ -86,8 +89,8 @@ function DocumentActions({ document }: { document: DocumentItem }) {
       {open ? (
         <Menu
           label={copy.rowActions(document.title)}
-          items={[{ id: "detail", label: copy.menu.detail }]}
-          onSelect={() => router.push(documentPath(orgId, document.id))}
+          items={items}
+          onSelect={(itemId) => router.push(itemId === "edit" ? editPath(orgId, document.id) : documentPath(orgId, document.id))}
           onClose={(reason) => {
             setOpen(false);
             if (reason === "escape" || reason === "tab") trigger.current?.focus();
