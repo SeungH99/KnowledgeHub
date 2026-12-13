@@ -8,3 +8,8 @@ Dockerfile text eol=lf
 *.json text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf
+# 평가 시드 코퍼스(이슈 18): PDF는 바이트가 그대로여야 하고(시험이 다시 만든 바이트와 비교한다) 텍스트 문서는 어느 체크아웃에서도 LF다. 녹화 벡터는 압축 바이너리다.
+backend/evaluation/corpus/files/*.pdf binary
+backend/evaluation/corpus/files/*.md text eol=lf
+backend/evaluation/corpus/files/*.txt text eol=lf
+backend/evaluation/recorded/*.gz binary
