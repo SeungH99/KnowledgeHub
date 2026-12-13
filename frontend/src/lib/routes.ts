@@ -31,6 +31,8 @@ export function safeNext(next: string | null | undefined, session: Session): str
   const orgId = match[1].toLowerCase();
   return session.organizations.some((organization) => organization.id.toLowerCase() === orgId) ? next : null;
 }
+/** KH-S09 문서 편집기(ADMIN 전용). */
+export const editPath = (orgId: string, documentId: string) => `/o/${orgId}/documents/${documentId}/edit`;
 /** KH-S05 문서 상세. */
 export const documentPath = (orgId: string, documentId: string) => `/o/${orgId}/documents/${documentId}`;
 

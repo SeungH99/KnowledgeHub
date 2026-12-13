@@ -20,7 +20,7 @@ import {
   type FormatItem,
 } from "@/lib/api/library";
 import { findFolderChain } from "@/lib/api/folder-path";
-import { askInFolderPath, documentsPath } from "@/lib/routes";
+import { askInFolderPath, documentsPath, editPath } from "@/lib/routes";
 import { copy } from "./copy";
 import { emptyStore, folderStoreReducer, type FolderStore } from "./folder-store";
 import { checkDocumentName, checkFolderName, type NameCheck } from "./tree-model";
@@ -110,10 +110,16 @@ function fieldMessage(error: unknown, failedLine: string): string {
   return `${failedLine}\n${retryHint(error)}`;
 }
 
-export function ExplorerProvider({ children }: { children: ReactNode }) {
+/**
+ * editor가 켜지면 편집기(KH-S09)의 트리 칸이다: 폴더를 고르면 탐색기의 그 폴더로 가고(편집기는 목록이 없다), 새로 만들기·올리기는 두지 않는다.
+ */
+export function ExplorerProvider({ children, editor = false }: { children: ReactNode; editor?: boolean }) {
   const { org, session } = useOrg();
   const router = useRouter();
-  const folderParam = useSearchParams().get("folder");
+  const searchParams = useSearchParams();
+  const folderParam = searchParams.get("folder");
+  // 편집기를 닫고 돌아오면 그 문서의 행에 포커스를 둔다(세부 확정 18).
+  const rowParam = searchParams.get("row");
   const orgId = org.id;
   const [store, dispatch] = useReducer(folderStoreReducer, emptyStore);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -173,8 +179,9 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
     const done = () => {
       if (mine !== generation.current) return;
       router.replace(documentsPath(orgId));
-      // 문서 상세에서 돌아오거나 문서를 지운 뒤에는 포커스를 폴더 이름 제목에 둔다(DR28).
-      focusRow("heading", "title");
+      // 문서 상세에서 돌아오거나 문서를 지운 뒤에는 포커스를 폴더 이름 제목에 둔다(DR28). 편집기에서 닫고 돌아오면 그 문서의 행이다.
+      if (rowParam) focusRow("list", rowParam);
+      else focusRow("heading", "title");
     };
     (async () => {
       const found = await findFolderChain(orgId, folderParam, controller.signal);
@@ -287,7 +294,7 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
   const current = currentId ? (store.nodes[currentId]?.folder ?? null) : null;
   const folderOf = (id: string) => storeRef.current.nodes[id]?.folder ?? null;
 
-  const canCreate = isAdmin && scope !== null;
+  const canCreate = isAdmin && scope !== null && !editor;
   const canRename = useCallback(
     (folder: FolderItem) => canCreate && folder.parent_id !== null && (scope === "ORG_ALL" || folder.created_by_user_id === session.user_id),
     [canCreate, scope, session.user_id],
@@ -309,6 +316,10 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
 
   const openFolder = useCallback(
     (id: string) => {
+      if (editor) {
+        router.push(`${documentsPath(orgId)}?folder=${id}`);
+        return;
+      }
       setCurrentId(id);
       setDraft(null);
       setRenaming(null);
@@ -316,7 +327,7 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
       const name = folderOf(id)?.name;
       if (name) setAnnouncement(copy.announce.opened(name));
     },
-    [],
+    [editor, router, orgId],
   );
 
   function describe(error: unknown, line: string) {
@@ -362,6 +373,8 @@ export function ExplorerProvider({ children }: { children: ReactNode }) {
         createDocument(orgId, currentId, check.value, check.format, key),
       );
       setAnnouncement(copy.announce.documentCreated(document.title));
+      // 이름을 확정하면 "저장 전" 행을 만들고 편집기를 연다(DR38).
+      router.push(editPath(orgId, document.id));
       if (currentRef.current === currentId) {
         setList((previous) => (previous.status === "ready" ? { status: "ready", documents: [...previous.documents, document] } : previous));
         setDraft(null);

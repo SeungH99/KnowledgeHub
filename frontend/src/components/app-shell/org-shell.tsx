@@ -117,8 +117,10 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
     );
   }
 
-  // 탐색기 틀(레일 + 트리)은 문서 목록(/documents)만 쓴다. 문서 상세(/documents/{id})는 질의 화면과 같은 사이드바 배치다(SB-KH-S05).
-  const variant = pathname.replace(/\/+$/, "") === `/o/${orgId}/documents` ? "explorer" : "chat";
+  // 탐색기 틀(레일 + 트리)은 문서 목록(/documents)과 편집기(/documents/{id}/edit, 트리 56 접힘)만 쓴다. 문서 상세(/documents/{id})는 질의 화면과 같은 사이드바 배치다(SB-KH-S05).
+  const path = pathname.replace(/\/+$/, "");
+  const isEditor = new RegExp(`^/o/${orgId}/documents/[^/]+/edit$`).test(path);
+  const variant = path === `/o/${orgId}/documents` || isEditor ? "explorer" : "chat";
 
   const shellProps = {
     session,
@@ -150,8 +152,10 @@ export function OrgShell({ orgId, children }: { orgId: string; children: ReactNo
       <UploadSessionProvider>
         {variant === "explorer" ? (
           // 탐색기는 폴더 트리 상태를 셸(트리 칸, 위 막대)과 본문이 나누므로 셸 바깥에 둔다.
-          <ExplorerProvider>
-            <ExplorerFrame {...shellProps}>{children}</ExplorerFrame>
+          <ExplorerProvider editor={isEditor}>
+            <ExplorerFrame {...shellProps} editor={isEditor}>
+              {children}
+            </ExplorerFrame>
           </ExplorerProvider>
         ) : (
           <ChatFrame {...shellProps}>{children}</ChatFrame>

@@ -354,7 +354,8 @@ describe("new menu and inline names (DR38)", () => {
     const row = screen.getByRole("row", { name: /표준\.md/ });
     expect(row.textContent).toContain("저장 전");
     expect(active()).toBe(row);
-    expect(push).not.toHaveBeenCalled();
+    // 이름을 확정하면 편집기가 열린다(DR38).
+    expect(push).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^/o/${ORG}/documents/doc-\\d+/edit$`)));
   });
 
   it("refuses a slash and a control character without removing it silently", async () => {
