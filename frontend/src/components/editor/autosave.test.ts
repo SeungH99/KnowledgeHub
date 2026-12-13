@@ -126,6 +126,35 @@ describe("what it reports", () => {
   });
 });
 
+describe("after a failure the server's content is uncertain", () => {
+  it("still sends when the text goes back to what the server had, because the failed request may have reached it", async () => {
+    make();
+    auto.change("가");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    gate[0].reject(new Error("down"));
+    await settle();
+    auto.change("처음"); // 되돌렸다
+    expect(auto.hasUnsaved()).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(sent.map((item) => item.content)).toEqual(["가", "처음"]);
+    gate[1].resolve();
+    await settle();
+    expect(states.at(-1)?.kind).toBe("saved");
+    expect(auto.hasUnsaved()).toBe(false);
+  });
+
+  it("retry() sends the unchanged text again after a failure instead of reporting it saved", async () => {
+    make();
+    auto.change("가");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    gate[0].reject(new Error("down"));
+    await settle();
+    auto.change("처음");
+    void auto.retry();
+    expect(sent.map((item) => item.content)).toEqual(["가", "처음"]);
+  });
+});
+
 describe("flush", () => {
   it("sends right away and resolves true when it was saved", async () => {
     make();

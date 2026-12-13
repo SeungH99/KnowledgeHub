@@ -24,6 +24,8 @@ export class Autosaver {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight: Promise<boolean> | null = null;
   private stopped = false;
+  /** 보낸 요청이 실패했다. 그 요청이 서버에 닿았을 수도 있어 서버 내용을 모른다: 글자가 이전 저장본으로 돌아가도 다시 보내야 한다. */
+  private uncertain = false;
 
   constructor(options: AutosaverOptions) {
     this.send = options.send;
@@ -34,7 +36,7 @@ export class Autosaver {
 
   /** 보내지 못한 변경이 있는가(날아가는 중인 것도 포함). */
   hasUnsaved(): boolean {
-    return this.latest !== this.saved;
+    return this.uncertain || this.latest !== this.saved;
   }
 
   change(content: string): void {
@@ -51,6 +53,7 @@ export class Autosaver {
     this.cancelTimer();
     this.latest = content;
     this.saved = content;
+    this.uncertain = false;
   }
 
   /** 지금 보내고 끝나기를 기다린다. 날아가는 요청이 있으면 그 뒤 새 변경까지 보낸다. 모두 저장됐으면 true. */
@@ -109,6 +112,7 @@ export class Autosaver {
     const request = this.send(content, { keepalive }).then(
       () => {
         this.saved = content;
+        this.uncertain = false;
         this.inFlight = null;
         if (!this.stopped) {
           this.onState({ kind: "saved", at: new Date() });
@@ -122,6 +126,8 @@ export class Autosaver {
       },
       (error: unknown) => {
         this.inFlight = null;
+        this.uncertain = true;
+        this.dirtySince = Date.now();
         if (!this.stopped) this.onState({ kind: "failed", error });
         return false;
       },
