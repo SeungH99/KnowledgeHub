@@ -388,7 +388,7 @@ docker compose exec -T backend python manage.py eval_retrieval --sweep
 docker compose exec -T backend python manage.py eval_retrieval --gate --write-record --force-record
 ```
 
-**3. 생성 평가(Claude 호출).** 계획 210회(효과 설정 비교 60 + 전체 50 + T 묶음 100), 호출당 약 6~15초라 약 21~52분(순차), 어림 비용 약 $2.2(입력 글자당 1토큰·출력 400토큰 가정이고 adaptive thinking 설정은 출력이 더 클 수 있음), 최악 비용 약 $6.3(앱의 지출 예약과 같은 최악 추정, 실제 요청 글자 수로 계산). `--max-spend-usd`는 호출 직전에 "지금까지 지출 + 그 호출의 최악 비용"이 넘으면 멈춥니다. 처음에는 `--limit 2`로 시험 삼아 돌려 보세요(20회, 약 $0.2). 계획 출력만 보려면 확인 플래그를 빼고 돌립니다.
+**3. 생성 평가(Claude 호출).** 계획 210회(효과 설정 비교 60 + 전체 50 + T 묶음 100), 호출당 약 6~15초라 약 21~52분(순차), 어림 비용 약 $2.2(입력 글자당 1토큰·출력 400토큰 가정이고 adaptive thinking 설정은 출력이 더 클 수 있음), 최악 비용 약 $6.3(앱의 지출 예약과 같은 최악 추정, 실제 요청 글자 수로 계산). `--max-spend-usd`는 **이 결과 디렉터리의 누적 상한**입니다: 호출 직전에 "누적 지출(`--resume`이면 앞선 실행이 `generation_calls.jsonl`에 남긴 비용의 합 포함) + 그 호출의 최악 비용"이 상한을 넘으면 멈추고, 계획 출력에 이미 쓴 금액과 남은 한도를 보여 줍니다. 처음에는 `--limit 2`로 시험 삼아 돌려 보세요(20회, 약 $0.2). 계획 출력만 보려면 확인 플래그를 빼고 돌립니다.
 
 ```powershell
 docker compose exec -T backend python manage.py eval_generation --limit 2 --max-spend-usd 1 --confirm-anthropic-calls --results-dir /tmp/eval-trial
@@ -399,7 +399,7 @@ docker compose exec -T backend python manage.py eval_generation --limit 2 --max-
 docker compose exec -T backend python manage.py eval_generation --max-spend-usd 4 --confirm-anthropic-calls
 ```
 
-한도에 닿아 멈추면 한도를 올려 `--resume`으로 이어서 돌립니다(끝난 호출은 다시 보내지 않습니다). 첫 전체 실행의 결과가 공개 수치이므로 결과가 있는 디렉터리에 `--resume` 없이 다시 쓰지 않습니다(명령이 거절). 프롬프트를 바꾸면 전체를 다시 실행합니다.
+누적 한도에 닿아 멈추면 같은 결과 디렉터리에 누적 한도를 올려(예: 4로 멈췄고 2를 더 쓰려면 6) `--resume`으로 이어서 돌립니다. 새 한도에서 이미 쓴 금액을 뺀 만큼만 더 씁니다(끝난 호출은 다시 보내지 않습니다). 첫 전체 실행의 결과가 공개 수치이므로 결과가 있는 디렉터리에 `--resume` 없이 다시 쓰지 않습니다(명령이 거절). 프롬프트를 바꾸면 전체를 다시 실행합니다.
 
 **4. 결과 파일을 저장소로 복사.** compose는 백엔드 코드를 바인드 마운트하지 않으므로(코드는 이미지 안, 볼륨은 원본 저장소뿐) 컨테이너 안에 쓴 파일을 `docker compose cp`로 꺼냅니다. 컨테이너를 지우거나 이미지를 다시 빌드하기 전에 꺼내세요.
 

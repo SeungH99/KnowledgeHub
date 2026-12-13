@@ -376,3 +376,50 @@ def test_a_call_that_reindexes_a_document_leaves_the_world_usable_for_the_next_c
     record = generation.execute(world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "F01", None), provider_factory=factory, guard=guard)  # 같은 문서의 이전 청크를 다시 찾는다
 
     assert record["status"] in ("answered", "evidence_only", "withheld") and record["prior_questions"]
+
+
+# PR #40 리뷰 반영: 지출 상한은 결과 디렉터리의 누적 값이고, --limit 0은 전체가 아니다.
+
+@pytest.mark.django_db
+def test_the_spend_cap_counts_what_the_earlier_runs_of_the_same_directory_already_spent(settings, tmp_path, monkeypatch, shared_build):
+    base = ["eval_generation", "--embedder", "fake", "--provider", "fake", "--results-dir", str(tmp_path), "--stages", "effort", "--arms", "low"]
+    call_command(*base, "--limit", "2", "--max-spend-usd", "5", stdout=io.StringIO())
+    spent = json.loads((tmp_path / "generation_summary.json").read_text(encoding="utf-8"))["summary"]["spent_micro"]
+    assert spent > 0
+    monkeypatch.setattr(generation, "worst_case_micro", lambda request: 20_000)
+    cap_usd = (spent + 20_000 - 1) / 1_000_000  # 이번 실행만 보면 20,000이 들어가지만 누적(spent + 20,000)으로는 한도를 1 마이크로 달러 넘는다
+    out = io.StringIO()
+
+    call_command(*base, "--limit", "3", "--max-spend-usd", f"{cap_usd:.6f}", "--resume", stdout=out)
+
+    lines = (tmp_path / "generation_calls.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2  # 세 번째 호출은 보내지 않았다
+    summary = json.loads((tmp_path / "generation_summary.json").read_text(encoding="utf-8"))
+    assert summary["stopped_by_cap"] is True
+    text = out.getvalue()
+    assert "이미 쓴 금액" in text and "남은 한도" in text and "누적" in text
+
+
+@pytest.mark.django_db
+def test_a_resume_with_room_left_runs_the_remaining_calls_and_the_total_stays_under_the_cap(settings, tmp_path, shared_build):
+    base = ["eval_generation", "--embedder", "fake", "--provider", "fake", "--results-dir", str(tmp_path), "--stages", "effort", "--arms", "low"]
+    call_command(*base, "--limit", "2", "--max-spend-usd", "5", stdout=io.StringIO())
+
+    call_command(*base, "--limit", "3", "--max-spend-usd", "5", "--resume", stdout=io.StringIO())
+
+    summary = json.loads((tmp_path / "generation_summary.json").read_text(encoding="utf-8"))
+    assert summary["summary"]["calls"] == 3 and summary["stopped_by_cap"] is False
+    assert summary["summary"]["spent_micro"] <= 5_000_000
+
+
+def test_a_limit_of_zero_is_an_empty_plan_not_the_whole_plan(data):
+    plan = generation.build_plan(data, stages=("effort", "full", "sweep"), arms=("low",), turns=(1, 2), full_arm="medium", limit=0)
+
+    assert plan == []
+
+
+@pytest.mark.django_db
+def test_the_limit_option_refuses_zero_and_negative_values(tmp_path, shared_build):
+    for bad in ("0", "-1"):
+        with pytest.raises(CommandError, match="limit"):
+            call_command("eval_generation", "--embedder", "fake", "--provider", "fake", "--results-dir", str(tmp_path), "--limit", bad, stdout=io.StringIO())

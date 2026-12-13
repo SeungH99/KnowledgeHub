@@ -130,9 +130,9 @@ class PlannedCall:
 
 
 def build_plan(data, *, stages, arms, turns, full_arm, limit=None):
-    cases = data.answerable[:limit] if limit else data.answerable
-    firsts = data.cases[:limit] if limit else data.cases
-    follows = data.followups[:limit] if limit else data.followups
+    cases = data.answerable[:limit] if limit is not None else data.answerable  # limit 0은 빈 계획이다(전체가 아니다)
+    firsts = data.cases[:limit] if limit is not None else data.cases
+    follows = data.followups[:limit] if limit is not None else data.followups
     plan = []
     if "effort" in stages:
         plan += [PlannedCall("effort", arm, case.id, None) for arm in arms for case in cases]

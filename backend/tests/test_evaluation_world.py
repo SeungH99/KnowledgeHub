@@ -100,12 +100,37 @@ def test_a_failed_index_job_is_reported_instead_of_leaving_a_half_loaded_corpus(
 
 
 def test_documents_another_worker_is_still_indexing_are_awaited_until_the_timeout(monkeypatch):
-    from library.indexing import queue
-
-    monkeypatch.setattr(queue, "claim_next", lambda owner: None)  # 이 프로세스는 아무것도 못 가져가고, 다른 워커가 처리 중인 상황
+    monkeypatch.setattr(world, "claim_scoped", lambda owner, document_ids: None)  # 이 프로세스는 아무것도 못 가져가고, 다른 워커가 처리 중인 상황
     sleeps = []
 
     with pytest.raises(world.IndexingTimeout):
         world.build_world(FakeEmbedder(), wait_seconds=3, sleep=lambda seconds: sleeps.append(seconds))
 
     assert sleeps and sum(sleeps) >= 3
+
+
+def test_building_a_world_leaves_other_queued_index_jobs_alone():
+    from tests.factories import make_org
+    from tests.index_helpers import queued_job, requester
+
+    other = make_org("다른 조직의 대기 작업")
+    foreign = queued_job(other, requester(other))  # 평가 세계의 문서가 아닌 대기 작업(개발 DB에 쌓여 있을 수 있다)
+
+    world.build_world(FakeEmbedder(), keys={"purchase-policy", "meeting-room"})
+
+    foreign.refresh_from_db()
+    assert foreign.status == "QUEUED" and foreign.attempt == 0 and foreign.lease_token is None
+
+
+def test_reindexing_in_the_harness_also_leaves_other_queued_jobs_alone(loaded):
+    from evaluation import pipeline_run
+    from tests.factories import make_org
+    from tests.index_helpers import queued_job, requester
+
+    other = make_org("재색인 시험의 다른 조직")
+    foreign = queued_job(other, requester(other))
+
+    pipeline_run.reindex(loaded, ["purchase-policy"], FakeEmbedder())
+
+    foreign.refresh_from_db()
+    assert foreign.status == "QUEUED" and foreign.attempt == 0

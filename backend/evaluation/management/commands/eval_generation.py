@@ -4,6 +4,7 @@
 (첫 전체 실행이 공개 수치이므로 덮어쓰지 않는다). 키는 설정에서만 읽고 출력하지 않는다. 앱의 일일 상한 로직은 바꾸지 않고 이 평가의 상한은 `--max-spend-usd`다.
 """
 
+import argparse
 import datetime
 import json
 import os
@@ -28,6 +29,13 @@ class _Rollback(Exception):
     pass
 
 
+def _positive_int(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("1 이상이어야 합니다")
+    return value
+
+
 def _usd(micro):
     return f"${micro / 1_000_000:.2f}"
 
@@ -40,8 +48,8 @@ class Command(BaseCommand):
         parser.add_argument("--arms", default=",".join(generation.DEFAULT_ARMS))
         parser.add_argument("--full-arm", default="medium", help="full·sweep 단계의 효과 설정(현재 운영 설정은 medium)")
         parser.add_argument("--turns", default=",".join(str(t) for t in generation.DEFAULT_TURNS))
-        parser.add_argument("--limit", type=int, default=None, help="단계마다 앞의 N건만(시험 삼아 돌릴 때)")
-        parser.add_argument("--max-spend-usd", type=float, default=2.0)
+        parser.add_argument("--limit", type=_positive_int, default=None, help="단계마다 앞의 N건만(시험 삼아 돌릴 때)")
+        parser.add_argument("--max-spend-usd", type=float, default=2.0, help="이 결과 디렉터리의 누적 지출 상한. --resume 때 앞선 실행이 쓴 금액(generation_calls.jsonl의 cost_micro 합)을 뺀 나머지만 쓴다")
         parser.add_argument("--confirm-anthropic-calls", action="store_true")
         parser.add_argument("--provider", choices=["anthropic", "fake"], default="anthropic", help="fake는 키 없이 같은 경로를 확인하는 로컬 증명용(결과는 공개 수치가 아니다)")
         parser.add_argument("--resume", action="store_true")
@@ -79,13 +87,15 @@ class Command(BaseCommand):
         plan = generation.build_plan(data, stages=stages, arms=arms, turns=turns, full_arm=options["full_arm"], limit=options["limit"])
         done = self._done(calls_path) if options["resume"] else set()
         todo = generation.remaining(plan, done)
-        guard = generation.SpendGuard(cap_micro=round(options["max_spend_usd"] * 1_000_000))
+        already = self._already_spent(calls_path) if options["resume"] else 0
+        # 상한은 이 결과 디렉터리의 누적 값이다: 앞선 실행이 쓴 금액에서 시작하므로 --resume을 되풀이해도 합계가 상한을 넘지 않는다
+        guard = generation.SpendGuard(cap_micro=round(options["max_spend_usd"] * 1_000_000), spent_micro=already)
         records, stopped = [], False
         try:
             with transaction.atomic():
                 built = world.build_world(embedder, max_chars=settings.CHUNK_MAX_CHARS)
                 estimate = self._estimate(built, data, embedder, todo)
-                self._print_plan(plan, todo, estimate, options)
+                self._print_plan(plan, todo, estimate, options, already)
                 if not confirm:
                     raise CommandError("확인하지 않아 호출하지 않았습니다. 진행하려면 --confirm-anthropic-calls 를 붙이세요(--max-spend-usd로 상한을 정합니다).")
                 results.mkdir(parents=True, exist_ok=True)
@@ -110,7 +120,7 @@ class Command(BaseCommand):
         (results / SHEET_FILE).write_text(generation.scoring_sheet(records), encoding="utf-8", newline="\n")
         self.stdout.write(f"호출 {summary['calls']}회, 실제 지출 {_usd(summary['spent_micro'])}, 유효 인용·누출 {summary['leaks']}건, 모델 {summary['models']}\n")
         if stopped:
-            self.stdout.write(self.style.WARNING(f"지출 한도({options['max_spend_usd']} USD)에 닿아 멈췄습니다. 이어서 하려면 한도를 올리고 --resume 으로 다시 실행하세요.\n"))
+            self.stdout.write(self.style.WARNING(f"누적 지출 한도({options['max_spend_usd']} USD, 이미 쓴 금액 포함)에 닿아 멈췄습니다. 이어서 하려면 같은 결과 디렉터리에 누적 한도를 올려(예: 지금까지 쓴 금액 + 더 쓸 금액) --resume 으로 다시 실행하세요.\n"))
         self.stdout.write(f"결과: {results / CALLS_FILE}, {results / SUMMARY_FILE}, {results / SHEET_FILE}\n")
 
     def _embedder(self, options, data):
@@ -126,6 +136,12 @@ class Command(BaseCommand):
         if missing:
             raise CommandError(f"re-record needed: 녹화 파일에 없는 입력 {len(missing)}개.")
         return embedder, f"{embedder.model_key}, 녹화 {embedder.recorded_at}"
+
+    def _already_spent(self, path):
+        """앞선 실행이 이 결과 디렉터리에 남긴 호출 비용의 합(마이크로 달러)."""
+        if not path.exists():
+            return 0
+        return sum(json.loads(line)["cost_micro"] for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
 
     def _done(self, path):
         if not path.exists():
@@ -153,7 +169,7 @@ class Command(BaseCommand):
             slot["expected_micro"] += call_expected
         return {"worst_micro": worst, "expected_micro": expected, "by_stage": by_stage}
 
-    def _print_plan(self, plan, todo, estimate, options):
+    def _print_plan(self, plan, todo, estimate, options, already):
         low, high = SECONDS_PER_CALL
         self.stdout.write(f"계획 호출 {len(todo)}회(전체 계획 {len(plan)}회, 이미 끝난 {len(plan) - len(todo)}회), 모델 {settings.GENERATION_MODEL}\n")
         for stage, slot in estimate["by_stage"].items():
@@ -161,7 +177,8 @@ class Command(BaseCommand):
         self.stdout.write(
             f"최악 비용 합계 {_usd(estimate['worst_micro'])}(호출마다 글자 x 2 입력 토큰 + max_tokens {settings.GENERATION_MAX_TOKENS} 출력), "
             f"어림 비용 합계 {_usd(estimate['expected_micro'])}(입력 글자당 1토큰, 출력 {generation.EXPECTED_OUTPUT_TOKENS}토큰 가정, 측정값 아님)\n"
-            f"지출 상한 --max-spend-usd {options['max_spend_usd']}: 호출 직전에 '지금까지 지출 + 그 호출의 최악 비용'이 상한을 넘으면 멈춥니다. "
+            f"지출 상한 --max-spend-usd {options['max_spend_usd']}(이 결과 디렉터리의 누적 상한): 이미 쓴 금액 {_usd(already)}, 남은 한도 {_usd(max(0, round(options['max_spend_usd'] * 1_000_000) - already))}. "
+            f"호출 직전에 '누적 지출 + 그 호출의 최악 비용'이 상한을 넘으면 멈춥니다. "
             f"예상 시간 {len(todo) * low // 60}~{len(todo) * high // 60}분(호출당 {low}~{high}초 가정, 순차)\n"
         )
 

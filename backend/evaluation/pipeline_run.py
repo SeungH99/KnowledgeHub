@@ -17,7 +17,6 @@ from conversations.subject import Subject
 from evaluation.dataset import squash
 from library.documents.models import Chunk, ChunkBlock
 from library.documents.services import reindex_document
-from library.indexing import queue
 from library.indexing.processor import process_job
 
 CLIENT_IP = "10.0.0.1"
@@ -143,13 +142,13 @@ def leaks(run, forbidden):
 
 def reindex(world, doc_keys, embedder, *, parse=None):
     """문서를 다시 색인한다(청크 ID가 바뀐다). 대기 중인 작업을 모두 처리한다."""
-    from evaluation.world import WORKER, _ensure_uploader, in_process_parse
+    from evaluation.world import WORKER, _ensure_uploader, claim_scoped, in_process_parse
 
     for key in doc_keys:
         document = world.documents[key]
         org_key = next(k for k, org in world.organizations.items() if org.id == document.org_id)
         reindex_document(_ensure_uploader(world, org_key), document.id)
-    while (claim := queue.claim_next(WORKER)) is not None:
+    while (claim := claim_scoped(WORKER, [world.documents[key].pk for key in doc_keys])) is not None:  # 다시 색인한 문서의 작업만(다른 대기 작업은 건드리지 않는다)
         process_job(claim, embedder, parse=parse or in_process_parse())
     for key in doc_keys:
         world.documents[key].refresh_from_db()

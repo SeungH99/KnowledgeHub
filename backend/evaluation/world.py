@@ -135,7 +135,7 @@ def _await_indexed(documents, embedder, parse, max_chars, wait_seconds, sleep):
             raise IndexingTimeout(f"색인 작업 {jobs.filter(status__in=[JobStatus.QUEUED, JobStatus.RUNNING]).count()}개가 {wait_seconds}초 안에 끝나지 않았습니다.")
         sleep(1)
         waited += 1
-        _drain(embedder, parse, max_chars)
+        _drain(embedder, parse, max_chars, [d.pk for d in documents])
 
 
 def load_documents(world, embedder, *, parse=run_parse, max_chars=None, keys=None, wait_seconds=0, sleep=time.sleep):
@@ -167,7 +167,7 @@ def load_documents(world, embedder, *, parse=run_parse, max_chars=None, keys=Non
             stored = _upload(authority, entry.format, entry.path, content)
             services.attach_file(authority, document.id, stored, entry.format)
         world.documents[entry.key] = document
-    _drain(embedder, parse, max_chars)
+    _drain(embedder, parse, max_chars, [d.pk for d in world.documents.values()])
     _await_indexed(list(world.documents.values()), embedder, parse, max_chars, wait_seconds, sleep)
     _analyze()
     for key, document in world.documents.items():
@@ -186,11 +186,30 @@ def _analyze():
             cursor.execute(f"ANALYZE {model._meta.db_table}")
 
 
-def _drain(embedder, parse, max_chars):
+def claim_scoped(owner, document_ids):
+    """document_ids 문서의 대기 작업 하나를 임대한다(없으면 None). 운영 `queue.claim_next`는 DB의 모든 대기 작업을 가져가므로 평가 도구는 이 함수로 자기 문서의 작업만 가져간다.
+
+    운영 SQL(`claim_next`)은 바꾸지 않고 그 임대 단계(`queue._lease`)만 쓴다. 사용자별 동시 상한과 advisory lock은 건너뛴다(평가 작업은 한 프로세스가 차례로 처리한다).
+    """
+    with transaction.atomic(), connection.cursor() as cursor:
+        job_id = (
+            IndexJob.objects.select_for_update(skip_locked=True)
+            .filter(document_id__in=list(document_ids), status=JobStatus.QUEUED)
+            .order_by("queued_at", "id")
+            .values_list("id", flat=True)
+            .first()
+        )
+        if job_id is None:
+            return None
+        return queue._lease(cursor, job_id, owner)  # noqa: SLF001
+
+
+def _drain(embedder, parse, max_chars, document_ids):
+    """세계 문서의 대기 작업만 처리한다(개발 DB에 쌓인 다른 대기 작업은 건드리지 않는다)."""
     context = override_settings(CHUNK_MAX_CHARS=max_chars) if max_chars else override_settings()
     with context:
         while True:
-            claim = queue.claim_next(WORKER)
+            claim = claim_scoped(WORKER, document_ids)
             if claim is None:
                 return
             process_job(claim, embedder, parse=parse)
