@@ -16,6 +16,7 @@ from library.formats import registry
 ROOT = Path(__file__).resolve().parent
 FILES = ROOT / "files"
 MANIFEST = ROOT / "manifest.json"
+DISTRACTOR_MANIFEST = ROOT / "manifest_distractors.json"  # distractors.py가 만든다(build_distractors)
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,31 @@ def corpus_version():
     return _manifest()["corpus_version"]
 
 
+@lru_cache(maxsize=1)
+def _distractor_manifest():
+    return json.loads(DISTRACTOR_MANIFEST.read_text(encoding="utf-8"))
+
+
 def documents():
-    return [
-        CorpusDocument(d["key"], d["org"], d["path"], d["file"], d["visibility"], tuple(d["departments"]))
-        for d in _manifest()["documents"]
-    ]
+    """핵심 문서(손으로 씀)와 방해 문서(distractors.py가 만듦)의 목록."""
+    rows = _manifest()["documents"] + _distractor_manifest()["documents"]
+    return [CorpusDocument(d["key"], d["org"], d["path"], d["file"], d["visibility"], tuple(d["departments"])) for d in rows]
+
+
+def all_pdf_sources():
+    """PDF 키 -> 쪽 목록(쪽마다 문단 목록). 핵심 문서의 원문(pdf_sources.py)과 방해 문서의 생성 결과를 합친다."""
+    from evaluation.corpus import distractors
+    from evaluation.corpus.pdf_sources import PDF_SOURCES
+
+    sources = dict(PDF_SOURCES)
+    for entry in distractors.plan():
+        if entry["file"].endswith(".pdf"):
+            sources[entry["key"]] = distractors.render(entry)
+    return sources
+
+
+def pdf_pages(key):
+    return all_pdf_sources()[key]
 
 
 def by_key():

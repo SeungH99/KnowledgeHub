@@ -5,8 +5,9 @@ import json
 import pytest
 
 from answers.providers.fake import FakeProvider
-from evaluation import dataset, pipeline_run, world as world_module
+from evaluation import dataset, pipeline_run
 from library.embeddings.fake import FakeEmbedder
+from tests.evaluation_helpers import module_world, world  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -14,11 +15,6 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(scope="module")
 def data():
     return dataset.load()
-
-
-@pytest.fixture
-def world():
-    return world_module.build_world(FakeEmbedder())
 
 
 def sent_ids(run):
@@ -99,3 +95,12 @@ def test_the_leak_check_names_the_forbidden_strings_it_finds(world, data):
 
     assert pipeline_run.leaks(run, ["카나리아-영업-7391"]) == []
     assert pipeline_run.leaks(run, ["점검"]) == ["점검"]
+
+
+def test_a_forbidden_string_the_user_typed_in_the_question_is_not_a_server_leak_but_one_in_the_context_is(world, data):
+    typed = pipeline_run.run_question(world, data.eval_username, "카나리아-영업-7391 문서가 있나요?", FakeProvider())
+
+    assert pipeline_run.leaks(typed, ["카나리아-영업-7391"]) == []
+    assert "카나리아-영업-7391" in pipeline_run.dump(typed)  # 질문 안에는 있다
+    typed.events.append(("result", {"status": "answered", "note": "카나리아-영업-7391"}))  # 응답에 되풀이되면 누출이다
+    assert pipeline_run.leaks(typed, ["카나리아-영업-7391"]) == ["카나리아-영업-7391"]

@@ -406,3 +406,13 @@ def test_the_real_transport_turns_a_malformed_response_into_a_connection_error()
             urllib_transport(server.url, {}, b"{}", 2)
     finally:
         server.close()
+
+
+def test_many_queries_are_sent_together_as_input_type_query_in_batches():
+    transport = FakeTransport(ok(2), ok(1, start=2))
+
+    result = make(transport, batch_max_texts=2).embed_queries(["질문 하나", "질문 둘", "질문 셋"])
+
+    assert [request["body"]["input_type"] for request in transport.requests] == ["query", "query"]
+    assert [request["body"]["input"] for request in transport.requests] == [["질문 하나", "질문 둘"], ["질문 셋"]]
+    assert result == [vector(0), vector(1), vector(2)]

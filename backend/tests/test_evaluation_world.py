@@ -4,6 +4,7 @@ import pytest
 from django.db.models import Count
 
 from evaluation import corpus, world
+from tests.evaluation_helpers import module_world, world as shared_world  # noqa: F401
 from library.documents.models import Chunk, ChunkBlock, ChunkEmbedding, Document, DocumentVersion, IndexJob
 from library.embeddings.fake import FakeEmbedder
 from search.api import allowed_documents
@@ -13,8 +14,8 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def loaded():
-    return world.build_world(FakeEmbedder())
+def loaded(shared_world):
+    return shared_world
 
 
 def test_every_corpus_document_ends_ready_with_an_active_index_and_chunks_with_embeddings(loaded):
@@ -58,13 +59,13 @@ def test_loading_the_same_corpus_again_changes_nothing(loaded):
     assert (Document.objects.count(), DocumentVersion.objects.count(), IndexJob.objects.count(), Chunk.objects.count()) == before
 
 
-def test_a_smaller_chunk_size_makes_more_chunks_and_is_recorded_on_the_job():
-    small = world.build_world(FakeEmbedder(), max_chars=200)
-    small_count = Chunk.objects.count()
-    spec = set(IndexJob.objects.values_list("chunk_spec__max_chars", flat=True))
+def test_a_smaller_chunk_size_makes_more_chunks_and_is_recorded_on_the_job(loaded):
+    small = world.build_world(FakeEmbedder(), max_chars=200)  # 공유 세계(800)와 별개의 조직에 올라간다
+    org_ids = [org.id for org in small.organizations.values()]
+    spec = set(IndexJob.objects.filter(org_id__in=org_ids).values_list("chunk_spec__max_chars", flat=True))
 
     assert spec == {200}
-    assert small_count > len(small.documents) * 1.5
+    assert Chunk.objects.filter(org_id__in=org_ids).count() > Chunk.objects.filter(org_id__in=[o.id for o in loaded.organizations.values()]).count() * 1.5
 
 
 def test_the_pdfs_are_indexed_per_page_and_the_text_files_by_line_locators(loaded):

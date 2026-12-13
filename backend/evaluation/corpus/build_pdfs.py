@@ -7,7 +7,7 @@
 import sys
 from pathlib import Path
 
-from evaluation.corpus.pdf_sources import PDF_SOURCES
+from evaluation import corpus
 
 FILES = Path(__file__).resolve().parent / "files"
 FONT = "HYSMyeongJo-Medium"
@@ -55,7 +55,7 @@ def build(key, pages, directory=FILES):
 
 def main():
     FILES.mkdir(parents=True, exist_ok=True)
-    for key, pages in PDF_SOURCES.items():
+    for key, pages in corpus.all_pdf_sources().items():
         print(build(key, pages))
 
 

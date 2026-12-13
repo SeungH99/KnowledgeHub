@@ -73,12 +73,10 @@ def test_every_document_parses_with_the_real_parser_into_blocks_with_locators():
 
 
 def test_the_pdfs_have_the_paragraphs_and_pages_of_their_source_text(tmp_path):
-    from evaluation.corpus.pdf_sources import PDF_SOURCES
-
     for document in corpus.documents():
         if document.format != "pdf":
             continue
-        pages = PDF_SOURCES[document.key]
+        pages = corpus.pdf_pages(document.key)
         blocks = corpus.parse(document)
         assert [b.text for b in blocks] == [p for page in pages for p in page], document.key
         assert max(b.locator["page"] for b in blocks) == len(pages)
@@ -86,9 +84,8 @@ def test_the_pdfs_have_the_paragraphs_and_pages_of_their_source_text(tmp_path):
 
 def test_regenerating_the_pdfs_gives_the_committed_bytes(tmp_path):
     from evaluation.corpus import build_pdfs
-    from evaluation.corpus.pdf_sources import PDF_SOURCES
 
-    for key, pages in PDF_SOURCES.items():
+    for key, pages in corpus.all_pdf_sources().items():
         regenerated = build_pdfs.build(key, pages, directory=tmp_path)
         assert regenerated.read_bytes() == (corpus.FILES / f"{key}.pdf").read_bytes(), key
 
@@ -97,3 +94,54 @@ def test_only_enabled_phase_one_formats_appear_in_the_corpus():
     enabled = {definition.name for definition in registry.enabled_formats()}
 
     assert {d.format for d in corpus.documents()} <= enabled
+
+
+# 방해 문서(distractors): 손으로 쓴 핵심 문서만으로는 청크가 40개 안팎이라 Recall@5가 너무 쉽다.
+
+def test_the_distractor_documents_make_the_corpus_large_and_the_chunk_size_matter():
+    from library.formats import chunking
+
+    documents = corpus.documents()
+    chunks = {
+        size: sum(len(chunking.chunk_blocks(d.format, corpus.parse(d), size)) for d in documents) for size in (300, 800)
+    }
+
+    assert len(documents) >= 85
+    assert {d.format for d in documents if d.key.startswith("d")} == {"pdf", "md", "txt"}
+    assert chunks[300] >= 200 and chunks[300] / chunks[800] >= 1.4, chunks
+
+
+def test_regenerating_the_distractor_files_gives_the_committed_text():
+    from evaluation.corpus import distractors
+
+    entries = distractors.plan()
+    assert len(entries) >= 55 and len({e["key"] for e in entries}) == len(entries)
+    for entry in entries:
+        content = distractors.render(entry)
+        path = corpus.FILES / entry["file"]
+        if entry["file"].endswith(".pdf"):
+            assert path.is_file() and content == corpus.pdf_pages(entry["key"]), entry["key"]  # 파일 내용은 위 PDF 시험이 파서로 확인한다
+        else:
+            assert path.read_bytes().decode("utf-8") == content, entry["key"]
+
+
+def test_no_distractor_contains_an_expected_passage_a_canary_or_a_word_of_a_no_evidence_question():
+    from evaluation import dataset
+
+    data = dataset.load()
+    passages = {dataset.squash(e.passage) for e in data.all_evidence()}
+    for document in corpus.documents():
+        if not document.key.startswith("d"):
+            continue
+        text = " ".join(block.text for block in corpus.parse(document))
+        assert not CANARY.search(text), document.key
+        assert not [p for p in passages if p in dataset.squash(text)], document.key
+        for word in ("주차", "재택", "성과급", "해외 지사", "동호회"):
+            assert word not in text, (document.key, word)
+
+
+def test_hidden_and_other_org_distractors_exist_so_the_leak_checks_have_more_to_catch():
+    documents = {d.key: d for d in corpus.documents() if d.key.startswith("d")}
+
+    assert sum(1 for d in documents.values() if d.org == "hanbit") >= 5
+    assert sum(1 for d in documents.values() if d.departments == ("영업팀",)) >= 5

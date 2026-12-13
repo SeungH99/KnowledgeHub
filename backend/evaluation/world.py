@@ -6,8 +6,8 @@
 """
 
 import hashlib
-import secrets
 import uuid
+from pathlib import Path
 from dataclasses import dataclass, field
 
 from django.contrib.auth.hashers import make_password
@@ -54,14 +54,18 @@ class World:
         return AccessScope(org_id=membership.org_id, user_id=membership.user_id, folder_id=folder_id)
 
 
+# 같은 파일(내용 주소 경로)의 파서 출력은 세계를 여러 번 만들 때(청크 크기 비교, 시험) 다시 읽지 않는다. 키에 내용 해시가 들어 있어 파일이 바뀌면 새로 읽는다.
+_PARSED = {}
+
+
 def in_process_parse(max_chars=None):
     """파싱 자식 프로세스 없이 같은 파서 코드(`pipeline.process`)로 읽고 청크 크기만 max_chars로 다시 묶는 `parse` 함수. 같은 파일은 한 번만 읽는다."""
-    cache = {}
 
     def parse(format_name, path, *, heartbeat=None):
-        if (format_name, str(path)) not in cache:
-            cache[format_name, str(path)] = pipeline.process(format_name, str(path))
-        processed = cache[format_name, str(path)]
+        key = (format_name, Path(path).name)  # 원본 저장소는 내용 주소(경로 끝이 sha256)라 같은 이름은 같은 내용이다
+        if key not in _PARSED:
+            _PARSED[key] = pipeline.process(format_name, str(path))
+        processed = _PARSED[key]
         chunks = chunking.chunk_blocks(format_name, processed.blocks, max_chars)
         return ParseOutput(blocks=processed.blocks, html=processed.html, chunks=chunks, vm_hwm_kb=0, seconds=0.0)
 
@@ -146,6 +150,7 @@ def build_world(embedder, *, max_chars=None, parse=None, password=None, isolated
     """
     prefix = "eval-" if isolated else ""
     organizations = {key: (uuid.uuid4(), name) for key, (_, name) in ORGANIZATIONS.items()} if isolated else None
-    _, orgs, departments, users = seed_world(password or secrets.token_urlsafe(16), organizations=organizations, username_prefix=prefix)
+    # 평가 세계의 계정은 로그인하지 않으므로 비밀번호를 해시하지 않는다(password=None은 쓸 수 없는 비밀번호).
+    _, orgs, departments, users = seed_world(password, organizations=organizations, username_prefix=prefix)
     built = World(dict(orgs), dict(departments), dict(users), username_prefix=prefix)
     return load_documents(built, embedder, parse=parse or in_process_parse(max_chars), max_chars=max_chars)

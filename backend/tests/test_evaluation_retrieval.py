@@ -2,9 +2,10 @@
 
 import pytest
 
-from evaluation import dataset, retrieval, world as world_module
+from evaluation import dataset, retrieval
 from library.embeddings.fake import FakeEmbedder
 from search import hybrid
+from tests.evaluation_helpers import module_world, world  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -12,11 +13,6 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(scope="module")
 def data():
     return dataset.load()
-
-
-@pytest.fixture
-def world():
-    return world_module.build_world(FakeEmbedder())
 
 
 def chunk(doc, passage, version=1):

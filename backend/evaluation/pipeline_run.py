@@ -121,9 +121,20 @@ def dump(run):
     return "\n".join(parts)
 
 
+def _typed_by_the_user(run):
+    """사용자가 직접 입력한 글(현재 질문과 모델 맥락으로 보낸 이전 질문). 질문에 금지 문자열을 써 넣은 것은 서버의 누출이 아니라 사용자가 아는 글이다."""
+    texts = {run.question}
+    for request in run.requests:
+        texts.update(request.prior_questions)
+        texts.add(request.question)
+    return texts
+
+
 def leaks(run, forbidden):
-    """모델 입력과 응답 어디에든 나오는 금지 문자열."""
+    """사용자가 입력한 글을 뺀 모델 입력과 응답 어디에든 나오는 금지 문자열."""
     text = dump(run)
+    for typed in sorted(_typed_by_the_user(run), key=len, reverse=True):
+        text = text.replace(typed, "").replace(json.dumps(typed, ensure_ascii=False)[1:-1], "")
     return [item for item in forbidden if item in text]
 
 

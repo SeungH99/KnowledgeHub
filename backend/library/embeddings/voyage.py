@@ -98,6 +98,13 @@ class VoyageEmbedder:
     def embed_query(self, text):
         return self._embed([text], "query")[0]
 
+    def embed_queries(self, texts):
+        """질의 여러 개를 input_type=query로 배치해 보낸다(평가 녹화용. 서비스 경로는 질의마다 `embed_query`다). 같은 순서의 벡터 목록."""
+        vectors = []
+        for batch in self._batches(texts):
+            vectors.extend(self._embed(batch, "query"))
+        return vectors
+
     def _batches(self, texts):
         batch, chars = [], 0
         for text in texts:
