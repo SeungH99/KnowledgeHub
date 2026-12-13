@@ -24,3 +24,7 @@ coverage/
 *.tsbuildinfo
 # pdf.js 자원은 prebuild가 node_modules에서 복사한다(frontend/scripts/copy-pdfjs-assets.mjs)
 frontend/public/pdfjs/
+
+# 평가 실행 결과(이슈 18): 호출별 원자료와 요약은 커밋하지 않는다. 사용자가 고른 녹화 벡터(recorded/)와 직전 기록(baseline/)과 리포트(report/)는 커밋한다.
+backend/evaluation/results/*
+!backend/evaluation/results/.gitkeep

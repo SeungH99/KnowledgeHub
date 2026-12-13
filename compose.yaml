@@ -25,11 +25,13 @@ x-django-environment: &django-environment
   KH_ENABLED_FORMATS: ${KH_ENABLED_FORMATS:-pdf,md,txt}
   # 업로드 원본의 내용 주소 저장소(로컬 볼륨, 외부 저장 서비스 없음). 아래 originals-data 볼륨이 이 경로에 붙는다.
   KH_ORIGINAL_STORAGE_ROOT: ${KH_ORIGINAL_STORAGE_ROOT:-/data/originals}
-  # 임베딩 백엔드: 비워 두면 VOYAGE_API_KEY가 있을 때만 voyage이고 없으면 fake(결정적 가짜, 네트워크 없음)다. CI에는 키가 없어 fake로 돈다.
+  # 임베딩 백엔드: 비워 두면 VOYAGE_API_KEY가 있을 때만 voyage이고 없으면 fake(결정적 가짜, 네트워크 없음)다. recorded는 저장소의 녹화 벡터 재생이다. CI에는 키가 없어 fake로 돈다.
   # 키는 .env에만 두고 커밋하지 않는다. 지역 범위 Atlas 키는 KH_EMBEDDING_ENDPOINT를 그 지역 주소로 바꾼다(기본 https://ai.mongodb.com/v1/embeddings).
   KH_EMBEDDING_BACKEND: ${KH_EMBEDDING_BACKEND:-}
   VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
   KH_EMBEDDING_ENDPOINT: ${KH_EMBEDDING_ENDPOINT:-https://ai.mongodb.com/v1/embeddings}
+  # recorded 백엔드(KH_EMBEDDING_BACKEND=recorded, 이슈 18)가 재생하는 녹화 벡터 파일. 비워 두면 이미지 안 evaluation/recorded/embeddings.jsonl.gz다. 진짜 호출 0회, 비밀값 없음.
+  KH_EMBEDDING_RECORDED_FILE: ${KH_EMBEDDING_RECORDED_FILE:-}
   # 생성(Claude) 백엔드: 비워 두면 ANTHROPIC_API_KEY가 있을 때만 anthropic(claude-sonnet-5-5)이고 없으면 fake(결정적 가짜, 네트워크 없음, 키 없는 fixture 모드)다. CI에는 키가 없어 fake로 돈다.
   # 키는 .env에만 두고 커밋하지 않는다. KH_GENERATION_ENABLED=0이면 모든 질의가 근거 전용이고 Claude 송신은 0회다(공개 시연 스위치).
   KH_GENERATION_BACKEND: ${KH_GENERATION_BACKEND:-}
