@@ -221,7 +221,7 @@ def test_the_uncited_block_rate_and_the_downgrades_it_causes_are_reported():
 
     summary = generation.summarize(records)
 
-    assert summary["uncited"] == {"blocks": 1, "total_blocks": 5, "rate": pytest.approx(0.2), "downgraded_calls": 1, "glue_blocks": 0}
+    assert summary["uncited"] == {"blocks": 1, "total_blocks": 5, "rate": pytest.approx(0.2), "downgraded_calls": 1, "glue_blocks": 0, "supported_blocks": 0}
 
 
 def test_the_proposals_follow_the_budget_the_cost_tail_the_first_turn_count_that_stops_improving_and_the_cheapest_arm_among_equals():
@@ -483,3 +483,32 @@ def test_the_summary_reports_glue_blocks_next_to_the_uncited_rate():
     summary = generation.summarize(records)
 
     assert summary["uncited"]["glue_blocks"] == 2 and summary["uncited"]["blocks"] == 1
+
+
+# 이슈 49: 인용 문단이 뒷받침하는 같은 문장 조각은 주장도 연결 글도 아니라 따로 센다
+
+class WithSupportedClause(FakeProvider):
+    """인용 문단의 앞 30자를 인용 없는 조건절로 앞에 붙인다(문단 글이라 뒷받침된다)."""
+
+    def generate(self, request):
+        response = super().generate(request)
+        quoted = response.parts[0].citations[0].cited_text
+        return replace(response, parts=[TextPart(quoted[:30]), *response.parts])
+
+
+@pytest.mark.django_db
+def test_a_supported_clause_is_counted_on_its_own_and_is_neither_an_uncited_claim_nor_glue(world, data):
+    record = generation.execute(
+        world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "A01", None), provider_factory=lambda arm: WithSupportedClause(), guard=generation.SpendGuard(cap_micro=10**9)
+    )
+
+    assert record["uncited_parts"] == 0 and record["supported_parts"] == 1 and record["glue_parts"] == 0 and record["total_parts"] == 1
+    assert record["valid_citation"] is True and record["status"] == "answered"
+
+
+def test_the_summary_reports_supported_blocks_next_to_glue_and_the_failing_uncited_blocks():
+    records = [rec("full", "medium", "A01", uncited_parts=1, total_parts=3, glue_parts=2, supported_parts=3, status="evidence_only", valid_citation=False), rec("full", "medium", "A02", uncited_parts=0, total_parts=2)]
+
+    summary = generation.summarize(records)
+
+    assert summary["uncited"]["supported_blocks"] == 3 and summary["uncited"]["glue_blocks"] == 2 and summary["uncited"]["blocks"] == 1
