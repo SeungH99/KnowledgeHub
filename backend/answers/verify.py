@@ -59,63 +59,110 @@ def is_glue(text):
     return len(_squash(text)) <= GLUE_MAX_CHARS and not _DIGIT.search(text) and not _NEGATION.search(text) and not _KOREAN_AMOUNT.search(text)
 
 
-# 인용 문단에서 글자 그대로 옮긴 같은 문장 조각(이슈 49, 사용자 결정 2026-12-14, 리뷰 2회차에서 바꿔 쓴 글은 받지 않기로 했다). 인용 없는 조각이 같은 문장 안에서 인용 조각 바로 옆에 있고
-# 그 인용 조각의 인용 문단(문단 하나씩 따로) 안에 글자 그대로 있으면 주장이 아니다. 낱말 유사도(2-gram)·숫자·부정 표지 대조는 정직한 바꿔 쓰기와 뜻을 뒤집은 글을 가르지 못해 두지 않는다.
+# 인용 문단에서 글자 그대로 옮긴 같은 문장 조각(이슈 49). 사용자는 인용 없는 조각 때문의 실패를 고치라고 결정했다(2026-12-14). 글자 그대로 옮긴 글로 한정하는 설계는 메인 세션이 두 차례 리뷰 뒤에 골랐다.
+# 인용 없는 조각이 같은 문장 안에서 인용 조각 바로 옆에 있고 그 인용 조각의 인용 문단(문단 하나씩 따로) 안에 글자 그대로 있으면 주장이 아니다.
+# 낱말 유사도(2-gram)·숫자·부정 표지 대조는 정직한 바꿔 쓰기와 뜻을 뒤집은 글을 가르지 못해 두지 않는다.
 # 보증은 출처 연결이다: 그 말이 독자가 열어 볼 수 있는 인용 문단 안에 있다. 문단 뜻과 같다는 것까지는 보지 않는다(인용 블록의 글과 인용 문단의 대조도 지금 없다).
 # `support_report`의 규칙:
-#   1. 조각과 문단을 NFKC로 바꾼다.
+#   1. 조각과 문단을 NFC(정준 정규화만)로 바꾼다. 호환 정규화(NFKC)는 쓰지 않는다: 위첨자·전각·분수 글자가 화면에서는 다른데 같은 글로 접히기 때문이다.
 #   2. 조각 앞의 "네," "예,"만 뗀다(다른 머리는 떼지 않는다). 양 끝의 공백과 쉼표를 벗기고, 남은 글이 없으면 받지 않는다.
 #   3. 조각의 공백 토큰이 문단 하나의 연속한 토큰 열과 같아야 한다(문단을 이어 붙이지 않는다). 기호까지 모든 글자를 비교하고, 다음 차이만 무시한다:
-#      열 첫 문단 토큰 앞의 여는 괄호·따옴표, 열 마지막 문단 토큰 뒤의 구두점·닫는 괄호·따옴표, 조각 마지막 토큰 뒤의 구두점. 토큰 안에서 시작하거나 끝나는 일치는 일치가 아니다.
-#   4. 열 바로 앞 문단 토큰이 부정어(안, 못, no, not, never, non, without, except, cannot, n't 꼴)이면 받지 않는다. 그 토큰이 문장을 끝내는 토큰이면 부정어가 아니다.
+#      열 첫 문단 토큰 앞의 여는 괄호·따옴표, 열 마지막 문단 토큰 뒤의 구두점·닫는 괄호·따옴표(문단 쪽만, 조각 쪽은 쉼표와 공백뿐). 토큰 안에서 시작하거나 끝나는 일치는 일치가 아니다.
+#   4. 열 바로 앞 문단 토큰이나, 열이 든 문장(앞 문장 끝 표시나 줄바꿈 뒤부터)에서 열 앞에 있는 문단 토큰이 부정어이면 받지 않는다. 부정어는 글자만 남겨(기호·강조 표시·서식 문자 제외) 대소문자를 무시하고 견준다.
 _ANSWER_HEAD = re.compile(r"^\s*(?:네|예)\s*,\s*")
 _EDGE = " \t\r\n,"
 _OPENERS = "([{\"'“‘「『"
 _TRAILERS = ".,;:!?)]}\"'”’」』"
-_NEGATORS = frozenset({"안", "못", "no", "not", "never", "non", "without", "except", "cannot"})
-_SENTENCE_END = (".", "?", "!", "。", "\n", "\r")
+_NEGATORS = frozenset(
+    {"안", "못", "no", "not", "never", "non", "without", "except", "cannot", "nor", "neither", "nobody", "nothing", "none", "unless", "hardly", "rarely", "seldom", "barely"}
+)
+_SENTENCE_END = (".", "?", "!", "。", "．", "？", "！", "…", "\n", "\r")
 _CLOSERS = " \t)]}\"'”’」』»›》〉"  # 문장 끝 뒤에 붙는 닫는 표시. 끝을 볼 때 걷어 낸다
+_EMPHASIS = "*_~`"  # 마크다운 강조 표시. 끝·앞을 볼 때 걷어 낸다
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "`": "'"})
 
 CONNECTOR, GLUE, SUPPORTED, CLAIM = "connector", "glue", "supported", "claim"
 
 
-def _nfkc(text):
-    return unicodedata.normalize("NFKC", text)
+def _nfc(text):
+    return unicodedata.normalize("NFC", text)
+
+
+def _is_format(char):
+    return unicodedata.category(char) == "Cf"  # 폭 없는 공백, 방향 표시 같은 서식 문자
 
 
 def ends_sentence(text):
-    """끝(뒤쪽 공백과 닫는 따옴표·괄호는 뺀다)이 `.` `?` `!` `。` 또는 줄바꿈이면 문장이 거기서 끝난다."""
-    return _nfkc(text).rstrip(_CLOSERS).endswith(_SENTENCE_END)
+    """끝(뒤쪽 공백, 닫는 따옴표·괄호, 마크다운 강조 표시, 서식 문자는 뺀다)이 `.` `?` `!` `。` `…` 또는 줄바꿈이면 문장이 거기서 끝난다."""
+    text = _nfc(text)
+    end = len(text)
+    while end and (text[end - 1] in _CLOSERS or text[end - 1] in _EMPHASIS or _is_format(text[end - 1])):
+        end -= 1
+    return text[:end].endswith(_SENTENCE_END)
 
 
 def starts_with_sentence_break(text):
-    """앞(공백 제외)이 문장 끝 표시나 줄바꿈이면 이 글은 앞 문장을 끝내는 글자로 시작한다."""
-    return _nfkc(text).lstrip(" \t").startswith(_SENTENCE_END)
+    """앞(공백, 마크다운 강조 표시, 서식 문자 제외)이 문장 끝 표시나 줄바꿈이면 이 글은 앞 문장을 끝내는 글자로 시작한다."""
+    text = _nfc(text)
+    start = 0
+    while start < len(text) and (text[start] in " \t" or text[start] in _EMPHASIS or _is_format(text[start])):
+        start += 1
+    return text[start:].startswith(_SENTENCE_END)
 
 
 def _is_negator(token):
-    word = token.strip(_OPENERS + _TRAILERS).replace("’", "'").lower()
-    return word in _NEGATORS or word.endswith("n't")
+    """토큰이 부정어인가: 글자만 남기고(기호·강조·서식 문자 제외) 대소문자를 무시해 목록과 견주고, `n't` 꼴은 가장자리 기호만 벗기고 본다."""
+    cleaned = "".join(char for char in token.translate(_APOSTROPHES) if not _is_format(char)).casefold()
+    if "".join(char for char in cleaned if unicodedata.category(char).startswith("L")) in _NEGATORS:
+        return True
+    return cleaned.strip("".join(char for char in set(cleaned) if not char.isalpha())).endswith("n't")
 
 
-def _same_token(wanted, got, *, first, last, clause_last):
-    forms = {got}
-    if first:
-        forms |= {form.lstrip(_OPENERS) for form in forms}
-    if last:
+def _tokens(text):
+    """(공백 토큰 목록, 토큰마다 새 줄에서 시작하는지). 줄바꿈도 문장 경계라 간격을 같이 본다."""
+    tokens, new_line, last_end = [], [], 0
+    for match in re.finditer(r"\S+", text):
+        tokens.append(match.group())
+        new_line.append("\n" in text[last_end : match.start()] or "\r" in text[last_end : match.start()])
+        last_end = match.end()
+    return tokens, new_line
+
+
+def _first_forms(token, single):
+    forms = {token, token.lstrip(_OPENERS)}
+    if single:
         forms |= {form.rstrip(_TRAILERS) for form in forms}
-    wanted_forms = {wanted, wanted.rstrip(_TRAILERS)} if clause_last else {wanted}
-    return bool(forms & wanted_forms)
+    return forms
 
 
-def _contains_run(wanted, tokens):
+def _last_forms(token):
+    return {token, token.rstrip(_TRAILERS)}
+
+
+def _negator_before(tokens, new_line, start):
+    """열 앞 토큰 중 부정어가 있는가: 바로 앞 토큰과, 열이 든 문장의 시작부터 열 앞까지의 토큰."""
+    if not start:
+        return False
+    sentence = start
+    while sentence > 0 and not new_line[sentence] and not ends_sentence(tokens[sentence - 1]):
+        sentence -= 1
+    return any(_is_negator(token) for token in {*tokens[sentence:start], tokens[start - 1]})
+
+
+def _contains_run(wanted, paragraph):
+    tokens, new_line = _tokens(paragraph)
     size = len(wanted)
-    for start in range(len(tokens) - size + 1):
-        window = tokens[start : start + size]
-        if not all(_same_token(wanted[i], window[i], first=i == 0, last=i == size - 1, clause_last=i == size - 1) for i in range(size)):
+    if size > len(tokens):
+        return False
+    index = {}
+    for position, token in enumerate(tokens[: len(tokens) - size + 1]):
+        for form in _first_forms(token, size == 1):
+            index.setdefault(form, []).append(position)
+    middle = wanted[1:-1]
+    for start in index.get(wanted[0], ()):
+        if size > 1 and (tokens[start + 1 : start + size - 1] != middle or wanted[-1] not in _last_forms(tokens[start + size - 1])):
             continue
-        before = tokens[start - 1] if start else None
-        if before is not None and not before.rstrip(_CLOSERS).endswith(_SENTENCE_END) and _is_negator(before):
+        if _negator_before(tokens, new_line, start):
             continue
         return True
     return False
@@ -124,7 +171,7 @@ def _contains_run(wanted, tokens):
 @dataclass(frozen=True)
 class SupportReport:
     """조각 하나를 인용 문단에 견준 결과. `head`는 뗀 "네,"·"예,"(없으면 빈 문자열), `paragraph`는 글자 그대로 들어 있던 문단과 그 번호(`paragraph_index`, 후보 목록 안 위치).
-    `reason`은 받지 못한 이유다: `empty`(남는 글이 없다), `not_verbatim`(어느 문단에도 글자 그대로 없다)."""
+    `reason`은 받지 못한 이유다: `empty`(남는 글이 없다), `not_verbatim`(어느 문단에도 글자 그대로 없거나 부정어가 앞에 있다)."""
 
     ok: bool
     reason: str = ""
@@ -135,14 +182,14 @@ class SupportReport:
 
 def support_report(text, paragraphs):
     """`paragraphs`는 인용 문단의 글 목록이다(문단마다 따로 후보다)."""
-    text = _nfkc(text)
+    text = _nfc(text)
     match = _ANSWER_HEAD.match(text)
     head = match.group().strip() if match else ""
     wanted = text[match.end() :].strip(_EDGE).split() if match else text.strip(_EDGE).split()
     if not wanted:
         return SupportReport(False, "empty", head)
     for index, paragraph in enumerate(paragraphs):
-        if _contains_run(wanted, _nfkc(paragraph).split()):
+        if _contains_run(wanted, _nfc(paragraph)):
             return SupportReport(True, "", head, paragraph, index)
     return SupportReport(False, "not_verbatim", head)
 

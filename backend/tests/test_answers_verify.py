@@ -188,7 +188,7 @@ def test_no_parts_means_no_verified_citation():
     assert verify([], SENT).failure == "NO_VERIFIED_CITATION"
 
 
-# 이슈 49: 같은 문장에서 인용 조각 바로 옆에 붙은 인용 없는 조각은 그 인용 문단에서 글자 그대로 옮긴 글일 때만 받는다(2026-12-14 사용자 결정, 리뷰 2회차). 바꿔 쓴 글은 받지 않는다.
+# 이슈 49: 같은 문장에서 인용 조각 바로 옆에 붙은 인용 없는 조각은 그 인용 문단에서 글자 그대로 옮긴 글일 때만 받는다(2026-12-14 사용자가 인용 없는 조각 실패를 고치라고 결정했고, 글자 그대로 한정은 메인 세션이 두 차례 리뷰 뒤에 골랐다). 바꿔 쓴 글은 받지 않는다.
 # 가상 코퍼스의 문단을 줄여 쓴다.
 P_TRAVEL, P_SALES, P_CARD, P_ORDER, P_LEAVE = (
     "국내 출장을 마친 직원은 복귀일부터 영업일 기준 5일 이내에 출장비를 정산해야 한다. 기한을 넘기면 정산이 다음 달 급여일로 이월된다.",
@@ -327,7 +327,7 @@ def test_a_clause_is_checked_against_each_cited_paragraph_separately_and_reports
     assert support_report("네, 연 매출이 10억 원 이상인 거래처는", [first, second]).head == "네,"
 
 
-def test_a_negator_token_right_before_the_run_rejects_it_unless_that_token_ends_a_sentence():
+def test_a_negator_token_right_before_the_run_rejects_it():
     assert not supported("개인 카드로 안 결제한다.", "결제한다")
     assert not supported("개인 카드로 못 결제한다.", "결제한다")
     assert not supported("Refunds are not allowed.", "allowed")
@@ -339,9 +339,9 @@ def test_a_negator_token_right_before_the_run_rejects_it_unless_that_token_ends_
     assert not supported("Everything except weekends is open.", "weekends is open")
     assert not supported("NOT allowed.", "allowed")  # 대소문자를 가리지 않는다
     assert not supported('"Not" allowed.', "allowed")  # 가장자리 구두점은 벗기고 비교한다
-    assert supported("해당 없음 안. 결제한다.", "결제한다")  # 문장이 거기서 끝난 토큰은 부정이 아니다
-    assert supported("It is not. Allowed after 30 days.", "Allowed after 30 days")
     assert supported("It is allowed.", "allowed")
+    assert supported("Staff want a client count.", "a client count")  # "want"·"client"는 n't 꼴이 아니다
+    assert supported("Staff want a client count.", "client count")
 
 
 def test_the_same_words_in_a_different_paragraph_than_the_adjacent_citation_are_not_support():
@@ -398,9 +398,11 @@ def test_edge_punctuation_is_the_only_difference_that_is_ignored():
     assert not supported("금액 <100만 원이면", "100만 원이면")  # 비교 기호는 여는 괄호가 아니다
 
 
-def test_full_width_digits_and_letters_are_read_as_ordinary_ones():
-    assert supported("보증금은 30만 원이다.", "보증금은 ３０만 원이다")
-    assert not supported("보증금은 30만 원이다.", "보증금은 ３１만 원이다")
+def test_full_width_digits_and_letters_are_not_read_as_ordinary_ones():
+    # 호환 정규화(NFKC)를 쓰지 않는다: 화면에서 다르게 보이는 글이 같은 글로 접히지 않는다.
+    assert supported("보증금은 30만 원이다.", "보증금은 30만 원이다")
+    assert not supported("보증금은 30만 원이다.", "보증금은 ３０만 원이다")
+    assert not supported("보증금은 ３０만 원이다.", "보증금은 30만 원이다")
 
 
 def test_the_same_number_written_differently_is_not_a_copy():
@@ -558,10 +560,13 @@ def test_known_limit_a_short_claim_passes_as_glue_before_any_support_check():
     assert verify(parts, DOC).ok
 
 
-def test_the_paragraph_is_normalised_too_and_trailing_punctuation_of_the_clause_is_ignored():
-    assert supported("보증금은 ３０만 원이다.", "보증금은 30만 원이다")  # 문단의 전각 숫자
-    assert supported("법인 카드로 결제한다", "법인 카드로 결제한다.")  # 조각 끝 토큰의 구두점만 무시한다
-    assert supported("법인 카드로 결제한다", "법인 카드로 결제한다?!")
+def test_only_canonical_normalisation_is_applied_to_both_sides():
+    # 자모로 풀어 쓴 한글(NFD)은 같은 글자로 본다(정준 정규화).
+    import unicodedata
+
+    assert supported("법인 카드로 결제한다.", unicodedata.normalize("NFD", "법인 카드로 결제한다"))
+    assert supported(unicodedata.normalize("NFD", "법인 카드로 결제한다."), "법인 카드로 결제한다")
+    assert not supported("법인 카드로. 결제한다", "법인 카드로 결제한다")
     assert not supported("법인 카드로 결제한다", "법인 카드로. 결제한다")  # 가운데 구두점은 글자다
 
 
@@ -569,3 +574,155 @@ def test_the_answer_particle_head_needs_its_comma():
     paragraph = "연 매출이 10억 원 이상인 거래처는 추가 서류를 낸다."
 
     assert not supported(paragraph, "네 연 매출이 10억 원 이상인 거래처는")  # 쉼표 없는 "네"는 머리가 아니라 첫 토큰이다
+
+
+# 이슈 49 리뷰 3회차: 눈에 다르게 보이는 글, 부정어 가리기, 문장 경계 가리기, 끝 구두점, 속도
+
+def _suffix_after(paragraph, lead, clause):
+    """문단을 인용한 앞 조각(`lead`, 끝나지 않은 글) 바로 뒤에 붙은 인용 없는 조각이 받아들여지는가."""
+    chunk = SentChunk(uuid.UUID(int=200), [paragraph])
+    head = TextPart(lead, [Citation(f"kh:chunk:{chunk.chunk_id}", paragraph, 0, 0, 1)])
+    return verify([head, TextPart(clause)], [chunk]).ok
+
+
+@pytest.mark.parametrize(
+    "paragraph, clause",
+    [
+        ("법인카드 1회 결제 한도는 105원이다.", " 한도는 10⁵원이다."),  # 위첨자 5
+        ("비율은 1/2이다.", "비율은 ½이다"),
+        ("비율은 1⁄2이다.", "비율은 ½이다"),
+        ("1단계에서 승인한다.", "①단계에서 승인한다"),
+        ("코드는 103이다.", "코드는 10³이다"),
+        ("보증금은 30만 원이다.", "보증금은 ３０만 원이다"),  # 전각 숫자
+        ("Refunds are allowed.", "Ｒefunds are allowed"),  # 전각 영문
+    ],
+)
+def test_text_that_only_looks_alike_after_compatibility_folding_is_not_a_copy(paragraph, clause):
+    assert not supported(paragraph, clause)
+
+
+def test_the_look_alike_clause_is_rejected_as_a_suffix_clause_too():
+    paragraph = "법인카드 1회 결제 한도는 105원이다."
+
+    assert _suffix_after(paragraph, "법인카드 1회 결제", " 한도는 105원이다.")  # 비교 기준: 글자가 같으면 받는다
+    assert not _suffix_after(paragraph, "법인카드 1회 결제", " 한도는 10⁵원이다.")
+
+
+@pytest.mark.parametrize(
+    "paragraph, clause",
+    [
+        ("Refunds are **not** issued for orders over 100 dollars.", " issued for orders over 100 dollars."),
+        ("Refunds are _not_ issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are ~~not~~ issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are `not` issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are not​ issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are not— issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are not… issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("Refunds are n*ot issued for orders over 100 dollars.", "issued for orders over 100 dollars."),
+        ("개인 카드는 _못_ 결제한다.", "결제한다"),
+        ("개인 카드는 **안** 결제한다.", "결제한다"),
+        ("It isn't allowed.", "allowed"),
+        ("It isn’t allowed.", "allowed"),
+        ("It isn't** allowed.", "allowed"),
+    ],
+)
+def test_a_negator_hidden_by_symbols_or_invisible_characters_still_rejects_the_run(paragraph, clause):
+    assert not supported(paragraph, clause)
+
+
+@pytest.mark.parametrize(
+    "paragraph, clause",
+    [
+        ("Employees may not, under any circumstances, claim more than 100 dollars per day.", " claim more than 100 dollars per day."),
+        ("No single employee may claim more than 100 dollars per day.", "employee may claim more than 100 dollars per day."),
+        ("Unless approved, staff may claim 100 dollars.", "staff may claim 100 dollars."),
+        ("개인 카드로는 안 되고 법인 카드로 결제한다.", "법인 카드로 결제한다"),
+        ("개인 카드로는 못 쓰고 법인 카드로 결제한다.", "법인 카드로 결제한다"),
+        ("It is not. Allowed after 30 days.", "Allowed after 30 days"),  # 바로 앞 토큰은 문장이 끝나도 본다
+        ("해당 없음 안. 결제한다.", "결제한다"),
+    ],
+)
+def test_a_negator_earlier_in_the_same_sentence_rejects_the_run(paragraph, clause):
+    assert not supported(paragraph, clause)
+
+
+@pytest.mark.parametrize("negator", ["nor", "neither", "nobody", "nothing", "none", "unless", "hardly", "rarely", "seldom", "barely", "Never", "NON", "cannot", "no"])
+def test_every_listed_negator_rejects_a_run_later_in_its_sentence(negator):
+    assert not supported(f"Staff {negator} often may claim 100 dollars.", "may claim 100 dollars.")
+    assert supported("Staff often may claim 100 dollars.", "may claim 100 dollars.")  # 비교 기준
+
+
+def test_a_negator_in_a_previous_sentence_or_line_does_not_reject_the_run():
+    assert supported("Refunds are not issued. Orders over 100 dollars qualify.", "Orders over 100 dollars qualify.")
+    assert supported("Refunds are not issued\nOrders over 100 dollars qualify", "Orders over 100 dollars qualify")  # 줄바꿈도 문장 경계다
+    assert supported("개인 카드로는 안 된다. 법인 카드로 결제한다.", "법인 카드로 결제한다")
+    assert supported("**Refunds are not issued.** Orders over 100 dollars qualify.", "Orders over 100 dollars qualify.")
+    assert supported(P_ORDER, " 500만 원을 넘으면 ")  # 부정은 열 뒤에 있다
+    assert supported("Refunds are not issued... Orders over 100 dollars qualify.", "Orders over 100 dollars qualify.")  # 말줄임표도 문장 끝이다
+
+
+@pytest.mark.parametrize("ending", [".​", ".**", "**.**", ".​**", "_._", "~~.~~", ".`", "…", "...", ".”​", ". ​"])
+def test_a_cited_part_whose_end_is_hidden_behind_emphasis_or_invisible_marks_still_ends_the_sentence(ending):
+    paragraph = "법인카드 한도는 50만원이다. 초과 시 팀장 승인이 반드시 필요하다."
+
+    assert _suffix_after(paragraph, "법인카드 한도는 50만원이다", "초과 시 팀장 승인이 반드시 필요하다")  # 비교 기준: 끝나지 않은 앞 조각
+    assert not _suffix_after(paragraph, "법인카드 한도는 50만원이다" + ending, "초과 시 팀장 승인이 반드시 필요하다")
+
+
+@pytest.mark.parametrize("start", ["​. ", "**. ", "…", "​\n", "…​"])
+def test_an_uncited_part_that_starts_with_hidden_sentence_break_marks_is_a_new_sentence(start):
+    paragraph = "법인카드 한도는 50만원이다. 초과 시 팀장 승인이 반드시 필요하다."
+
+    assert not _suffix_after(paragraph, "법인카드 한도는 50만원이다", start + "초과 시 팀장 승인이 반드시 필요하다")
+
+
+def test_an_ellipsis_ends_a_prefix_clause_too():
+    assert not verify([TextPart(CARD_CLAUSE.rstrip() + "…"), cited("팀장 승인이 필요합니다.", 0, 2)], DOC).ok
+    assert not verify([TextPart(CARD_CLAUSE.rstrip() + "​."), cited("팀장 승인이 필요합니다.", 0, 2)], DOC).ok
+    assert not verify([TextPart(CARD_CLAUSE.rstrip() + ".**"), cited("팀장 승인이 필요합니다.", 0, 2)], DOC).ok
+
+
+def test_only_a_trailing_comma_is_ignored_at_the_end_of_the_clause():
+    assert not supported("The order was approved.", "The order was approved?")
+    assert not supported("The order was approved.", "The order was approved!")
+    assert not supported("The order was approved.", "The order was approved;")
+    assert supported("그는 승인하며 지급한다.", "그는 승인하며,")  # 쉼표
+    assert supported("그는 승인하며, 지급한다.", "그는 승인하며")  # 문단 쪽 쉼표
+    assert supported("건을 승인한다.", "건을 승인한다")  # 문단 쪽 마침표
+    assert supported("건을 승인한다.", "건을 승인한다.")  # 같은 글자
+    assert not supported("건을 승인한다", "건을 승인한다.")  # 조각에만 있는 마침표는 글자가 다르다
+    assert supported("건을 승인한다.", "건을 승인한다 , ")  # 쉼표와 공백
+
+
+def test_a_large_paragraph_and_a_long_clause_are_matched_in_well_under_a_second():
+    import time
+
+    tokens = [f"w{index}" for index in range(20_000)]
+    paragraph = " ".join(tokens)
+    clause = " ".join(tokens[7_000:8_000])
+    started = time.perf_counter()
+
+    report = support_report(clause, [paragraph])
+    repeated = support_report(" ".join(["가"] * 999 + ["나"]), [" ".join(["가"] * 20_000)])
+
+    assert report.ok and report.paragraph_index == 0
+    assert not repeated.ok
+    assert time.perf_counter() - started < 1.0
+
+
+def test_the_sentence_boundary_helpers_look_through_emphasis_invisible_marks_and_closers():
+    from answers.verify import ends_sentence, starts_with_sentence_break
+
+    for text in ("끝이다.", "끝이다.**", "**끝이다.**", "_끝이다._", "끝이다.​", "끝이다.​**", '끝이다."', "끝이다.)", "끝이다…", "끝이다...", "끝이다．", "끝이다？", "끝이다\n", "끝이다。"):
+        assert ends_sentence(text), text
+    for text in ("끝이다", "끝이다,", "끝이다**", "끝이다​", "끝이다 ", "끝이다．5"):
+        assert not ends_sentence(text), text
+    for text in (". 다음", "​. 다음", "**. 다음", "…다음", "\n다음", "。다음", "？다음"):
+        assert starts_with_sentence_break(text), text
+    for text in ("다음", " 다음", "​다음", "**다음", ", 다음"):
+        assert not starts_with_sentence_break(text), text
+
+
+def test_a_negator_with_an_invisible_character_inside_a_contraction_still_rejects_the_run():
+    assert not supported("It isn'​t allowed.", "allowed")
+    assert not supported("It is​n't allowed.", "allowed")
