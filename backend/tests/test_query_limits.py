@@ -91,3 +91,11 @@ def test_the_daily_cap_and_session_limit_follow_the_2026_12_14_measurement():
     # 하루 10세션이 세션 한도를 다 써도 호출 p95 $0.0170 기준으로 상한 안이어야 한다: 10 x 7 x 0.0170 = $1.19.
     assert settings.DEMO_SESSION_GENERATION_LIMIT == 7
     assert 10 * settings.DEMO_SESSION_GENERATION_LIMIT * 17_000 <= settings.GENERATION_DAILY_CAP_MICRO_USD
+
+
+def test_the_prior_turns_and_chunks_follow_the_2026_12_14_follow_up_measurement():
+    # 이슈 49 확정: 후속 질문 재측정(이름표 반영 뒤, T마다 20건)에서 기계 대용 정확도가 T1 0.70, T2 0.75, T3 0.65, T4 0.75, T5 0.65라 한 건이 5점인 오차 범위였다(추세 없음).
+    assert settings.QUERY_PRIOR_TURNS == 2
+    # P 4 = 2턴 x 2청크. 평가의 이전 턴은 청크를 하나씩만 인용해 P 2(도구 제안)를 여러 청크 인용 턴으로는 재지 못했다.
+    assert settings.QUERY_PRIOR_CHUNKS == 4
+    assert settings.QUERY_NEW_CANDIDATES == 8  # N은 그대로다

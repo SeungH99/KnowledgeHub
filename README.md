@@ -204,7 +204,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 | 모델·사고·effort | `claude-sonnet-5-5`, `thinking: between_tools`, `effort: medium`, `max_tokens` 1,500 | 문서(2026-12-11): Sonnet 5.5는 `thinking: disabled`가 400이고 `between_tools`가 가장 낮은 설정이며 effort high 이하에서만 받습니다. effort는 OPEN-14에 따라 생성 평가에서 low·medium·between_tools를 비교해 고정합니다 |
 | SDK 시간·재시도 | `timeout` 45초, `max_retries` 1, `retry-after` 상한 10초 | SDK 기본(10분, 2회)을 쓰지 않습니다. SDK 2.20.0은 응답의 `retry-after`만큼 기다리고 상한이 플랫폼 한도인 약 49.7일뿐이라서(코드 확인, 시험 `test_a_huge_retry_after_is_cut_to_the_cap...`) 응답 훅으로 줄입니다. 호출 최악 벽시계 = 2 x 45 + 10 = 100초 |
 | 처리 마감·gunicorn | 처리 마감 170초(임베딩 50 + 검색 5 + 호출 100 + 여유 15), gunicorn gthread `--threads 8 --timeout 240 --graceful-timeout 240`, 프로세스당 처리 스레드 4개 | 값 사이의 관계는 `tests/test_query_limits.py`(Dockerfile CMD 포함)가 지킵니다. 부하 측정은 아직 없습니다(OPEN-05·24) |
-| 이전 턴·청크 | T 3, P 6, 새 후보 N 8, 근거 전용의 근거 최대 5개, 질문 500자 | 측정 뒤 배분(OPEN-11)이라 임의의 시작값입니다 |
+| 이전 턴·청크 | T 2, P 4, 새 후보 N 8, 근거 전용의 근거 최대 5개, 질문 500자 | T·P는 확정(2026-12-14, 이슈 49): 후속 질문 재측정(후속 20건, 이름표 반영 뒤) 기계 대용 정확도 T1 0.70, T2 0.75, T3 0.65, T4 0.75, T5 0.65(한 건이 5점이라 추세 없음), 입력 토큰 p50 T1 6,129, T2 6,459, T3 6,907. P 4 = 2턴 x 2청크(평가의 이전 턴이 청크를 하나씩만 인용해 P 2는 여러 청크 인용 턴으로 재지 못했다). N 8과 나머지는 잠정입니다 |
 | 지출 | 일일 상한 $1.30(1,300,000 마이크로 달러), 단가 입력 $2·출력 $10·캐시 읽기 $0.10·캐시 쓰기 $2.50 per MTok, 글자당 토큰 상한 2 | 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫을 가정한 값입니다. 단가는 문서(2026-12-11)와 같습니다 |
 | 정산 규칙 | `usage`가 있으면 그 값. 없으면 호출의 모든 시도가 공급자의 깨끗한 거절(429와 408·409를 뺀 4xx)이면 0, 시간 초과·연결 실패·5xx·408·409가 한 번이라도 있으면 예약액 전부 | 재시도(`max_retries` 1)의 앞 시도가 이미 과금됐을 수 있어서 보수적으로 잡습니다(`ProviderResponse.possibly_billed`, 시험 `test_a_failure_without_usage_is_possibly_billed...`) |
 | 시연 | 방문 세션당 생성 7회, 시연 전체 동시 3건, IP당 1건 | D8·D13의 N 값(측정 뒤) |
@@ -424,7 +424,9 @@ docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
 
 그 뒤 main 세션이 결과 파일(`results/retrieval_sweep.*`, `generation_*`)을 읽어 값(청크 크기, 후보 수, RRF 상수, τ, T, P, effort, 일일 상한, 세션 한도)을 `config/limits.py`에 넣고 `manage.py eval_report`로 리포트를 다시 만들어 커밋합니다. 코드 변경은 없습니다.
 
-**사람이 채점하는 지표**: 정확 응답률(정답인가)과 핵심 주장 근거(핵심 주장을 실제 인용이 받치는가)는 `results/scoring_sheet.csv`에 호출마다 한 줄로 나옵니다. 기계가 채점하는 지표: 유효 인용 100%, 정답 근거(버전·위치·문단) 인용 여부, 보류 10/10, 누출 0건, 인용 없는 주장 블록 비율(허용된 연결 글은 `glue_blocks`로 따로 셉니다)과 그로 인한 근거 전용 전락 수(OPEN-09), 응답 모델(fallback 감지).
+**사람이 채점하는 지표**: 정확 응답률(정답인가)과 핵심 주장 근거(핵심 주장을 실제 인용이 받치는가)는 `results/scoring_sheet.csv`에 호출마다 한 줄로 나옵니다. 기계가 채점하는 지표: 유효 인용 100%, 정답 근거(버전·위치·문단) 인용 여부, 보류 10/10, 누출 0건, 인용 없는 주장 블록 비율(허용된 연결 글은 `glue_blocks`, 인용 문단이 뒷받침하는 같은 문장 조각은 `supported_blocks`로 따로 셉니다)과 그로 인한 근거 전용 전락 수(OPEN-09), 응답 모델(fallback 감지).
+
+**저장된 응답 재채점**(이슈 49, 새 API 호출 없음): `docker compose exec backend python manage.py eval_rescore <generation_calls.jsonl> [--follow-up-only|--exclude-follow-up] [--json 경로]`가 기록의 `raw_parts`로 인용 대조를 다시 돌려 통과로 바뀐 호출 수와 새로 받아들인 조각(커버리지, 글자 수)을 보여 줍니다. 기록에 보낸 문단이 없어 인용 본문 `cited_text`를 지원 글로 삼습니다. 2026-12-14 후속 질문 재측정 100회에서 인용 대조 실패 25회 중 11회가 통과로 바뀌고(받아들인 조각 16개, 최대 23자) 후속이 아닌 기록 90회의 실패 5회는 그대로입니다. 보증은 출처 연결(그 말이 독자가 열어 볼 인용 문단에 있다)이지 문단 뜻과 같다는 것까지는 아닙니다.
 
 ### 포트
 
