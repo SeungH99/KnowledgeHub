@@ -1,6 +1,6 @@
 """Claude Messages API 공급자(공식 `anthropic` SDK, 시스템 아키텍처 4.1 ⑦, 7절, OPEN-12·14).
 
-요청: 모델 `claude-sonnet-5-5`, user 메시지 하나에 `search_result` 블록(문단마다 text 블록, 인용 켬)과 이전 질문 맥락과 현재 질문.
+요청: 모델 `claude-sonnet-5-5`, user 메시지 하나에 `search_result` 블록(문단마다 text 블록, 인용 켬)과 이전 질문 맥락(있을 때)과 현재 질문(이전 질문이 있으면 "현재 질문:" 이름표).
 SDK `timeout`·`max_retries`를 명시한다(기본 10분·2회를 쓰지 않는다). `max_tokens`와 effort는 설정으로 고정하고, Sonnet 5.5가 400으로 거절하는
 인자(`temperature` 등 표집 인자, 강제 `tool_choice`, `thinking: disabled`, 예산형 thinking)는 보내지 않는다. 서버 측 fallback도 보내지 않는다(ER-FALLBACK).
 thinking은 `between_tools`(앞선 생각 없음, effort high 이하에서만 받는다)다. 스트리밍은 쓰지 않는다(`max_tokens`가 작아 10분 한도와 무관하고,
@@ -88,7 +88,10 @@ def build_messages(request):
     if request.prior_questions:
         lines = "\n".join(f"- {question}" for question in request.prior_questions)
         content.append({"type": "text", "text": f"이전 질문(해석용 맥락, 근거 아님):\n{lines}"})
-    content.append({"type": "text", "text": request.question})
+    # 이전 질문이 있으면 현재 질문에 이름표를 붙인다. 이름표가 없으면 모델이 현재 질문을 이전 질문 목록의 일부로 읽는다(2026-12-14 측정: 후속 120회 중 20회).
+    # 첫 질문은 이전 질문 목록이 없어 헷갈릴 일이 없으므로 모양을 그대로 둔다.
+    question = f"현재 질문:\n{request.question}" if request.prior_questions else request.question
+    content.append({"type": "text", "text": question})
     return [{"role": "user", "content": content}]
 
 

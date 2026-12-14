@@ -9,7 +9,7 @@ import json
 import httpx2
 import pytest
 
-from answers.providers.anthropic_provider import AnthropicProvider
+from answers.providers.anthropic_provider import AnthropicProvider, build_messages
 from answers.providers.base import GenerationRequest, Outcome, SearchResultInput
 
 CHUNK = "kh:chunk:aaaaaaaa-0000-4000-8000-000000000001"
@@ -115,7 +115,16 @@ def test_the_request_has_the_model_search_results_with_citations_and_no_sampling
     }
     assert context["type"] == "text" and "해석용 맥락" in context["text"] and "근거 아님" in context["text"]
     assert "지난 질문입니다." in context["text"]
-    assert question == {"type": "text", "text": "발주 승인은 누가 하나요?"}
+    assert question == {"type": "text", "text": "현재 질문:\n발주 승인은 누가 하나요?"}
+
+
+def test_the_current_question_is_labelled_apart_from_the_prior_question_list():
+    content = build_messages(make_request(prior=["첫 질문", "둘째 질문"]))[0]["content"]
+
+    assert [block["text"] for block in content if block["type"] == "text"] == [
+        "이전 질문(해석용 맥락, 근거 아님):\n- 첫 질문\n- 둘째 질문",
+        "현재 질문:\n발주 승인은 누가 하나요?",
+    ]
 
 
 def test_without_prior_questions_there_is_no_context_block():
@@ -129,6 +138,7 @@ def test_without_prior_questions_there_is_no_context_block():
 
     kinds = [block["type"] for block in sent[0]["messages"][0]["content"]]
     assert kinds == ["search_result", "text"]
+    assert sent[0]["messages"][0]["content"][1] == {"type": "text", "text": "발주 승인은 누가 하나요?"}  # 첫 질문 모양은 그대로(이름표 없음)
 
 
 def test_a_cited_answer_is_parsed_with_citations_and_usage():
