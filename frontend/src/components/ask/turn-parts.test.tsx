@@ -190,6 +190,39 @@ describe("AnswerView (DR2, DR16, DR19)", () => {
     ]);
   });
 
+  it("keeps a sentence the model split at a citation in one paragraph, with the connector blocks between the parts", () => {
+    const split = answered({
+      answer: {
+        blocks: [
+          { text: "50만 원 미만은 팀장이 승인하고,", citation_ids: ["c1"] },
+          { text: " ", citation_ids: [] },
+          { text: "500만 원을 넘으면 본부장이 승인합니다.", citation_ids: ["c2"] },
+          { text: "입니다. 다만", citation_ids: [] },
+        ],
+      },
+    });
+    render(<AnswerView result={split} onOpenCitation={() => undefined} />);
+
+    const paragraph = screen.getByText("50만 원 미만은 팀장이 승인하고,").closest("p");
+    expect(paragraph).toBe(screen.getByText("500만 원을 넘으면 본부장이 승인합니다.").closest("p"));
+    expect(paragraph).toBe(screen.getByText("입니다. 다만").closest("p"));
+    expect(paragraph?.className).toContain("whitespace-pre-wrap");
+    expect(paragraph?.textContent).toContain("승인하고,");
+    expect(within(paragraph as HTMLElement).getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("breaks the paragraph only where the model wrote a blank line (a connector block with \\n\\n)", () => {
+    const broken = answered({
+      answer: { blocks: [{ text: "첫 문단입니다.", citation_ids: ["c1"] }, { text: "\n\n", citation_ids: [] }, { text: "둘째 문단입니다.", citation_ids: ["c2"] }] },
+    });
+    render(<AnswerView result={broken} onOpenCitation={() => undefined} />);
+
+    const paragraph = screen.getByText("첫 문단입니다.").closest("p");
+    expect(paragraph).toBe(screen.getByText("둘째 문단입니다.").closest("p"));
+    expect(paragraph?.textContent).toMatch(/첫 문단입니다\.[\s\S]*\n\n[\s\S]*둘째 문단입니다\./);
+    expect(paragraph?.className).toContain("whitespace-pre-wrap");
+  });
+
   it("gives the same citation id the same number", () => {
     render(<AnswerView result={answered()} onOpenCitation={() => undefined} />);
 

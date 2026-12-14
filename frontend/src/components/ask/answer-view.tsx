@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import type { CitationItem, QueryResult } from "@/lib/api/queries";
 import { CitationMarker } from "@/components/ui/citation-marker";
 import { Icon } from "@/components/ui/icon";
@@ -68,10 +68,12 @@ export function AnswerView({ result, live = false, turnId = null, onOpenCitation
 
   return (
     <div className="flex flex-col gap-space-base">
-      <div className="flex flex-col gap-space-md text-answer text-text">
+      {/* 모델은 문장을 인용 경계에서 끊어 보낸다. 블록마다 문단을 만들면 한 문장이 여러 줄로 갈라지므로 한 흐름에 이어 붙이고(연결 블록 " ", "하고,"도 그대로),
+          문단 나눔은 모델이 쓴 "\n\n"(whitespace-pre-wrap)에서만 생긴다. 번호 표식은 블록 글 바로 뒤(DR19). */}
+      <p className="m-0 whitespace-pre-wrap text-answer text-text">
         {(result.answer?.blocks ?? []).map((block, index) => (
-          <p key={index} className="m-0 whitespace-pre-wrap">
-            {block.text}
+          <Fragment key={index}>
+            <span>{block.text}</span>
             {block.citation_ids.map((id, position) => {
               const citation = byId.get(id);
               if (!citation) return null;
@@ -88,9 +90,9 @@ export function AnswerView({ result, live = false, turnId = null, onOpenCitation
                 </span>
               );
             })}
-          </p>
+          </Fragment>
         ))}
-      </div>
+      </p>
 
       {anyUnavailable ? null : (
         <p className="m-0 flex items-center gap-space-sm text-caption text-success">
