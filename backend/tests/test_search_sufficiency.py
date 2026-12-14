@@ -1,4 +1,4 @@
-"""근거 충분성 판정 자리(OPEN-15). τ는 이슈 18에서 정하므로 지금은 구조와 τ가 비어 있을 때의 동작만 고정한다."""
+"""근거 충분성 판정(OPEN-15). 이전 청크, 후보 없음, 벡터 최고 유사도 대 τ 순서다. 키워드 적중은 판정에 쓰지 않는다(이슈 42)."""
 
 import uuid
 
@@ -23,18 +23,26 @@ def test_an_allowed_prior_chunk_counts_as_evidence():
     assert (verdict.sufficient, verdict.reason) == (True, "PRIOR_CHUNKS")
 
 
-def test_a_keyword_hit_is_evidence():
+def test_a_keyword_hit_alone_is_not_evidence():
     verdict = judge(result(keyword_hits=2, top_similarity=0.1), prior_allowed=0, tau=0.5)
 
-    assert (verdict.sufficient, verdict.reason) == (True, "KEYWORD_HIT")
+    assert (verdict.sufficient, verdict.reason) == (False, "BELOW_TAU")
 
 
-def test_without_keyword_hits_the_top_vector_similarity_must_reach_tau():
+def test_the_top_vector_similarity_must_reach_tau_whatever_the_keyword_hits():
     below = judge(result(top_similarity=0.4), prior_allowed=0, tau=0.5)
     at = judge(result(top_similarity=0.5), prior_allowed=0, tau=0.5)
+    at_with_keywords = judge(result(keyword_hits=3, top_similarity=0.5), prior_allowed=0, tau=0.5)
 
     assert (below.sufficient, below.reason) == (False, "BELOW_TAU")
     assert (at.sufficient, at.reason) == (True, "ABOVE_TAU")
+    assert (at_with_keywords.sufficient, at_with_keywords.reason) == (True, "ABOVE_TAU")
+
+
+def test_a_candidate_without_a_vector_similarity_is_below_tau():
+    verdict = judge(result(keyword_hits=2, top_similarity=None), prior_allowed=0, tau=0.5)
+
+    assert (verdict.sufficient, verdict.reason) == (False, "BELOW_TAU")
 
 
 def test_while_tau_is_undecided_the_vector_only_case_is_not_judged_and_passes():

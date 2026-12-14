@@ -45,7 +45,7 @@ PARSE_CONCURRENCY_PER_WORKER = 1
 ROW_WINDOW_MAX_ROWS = 25
 ROW_WINDOW_MAX_CHARS = 4_000
 
-# 청크 글자 수 상한(PDF·마크다운·텍스트 등 행 창이 아닌 형식). 잠정 값이고 규격은 OPEN-18, 임베딩 공급자와 평가 뒤 이슈 18에서 확정한다.
+# 청크 글자 수 상한(PDF·마크다운·텍스트 등 행 창이 아닌 형식). 확정(사용자 확인 2026-12-14, 규격 OPEN-18, 이슈 18 단계 B 실측 뒤).
 # 블록 하나가 이보다 길어도 쪼개지 않고 그 블록 하나로 청크를 만든다(블록은 인용 위치의 최소 단위다).
 CHUNK_MAX_CHARS = 800
 
@@ -79,15 +79,17 @@ INDEX_LEASE_RENEW_SECONDS = 30  # 처리 중 이 간격마다 임대를 연장�
 INDEX_POLL_SECONDS = 2  # 가져갈 작업이 없을 때 다음 폴링까지 기다리는 시간
 INDEX_MAX_ATTEMPTS = 3  # 가져가기(attempt)가 이 값에 닿은 작업은 다시 가져가지 않고 WORKER_LOST로 닫는다
 
-# 검색(시스템 아키텍처 3.3, OPEN-04·12·18). 후보 수와 RRF 상수는 잠정이고 검색 평가(이슈 18)에서 확정한다.
-SEARCH_KEYWORD_LIMIT = 30  # 키워드 갈래가 RRF에 넘기는 후보 수
-SEARCH_VECTOR_LIMIT = 30  # 벡터 갈래(정확 검색)가 RRF에 넘기는 후보 수
+# 검색(시스템 아키텍처 3.3, OPEN-04·12·18). 키워드·벡터 후보 수와 RRF 상수는 확정이다(사용자 확인 2026-12-14, 이슈 18 단계 B 실측 뒤). 나머지는 잠정이다.
+SEARCH_KEYWORD_LIMIT = 30  # 키워드 갈래가 RRF에 넘기는 후보 수(확정 2026-12-14)
+SEARCH_VECTOR_LIMIT = 30  # 벡터 갈래(정확 검색)가 RRF에 넘기는 후보 수(확정 2026-12-14)
 SEARCH_RESULT_LIMIT = 20  # 합친 뒤 돌려주는 후보 수
-SEARCH_RRF_K = 60  # RRF 상수. 원 논문 관례값(Cormack 외 2009)에서 시작한다
+SEARCH_RRF_K = 60  # RRF 상수. 원 논문 관례값(Cormack 외 2009). 확정(2026-12-14)
 SEARCH_MAX_KEYWORDS = 8  # 질의에서 뽑아 LIKE로 거는 낱말 수 상한(낱말마다 GIN 색인을 한 번 훑는다)
 SEARCH_STATEMENT_TIMEOUT_MS = 5_000  # 검색 질의 하나의 DB 시간 상한(SET LOCAL statement_timeout). 넘으면 503 SEARCH_UNAVAILABLE
-# 근거 충분성 판정의 벡터 유사도 하한 τ. 평가셋으로 정하는 값이라 이슈 18 전까지 비어 있다(OPEN-15).
-EVIDENCE_TAU = None
+# 근거 충분성 판정의 벡터 유사도 하한 τ(OPEN-15). 잠정: 단계 B 2026-12-13 실측(voyage-4 녹화 벡터)에서 답변 가능 최저 0.452(A10), 근거 없음 최고 0.394(N02)라
+# 그 사이로 잡았다. 표본이 작다(20건, 10건). 권한 밖 질의는 0.305~0.482라 τ만으로는 다 막지 못하고 ACL이 막는다. 이 값은 voyage-4 기준이다.
+# 보정하지 않은 가짜 임베더에는 적용하지 않는다(config/settings.py와 search/sufficiency.py).
+EVIDENCE_TAU = 0.42
 
 # 질의 처리와 생성(시스템 아키텍처 4.1·4.2·6·7절, OPEN-05·11·12·14, 이슈 9). 아래 값은 모두 잠정이다. 생성 평가(KH-F08, 질문별 `usage`)로 1회 비용과
 # 지연 분포를 잰 뒤 확정하고, T·P는 후속 질문 묶음 측정(OPEN-11)으로 정한다.

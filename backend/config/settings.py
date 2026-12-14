@@ -34,6 +34,10 @@ ORIGINAL_STORAGE_ROOT = os.getenv("KH_ORIGINAL_STORAGE_ROOT", "/data/originals")
 # 키는 환경 변수로만 주고 저장소와 로그에 넣지 않는다. Atlas 모델 API 키의 엔드포인트가 다르면(지역 범위 키) KH_EMBEDDING_ENDPOINT로 바꾼다.
 VOYAGE_API_KEY = os.getenv("VOYAGE_API_KEY", "")
 EMBEDDING_BACKEND = resolve_backend_name(os.getenv("KH_EMBEDDING_BACKEND", ""), VOYAGE_API_KEY)
+# 근거 충분성 τ(config/limits.py)는 voyage-4로 잰 값이다. 보정하지 않은 가짜 임베더는 유사도가 훨씬 낮아 τ를 적용하면 모든 질의가 보류되므로, 가짜 백엔드에서는
+# 값을 비운다(후보가 있으면 통과, search/sufficiency.py). voyage와 recorded 백엔드는 limits의 값을 그대로 쓴다(운영 규칙은 그대로다).
+if EMBEDDING_BACKEND == "fake":
+    EVIDENCE_TAU = None
 EMBEDDING_ENDPOINT = os.getenv("KH_EMBEDDING_ENDPOINT", "https://ai.mongodb.com/v1/embeddings")
 # recorded 백엔드가 재생하는 녹화 벡터 파일(library/embeddings/recorded.py). 기본은 저장소에 커밋하는 evaluation/recorded/embeddings.jsonl.gz다.
 EMBEDDING_RECORDED_FILE = os.getenv("KH_EMBEDDING_RECORDED_FILE") or str(Path(__file__).resolve().parent.parent / "evaluation" / "recorded" / "embeddings.jsonl.gz")
