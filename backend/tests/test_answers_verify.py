@@ -103,7 +103,7 @@ def test_a_claim_without_a_citation_fails_the_whole_answer():
 
 
 @pytest.mark.parametrize("filler", ["", " ", "\n\n", " . ", "- ", "* ", "• ", "1. ", "2) ", "\n- \n", "—", "(", "··· "])
-def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_dropped(filler):
+def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_kept_as_blocks_without_citation_ids(filler):
     parts = [
         TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]),
         TextPart(filler),
@@ -113,7 +113,11 @@ def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_d
     result = verify(parts, SENT)
 
     assert result.ok
-    assert [block["text"] for block in result.blocks] == ["가", "나"]
+    # 모델 글을 그대로 보존한다(이슈 42 리뷰): 연결 블록은 citation_ids가 빈 채 제자리에 남고, 빈 문자열만 보탤 글이 없어 뺀다.
+    kept = [block for block in result.blocks if block["text"] != "가" and block["text"] != "나"]
+    assert [block["text"] for block in result.blocks] == (["가", "나"] if filler == "" else ["가", filler, "나"])
+    assert all(block["citation_ids"] == [] for block in kept)
+    assert result.cited_chunk_ids == [A, B]
 
 
 @pytest.mark.parametrize("claim", ["1", "100원", "10. 항목 설명", "승인 한도는 1000만원", "지 않습니다.", "승인하지 않습니다", "그리고 또 승인합니다만 그것은 다릅니다"])
