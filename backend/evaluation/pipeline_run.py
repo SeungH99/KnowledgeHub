@@ -9,6 +9,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from unittest import mock
 
+from django.test.utils import override_settings
+
 from answers.service import process_query, start_query
 from conversations import citations
 from conversations.models import ResultStatus, TurnStatus
@@ -18,6 +20,7 @@ from evaluation.dataset import squash
 from library.documents.models import Chunk, ChunkBlock
 from library.documents.services import reindex_document
 from library.indexing.processor import process_job
+from search.sufficiency import evidence_tau_for_model
 
 CLIENT_IP = "10.0.0.1"
 
@@ -94,8 +97,10 @@ def run_question(world, username, question, provider, *, conversation=None, embe
     """질문 하나를 끝까지 돌린다. embedder를 주면 질의 임베딩이 그 임베더를 쓴다(녹화 재생)."""
     subject = _subject(world, username)
     patch = mock.patch("search.hybrid.get_embedder", lambda: embedder) if embedder is not None else nullcontext()
+    # 근거 충분성 τ도 그 임베더의 모델 값을 쓴다(녹화 재생은 voyage-4의 τ, 가짜 임베더는 없음).
+    tau = override_settings(EVIDENCE_TAU=evidence_tau_for_model(embedder.model_key)) if embedder is not None else nullcontext()
     before = len(getattr(provider, "requests", []))
-    with patch:
+    with patch, tau:
         job = start_query(
             subject, question=question, conversation=conversation, scope_folder_id=None, client_ip=CLIENT_IP, request_id=request_id
         )

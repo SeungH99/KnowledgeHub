@@ -1,8 +1,8 @@
 """설정 비교 도구(이슈 18, OPEN-15·18). 값을 고르지 않고 비교 표와 제안(proposal)만 낸다. 확정은 사용자 녹화 뒤 main 세션이 한다.
 
-- τ 곡선: 근거 충분성(`search.sufficiency.judge`, 이전 청크 없음)을 그대로 따른다. 키워드 적중이 하나라도 있으면 τ와 상관없이 근거 있음이고, 없으면 최상위 벡터 유사도가 τ 이상일 때만 근거 있음이다.
+- τ 곡선: 근거 충분성(`search.sufficiency.judge`, 이전 청크 없음)을 그대로 따른다. 키워드 적중은 판정에 쓰지 않고(이슈 42), 최상위 벡터 유사도가 τ 이상일 때만 근거 있음이다.
   제안 τ는 답변 가능 질의의 회수를 해치지 않는 최댓값(OPEN-15)이다. 보류 10건(근거 없음 5, 권한 밖 5)에 맞추지 않고 답변 가능 질의로만 정하므로 보류 표본에는 과적합하지 않지만,
-  가장 낮은 벡터 의존 정답의 유사도에 바로 닿아 있어 새 정답 질의를 놓칠 위험이 있다(여유 `margin`을 리포트에 적는다).
+  가장 낮은 정답의 유사도에 바로 닿아 있어 새 정답 질의를 놓칠 위험이 있다(여유 `margin`을 리포트에 적는다). τ 이상인 보류(`not_blocked_at_tau`)는 τ로 막지 못한다(권한 밖은 ACL이 막는다).
 - 격자: 청크 크기 x (키워드·벡터 후보 수) x RRF 상수. 후속 질문 질의 구성(현재 + 직전 대 현재만)은 한 번의 평가에 두 가지가 같이 들어 있다.
 """
 
@@ -18,8 +18,6 @@ TAU_STEP = 0.01
 
 
 def _sufficient(row, tau):
-    if row["keyword_hits"] > 0:
-        return True
     return row["top_similarity"] is not None and row["top_similarity"] >= tau
 
 
@@ -46,16 +44,16 @@ def tau_proposal(rows, step=TAU_STEP):
     kept = [point for point in curve if point["answerable_kept"] == baseline]
     best = kept[-1]
     withheld = [row for row in rows if row["category"] in ("no_evidence", "out_of_permission")]
-    vector_dependent = [row["top_similarity"] for row in rows if row["category"] == "answerable" and row["keyword_hits"] == 0 and row["top_similarity"] is not None]
+    answerable_similarities = [row["top_similarity"] for row in rows if row["category"] == "answerable" and row["top_similarity"] is not None]
     blocked = [row["top_similarity"] for row in withheld if not _sufficient(row, best["tau"]) and row["top_similarity"] is not None]
-    margin = round(min(vector_dependent) - best["tau"], 4) if vector_dependent else None
+    margin = round(min(answerable_similarities) - best["tau"], 4) if answerable_similarities else None
     return {
         "tau_max": best["tau"],
         "answerable_kept": best["answerable_kept"],
         "answerable_total": best["answerable_total"],
         "withheld_blocked": best["withheld_blocked"],
         "withheld_total": best["withheld_total"],
-        "unblockable_by_tau": [row["id"] for row in withheld if row["keyword_hits"] > 0],
+        "not_blocked_at_tau": [row["id"] for row in withheld if _sufficient(row, best["tau"])],
         "curve": [point for point in curve if round(point["tau"] * 20) == point["tau"] * 20],  # 0.05 간격만 싣는다
         "overfit": {
             "answerable_sample": best["answerable_total"],
@@ -64,8 +62,8 @@ def tau_proposal(rows, step=TAU_STEP):
             "highest_blocked_withheld": max(blocked) if blocked else None,
             "text": (
                 f"τ는 답변 가능 {best['answerable_total']}건으로만 정해 보류 {best['withheld_total']}건에는 맞추지 않았다. 다만 표본이 작아 "
-                f"가장 낮은 벡터 의존 정답(유사도 {min(vector_dependent) if vector_dependent else '없음'})과의 여유 {margin}이 곧 새 질의에서의 위험이다. "
-                "키워드 적중이 있는 보류 질의는 τ로 막을 수 없다."
+                f"가장 낮은 정답(유사도 {min(answerable_similarities) if answerable_similarities else '없음'})과의 여유 {margin}이 곧 새 질의에서의 위험이다. "
+                "τ 이상의 유사도를 보인 보류 질의는 τ로 막을 수 없다."
             ),
         },
     }
@@ -118,10 +116,10 @@ def markdown_table(result):
     for size, summary in result["vector_only"].items():
         formats = summary["per_format"]
         lines.append(f"| {size} | {summary['recall_at_5']:.0%} | " + " | ".join(f"{formats[fmt]['recall']:.0%}" if fmt in formats else "-" for fmt in ("md", "txt", "pdf")) + " |")
-    lines += ["", "τ 제안(답변 가능 질의의 회수를 해치지 않는 최댓값. 확정이 아니다)", "", "| chunk | τ 최대 | 정답 유지 | 보류 차단 | 여유 | 키워드로 못 막는 보류 |", "| --- | --- | --- | --- | --- | --- |"]
+    lines += ["", "τ 제안(답변 가능 질의의 회수를 해치지 않는 최댓값. 확정이 아니다)", "", "| chunk | τ 최대 | 정답 유지 | 보류 차단 | 여유 | τ로 못 막는 보류 |", "| --- | --- | --- | --- | --- | --- |"]
     for size, proposal in result["tau"].items():
         lines.append(
             f"| {size} | {proposal['tau_max']} | {proposal['answerable_kept']}/{proposal['answerable_total']} | {proposal['withheld_blocked']}/{proposal['withheld_total']} | "
-            f"{proposal['overfit']['margin_to_lowest_answerable']} | {', '.join(proposal['unblockable_by_tau']) or '-'} |"
+            f"{proposal['overfit']['margin_to_lowest_answerable']} | {', '.join(proposal['not_blocked_at_tau']) or '-'} |"
         )
     return "\n".join(lines) + "\n"

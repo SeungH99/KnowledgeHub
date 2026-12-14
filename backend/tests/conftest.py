@@ -29,6 +29,9 @@ def isolated_original_storage(settings, tmp_path):
 def pin_fake_embedding_backend(settings):
     # 시험은 네트워크를 쓰지 않는다. .env의 KH_EMBEDDING_BACKEND·VOYAGE_API_KEY 값에 흔들리지 않게 가짜 백엔드로 고정한다.
     settings.EMBEDDING_BACKEND = "fake"
+    # 근거 충분성 τ(0.42)는 voyage-4 기준이라 가짜 임베더에는 적용하지 않는다(config/settings.py). .env가 voyage로 띄워도 시험은 같은 값을 본다.
+    # τ를 확인하는 시험은 judge(tau=...)로 직접 주거나 시험 안에서 settings.EVIDENCE_TAU를 정한다.
+    settings.EVIDENCE_TAU = None
 
 
 @pytest.fixture(autouse=True)

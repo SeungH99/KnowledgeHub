@@ -1,7 +1,8 @@
 """인용 대조(시스템 아키텍처 4.1 ⑧, 4.2, OPEN-09·15, API 명세서 4절 "인용 대조").
 
 모델 응답의 `search_result_location`마다 `search_result_index` -> `sent[]`의 청크, `source` = `kh:chunk:{id}`, 문단 범위, 인용 본문을 확인한다.
-인용 없는 블록은 공백·구두점·목록 기호·줄바꿈만 허용한다(엄격). 하나라도 어긋나면 답 전체가 근거 전용이고, 검증된 인용이 0개면 중립 보류다.
+인용 없는 블록은 공백·구두점·목록 기호·줄바꿈이면 버리고, 공백 뺀 12자 이하에 숫자와 부정·예외 표지가 없으면 연결 글(citation_ids 빈 블록)로 남긴다(이슈 42).
+그 밖의 인용 없는 글이 하나라도 있거나 인용이 어긋나면 답 전체가 근거 전용이고, 응답 전체에 인용이 하나도 없거나 검증된 인용이 0개면 중립 보류다.
 """
 
 import uuid
@@ -102,7 +103,7 @@ def test_a_claim_without_a_citation_fails_the_whole_answer():
 
 
 @pytest.mark.parametrize("filler", ["", " ", "\n\n", " . ", "- ", "* ", "• ", "1. ", "2) ", "\n- \n", "—", "(", "··· "])
-def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_dropped(filler):
+def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_kept_as_blocks_without_citation_ids(filler):
     parts = [
         TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]),
         TextPart(filler),
@@ -112,14 +113,68 @@ def test_connectors_made_of_space_punctuation_and_list_markers_are_allowed_and_d
     result = verify(parts, SENT)
 
     assert result.ok
-    assert [block["text"] for block in result.blocks] == ["가", "나"]
+    # 모델 글을 그대로 보존한다(이슈 42 리뷰): 연결 블록은 citation_ids가 빈 채 제자리에 남고, 빈 문자열만 보탤 글이 없어 뺀다.
+    kept = [block for block in result.blocks if block["text"] != "가" and block["text"] != "나"]
+    assert [block["text"] for block in result.blocks] == (["가", "나"] if filler == "" else ["가", filler, "나"])
+    assert all(block["citation_ids"] == [] for block in kept)
+    assert result.cited_chunk_ids == [A, B]
 
 
-@pytest.mark.parametrize("claim", ["그리고 승인합니다", "a", "1", "100원", "10. 항목 설명"])
-def test_letters_and_numbers_are_claims_not_connectors(claim):
+@pytest.mark.parametrize("claim", ["1", "100원", "10. 항목 설명", "승인 한도는 1000만원", "지 않습니다.", "승인하지 않습니다", "그리고 또 승인합니다만 그것은 다릅니다"])
+def test_numbers_negations_and_long_text_are_claims_not_glue(claim):
     parts = [TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]), TextPart(claim)]
 
     assert verify(parts, SENT).failure == "CITATION_CHECK_FAILED"
+
+
+@pytest.mark.parametrize("glue", ["하고,", "입니다. 다만", "참고로", "그리고 승인합니다", "a", "합니다. 그리고 또한"])
+def test_a_short_uncited_fragment_without_digit_or_negation_is_kept_as_glue_with_no_citation_ids(glue):
+    parts = [
+        TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]),
+        TextPart(glue),
+        TextPart("나", [cite(1, 0, 1, "휴가는 팀장에게 신청한다.")]),
+    ]
+
+    result = verify(parts, SENT)
+
+    assert result.ok
+    assert [block["text"] for block in result.blocks] == ["가", glue, "나"]
+    assert result.blocks[1]["citation_ids"] == []
+    assert result.cited_chunk_ids == [A, B]
+
+
+def test_glue_length_counts_non_space_characters_and_stops_at_twelve():
+    twelve = "가나다 라마바 사아자 차카타"  # 공백 빼고 12자
+    thirteen = "가나다 라마바 사아자 차카타파"  # 13자
+    cited = TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")])
+
+    assert verify([cited, TextPart(twelve)], SENT).ok
+    assert verify([cited, TextPart(thirteen)], SENT).failure == "CITATION_CHECK_FAILED"
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ["지 않습니다.", "못합니다", "없습니다", "아닙니다", "아니요", "아닌", "금지", "제외", "불가", "안 됩니다", "안됩니다", "하지 마세요"],
+)
+def test_a_short_fragment_with_a_negation_or_exception_marker_still_fails_the_whole_answer(fragment):
+    parts = [TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]), TextPart(fragment)]
+
+    assert verify(parts, SENT).failure == "CITATION_CHECK_FAILED"
+
+
+def test_the_word_an_inside_another_word_is_not_a_negation_marker():
+    parts = [TextPart("가", [cite(0, 0, 1, "구매 절차를 따른다.")]), TextPart("안내합니다")]
+
+    assert verify(parts, SENT).ok
+
+
+def test_a_response_with_no_citation_at_all_is_no_verified_citation_even_if_it_has_a_claim():
+    refusal = TextPart("제공된 문서에서는 이 내용에 답할 수 없습니다.")
+
+    result = verify([refusal], SENT)
+
+    assert not result.ok and result.failure == "NO_VERIFIED_CITATION"
+    assert verify([TextPart("하고,"), refusal], SENT).failure == "NO_VERIFIED_CITATION"
 
 
 def test_connectors_only_means_no_verified_citation_so_the_answer_is_withheld():

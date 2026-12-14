@@ -220,7 +220,7 @@ def test_the_uncited_block_rate_and_the_downgrades_it_causes_are_reported():
 
     summary = generation.summarize(records)
 
-    assert summary["uncited"] == {"blocks": 1, "total_blocks": 5, "rate": pytest.approx(0.2), "downgraded_calls": 1}
+    assert summary["uncited"] == {"blocks": 1, "total_blocks": 5, "rate": pytest.approx(0.2), "downgraded_calls": 1, "glue_blocks": 0}
 
 
 def test_the_proposals_follow_the_budget_the_cost_tail_the_first_turn_count_that_stops_improving_and_the_cheapest_arm_among_equals():
@@ -423,3 +423,62 @@ def test_the_limit_option_refuses_zero_and_negative_values(tmp_path, shared_buil
     for bad in ("0", "-1"):
         with pytest.raises(CommandError, match="limit"):
             call_command("eval_generation", "--embedder", "fake", "--provider", "fake", "--results-dir", str(tmp_path), "--limit", bad, stdout=io.StringIO())
+
+
+# 이슈 42: 판정과 인용 대조가 바뀐 뒤에도 채점이 맞는다
+
+class WithGlue(FakeProvider):
+    def generate(self, request):
+        response = super().generate(request)
+        return replace(response, parts=[TextPart("참고로"), *response.parts])
+
+
+class Refusing(FakeProvider):
+    def generate(self, request):
+        response = super().generate(request)
+        return replace(response, parts=[TextPart("제공된 문서에서는 이 내용에 답할 수 없습니다.")])
+
+
+class CalibratedLikeVoyage(FakeEmbedder):
+    """진짜 모델처럼 보정된 τ를 갖는 모델 이름을 쓰는 임베더(벡터는 가짜라 유사도가 낮다)."""
+
+    model_key = "voyage-4"
+
+
+@pytest.mark.django_db
+def test_allowed_glue_is_not_an_uncited_claim_and_is_counted_on_its_own(world, data):
+    record = generation.execute(
+        world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "A01", None), provider_factory=lambda arm: WithGlue(), guard=generation.SpendGuard(cap_micro=10**9)
+    )
+
+    assert record["uncited_parts"] == 0 and record["glue_parts"] == 1 and record["total_parts"] == 1
+    assert record["valid_citation"] is True and record["status"] == "answered"
+
+
+@pytest.mark.django_db
+def test_a_refusal_with_no_citation_is_withheld_and_counts_as_a_correct_withhold(world, data):
+    record = generation.execute(
+        world, data, FakeEmbedder(), generation.PlannedCall("full", "medium", "N01", None), provider_factory=lambda arm: Refusing(), guard=generation.SpendGuard(cap_micro=10**9)
+    )
+
+    assert record["status"] == "withheld" and record["withheld_ok"] is True
+    assert record["uncited_parts"] == 1 and record["valid_citation"] is False
+
+
+@pytest.mark.django_db
+def test_a_model_with_a_calibrated_tau_withholds_below_it_before_any_generation_call(world, data):
+    provider = Scripted()
+    call = generation.PlannedCall("full", "medium", "N01", None)
+
+    record = generation.execute(world, data, CalibratedLikeVoyage(), call, provider_factory=lambda arm: provider, guard=generation.SpendGuard(cap_micro=10**9))
+
+    assert record["status"] == "withheld" and record["withheld_ok"] is True
+    assert provider.requests == []  # τ 미만이면 모델을 부르지 않는다
+
+
+def test_the_summary_reports_glue_blocks_next_to_the_uncited_rate():
+    records = [rec("full", "medium", "A01", uncited_parts=1, total_parts=3, glue_parts=2, status="evidence_only", valid_citation=False), rec("full", "medium", "A02", uncited_parts=0, total_parts=2)]
+
+    summary = generation.summarize(records)
+
+    assert summary["uncited"]["glue_blocks"] == 2 and summary["uncited"]["blocks"] == 1

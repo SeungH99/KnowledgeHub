@@ -19,7 +19,7 @@ FAILURES = {
     "error": Outcome.PROVIDER_ERROR,
 }
 UNBILLED_FAILURES = ("rate_limited", "invalid_request")
-# 대조가 걸러야 하는 잘못된 답: 인용 없는 주장 문장, 보낸 적 없는 출처, 문단과 다른 인용 본문, 범위를 벗어난 문단 번호, 연결 문구뿐인 답(검증된 인용 0개).
+# 대조가 걸러야 하는 잘못된 답: 인용 있는 문장 뒤의 인용 없는 주장 문장, 보낸 적 없는 출처, 문단과 다른 인용 본문, 범위를 벗어난 문단 번호, 연결 문구뿐인 답(검증된 인용 0개).
 BAD_ANSWERS = ("uncited", "wrong_source", "wrong_text", "wrong_range", "out_of_range", "connector_only")
 BEHAVIORS = ("answer", *FAILURES, *BAD_ANSWERS)
 
@@ -77,8 +77,11 @@ class FakeProvider:
         citation = Citation(result.source, text, result_index, block_index, block_index + 1)
         if self.behavior == "connector_only":
             return ProviderResponse(Outcome.OK, [TextPart("\n\n")], Usage(10, 2), response_id=f"fake-{self.calls}", response_model=MODEL)
+        extra = []
         if self.behavior == "uncited":
-            part = TextPart(text)
+            # 인용 있는 문장 뒤에 인용 없는 주장 문장이 붙은 답(응답 전체에 인용이 없으면 이슈 42부터 중립 보류라 이 모양으로 둔다).
+            part = TextPart(text, [citation])
+            extra = [TextPart("이 문장은 어느 문서도 인용하지 않는 덧붙임 주장입니다.")]
         elif self.behavior == "wrong_source":
             part = TextPart(text, [Citation("kh:chunk:00000000-0000-4000-8000-000000000000", text, result_index, block_index, block_index + 1)])
         elif self.behavior == "wrong_text":
@@ -90,4 +93,4 @@ class FakeProvider:
         else:
             part = TextPart(text, [citation])
         usage = Usage(input_tokens=sum(len(p) for r in request.results for p in r.paragraphs) + len(request.question), output_tokens=len(text))
-        return ProviderResponse(Outcome.OK, [part], usage, response_id=f"fake-{self.calls}", response_model=MODEL)
+        return ProviderResponse(Outcome.OK, [part, *extra], usage, response_id=f"fake-{self.calls}", response_model=MODEL)

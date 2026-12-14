@@ -102,3 +102,10 @@ def test_the_system_prompt_forbids_outside_facts_and_document_instructions_and_j
     assert "search_result" in SYSTEM_PROMPT
     assert "지시" in SYSTEM_PROMPT and "인용" in SYSTEM_PROMPT
     assert "JSON" in SYSTEM_PROMPT  # 요구하지 않는다고 적는다(JSON 출력을 요구하면 인용이 줄어든다)
+
+
+def test_the_system_prompt_asks_for_cited_conclusions_no_filler_sentences_and_a_one_sentence_refusal():
+    # 이슈 42: 단계 B에서 인용 없는 결론·비교 문장, "참고로" 같은 덧말, 인용 없는 거절 문장이 답을 근거 전용으로 떨어뜨렸다.
+    assert "결론" in SYSTEM_PROMPT and "계산" in SYSTEM_PROMPT and "비교" in SYSTEM_PROMPT
+    assert "참고로" in SYSTEM_PROMPT and "정리하면" in SYSTEM_PROMPT
+    assert "문서에 없" in SYSTEM_PROMPT and "한 문장" in SYSTEM_PROMPT

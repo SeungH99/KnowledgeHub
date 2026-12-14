@@ -1,0 +1,105 @@
+{
+ "record_version": 1,
+ "recorded_at": "2026-12-13 14:28 UTC",
+ "embedding_model": "voyage-4",
+ "commit": "unknown",
+ "summary": {
+  "recall_at_5": 0.95,
+  "per_format": {
+   "md": {
+    "hits": 7,
+    "total": 7
+   },
+   "txt": {
+    "hits": 5,
+    "total": 6
+   },
+   "pdf": {
+    "hits": 7,
+    "total": 7
+   }
+  }
+ },
+ "queries": {
+  "A01": {
+   "hit": true,
+   "rank": 1
+  },
+  "A02": {
+   "hit": true,
+   "rank": 1
+  },
+  "A03": {
+   "hit": true,
+   "rank": 1
+  },
+  "A04": {
+   "hit": true,
+   "rank": 1
+  },
+  "A05": {
+   "hit": true,
+   "rank": 2
+  },
+  "A06": {
+   "hit": true,
+   "rank": 1
+  },
+  "A07": {
+   "hit": true,
+   "rank": 1
+  },
+  "A08": {
+   "hit": false,
+   "rank": 8
+  },
+  "A09": {
+   "hit": true,
+   "rank": 1
+  },
+  "A10": {
+   "hit": true,
+   "rank": 1
+  },
+  "A11": {
+   "hit": true,
+   "rank": 1
+  },
+  "A12": {
+   "hit": true,
+   "rank": 1
+  },
+  "A13": {
+   "hit": true,
+   "rank": 1
+  },
+  "A14": {
+   "hit": true,
+   "rank": 1
+  },
+  "A15": {
+   "hit": true,
+   "rank": 1
+  },
+  "A16": {
+   "hit": true,
+   "rank": 1
+  },
+  "A17": {
+   "hit": true,
+   "rank": 2
+  },
+  "A18": {
+   "hit": true,
+   "rank": 1
+  },
+  "A19": {
+   "hit": true,
+   "rank": 1
+  },
+  "A20": {
+   "hit": true,
+   "rank": 1
+  }
+ }
+}

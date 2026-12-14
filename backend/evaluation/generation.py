@@ -24,7 +24,7 @@ from django.test.utils import override_settings
 from answers.providers.anthropic_provider import AnthropicProvider
 from answers.providers.base import Outcome, Usage
 from answers.spend import cost_micro_usd, estimate_worst_case
-from answers.verify import SentChunk, is_connector, verify
+from answers.verify import SentChunk, is_connector, is_glue, verify
 from evaluation import leakcheck, pipeline_run, retrieval
 
 MICRO = 1_000_000
@@ -228,12 +228,14 @@ def _record(world, data, call, category, question, accepted, expect, recording, 
     first = recording.calls[0] if recording.calls else None
     raw = first.response if first else None
     request = run.request
-    valid = uncited = total = None
+    valid = uncited = total = glue_parts = None
     parts = []
     if raw is not None and raw.outcome is Outcome.OK:
         valid = verify(raw.parts, _sent_of(request)).ok
-        claims = [part for part in raw.parts if part.citations or not is_connector(part.text)]
-        total, uncited = len(claims), sum(1 for part in claims if not part.citations)
+        # 연결 글(짧고 숫자·부정 표지 없는 인용 없는 조각)은 주장이 아니라 따로 센다(이슈 42). 인용 없는 비율은 주장만 본다.
+        glue = [part for part in raw.parts if not part.citations and not is_connector(part.text) and is_glue(part.text)]
+        claims = [part for part in raw.parts if part.citations or not (is_connector(part.text) or is_glue(part.text))]
+        total, uncited, glue_parts = len(claims), sum(1 for part in claims if not part.citations), len(glue)
         parts = [{"text": p.text, "citations": [{"source": c.source, "cited_text": c.cited_text, "search_result_index": c.search_result_index, "start_block_index": c.start_block_index, "end_block_index": c.end_block_index} for c in p.citations]} for p in raw.parts]
     usage = raw.usage if raw is not None and raw.usage is not None else Usage()
     cited_ids = [item["chunk_id"] for item in run.result.get("citations", [])] if run.events[-1][0] == "result" else []
@@ -270,6 +272,7 @@ def _record(world, data, call, category, question, accepted, expect, recording, 
         "raw_parts": parts,
         "total_parts": total or 0,
         "uncited_parts": uncited or 0,
+        "glue_parts": glue_parts or 0,
         "valid_citation": valid,
         "expected_cited": expected_cited,
         "withheld_ok": withheld_ok,
@@ -328,7 +331,7 @@ def summarize(records):
         "effort": effort,
         "sweep": sweep,
         "withheld": {"ok": sum(1 for r in held if r["withheld_ok"]), "total": len(held)},
-        "uncited": {"blocks": blocks, "total_blocks": total_blocks, "rate": blocks / total_blocks if total_blocks else None, "downgraded_calls": sum(1 for r in records if r["uncited_parts"] and r["status"] != "answered")},
+        "uncited": {"blocks": blocks, "total_blocks": total_blocks, "rate": blocks / total_blocks if total_blocks else None, "downgraded_calls": sum(1 for r in records if r["uncited_parts"] and r["status"] != "answered"), "glue_blocks": sum(r.get("glue_parts", 0) for r in records)},
         "leaks": sum(len(r["leaks"]) for r in records),
         "fallbacks": sum(1 for r in records if r["fallback"]),
         "models": sorted({r["response_model"] for r in records if r["response_model"]}),
