@@ -144,6 +144,7 @@ def test_a_follow_up_call_seeds_the_history_with_t_turns_and_records_the_prior_c
 
     assert record["turns"] == 3 and len(record["prior_questions"]) == 3
     assert record["prior_chunks_sent"] >= 1 and record["input_chars"] > 0
+    assert record["question_blocks"][-1] == "현재 질문:\n" + record["question"]  # 모델이 받은 text 블록에 현재 질문 이름표가 붙는다
 
 
 @pytest.mark.django_db

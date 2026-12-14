@@ -109,6 +109,13 @@ def run_question(world, username, question, provider, *, conversation=None, embe
     return CaseRun(question, job, events, provider, list(getattr(provider, "requests", []))[before:])
 
 
+def text_blocks(request):
+    """모델이 받는 user 메시지의 text 블록(이전 질문 목록, 이름표 붙은 현재 질문). 공급자의 `build_messages`가 만든 그대로다."""
+    from answers.providers.anthropic_provider import build_messages
+
+    return [block["text"] for block in build_messages(request)[0]["content"] if block["type"] == "text"]
+
+
 def dump(run):
     """모델 입력 전체와 결과·이벤트의 모든 필드를 하나의 글로. 누출 검사의 대상이다."""
     parts = []
@@ -119,6 +126,7 @@ def dump(run):
                     "system": request.system,
                     "prior_questions": request.prior_questions,
                     "question": request.question,
+                    "text_blocks": text_blocks(request),
                     "results": [{"source": r.source, "title": r.title, "paragraphs": r.paragraphs} for r in request.results],
                 },
                 ensure_ascii=False,

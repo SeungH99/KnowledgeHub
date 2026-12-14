@@ -83,3 +83,11 @@ def test_the_demo_and_context_limits_are_positive():
 def test_the_effort_and_thinking_choice_is_one_the_model_accepts_together():
     # `between_tools`는 effort high 이하에서만 받는다(문서 Claude Sonnet 5.5 migration guide, 2026-12-11 확인).
     assert settings.GENERATION_EFFORT in ("low", "medium", "high")
+
+
+def test_the_daily_cap_and_session_limit_follow_the_2026_12_14_measurement():
+    # 예산 $100 - 다른 몫 $20 = $80을 공개 60일로 나누면 하루 약 $1.33이라 상한은 $1.30이다.
+    assert settings.GENERATION_DAILY_CAP_MICRO_USD == 1_300_000
+    # 하루 10세션이 세션 한도를 다 써도 호출 p95 $0.0170 기준으로 상한 안이어야 한다: 10 x 7 x 0.0170 = $1.19.
+    assert settings.DEMO_SESSION_GENERATION_LIMIT == 7
+    assert 10 * settings.DEMO_SESSION_GENERATION_LIMIT * 17_000 <= settings.GENERATION_DAILY_CAP_MICRO_USD
