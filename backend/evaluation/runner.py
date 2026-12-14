@@ -18,6 +18,7 @@ from django.db import transaction
 from evaluation import dataset as dataset_module
 from evaluation import gate, leakcheck, record_plan, report, retrieval, world
 from library.embeddings import recorded
+from search.sufficiency import evidence_tau_for_model
 from library.indexing.processor import PARSER_VERSION
 
 BASELINE_DEFAULT = Path(__file__).resolve().parent / "baseline" / "retrieval_record.json"
@@ -119,7 +120,8 @@ def run_gate(
 
     label = embedding_label or f"{embedder.model_key}, 녹화 {embedder.recorded_at or '시각 없음'}"
     previous = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path.exists() else None
-    config = retrieval.SearchConfig.current()
+    # τ는 모델마다 다르다. 스택이 가짜 백엔드로 떠 있어도 관문은 녹화한 모델의 τ로 판정한다(이슈 42).
+    config = retrieval.SearchConfig.current().replace(tau=evidence_tau_for_model(embedder.model_key))
     try:
         with transaction.atomic():
             built = world.build_world(embedder, max_chars=size)

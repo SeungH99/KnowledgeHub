@@ -120,3 +120,33 @@ def test_the_report_of_a_skipped_gate_says_it_was_not_evaluated(tmp_path):
 
     html = path.read_text(encoding="utf-8")
     assert "녹화 벡터가 없어" in html and "평가하지 않았" in html and "<script" not in html
+
+
+class _VoyageNamed(FakeEmbedder):
+    """진짜 모델 이름(voyage-4)으로 녹화한 파일처럼 보이게 하는 로컬 증명용 임베더. 벡터는 가짜다."""
+
+    model_key = "voyage-4"
+
+
+def _config_tau(tmp_path):
+    payload = json.loads((tmp_path / "results" / "retrieval_gate.json").read_text(encoding="utf-8"))
+    return payload["report"]["config"]["tau"]
+
+
+def test_the_gate_judges_with_the_tau_of_the_recorded_model_whatever_the_stack_backend(tmp_path, data, settings):
+    # 이슈 42: CI 스택은 가짜 백엔드(settings.EVIDENCE_TAU 없음)로 떠 있어도 관문은 녹화 모델의 τ로 판정한다.
+    settings.EVIDENCE_TAU = None
+    path = tmp_path / "voyage-named.jsonl.gz"
+    recording.record(record_plan.build(data, PLAN_SIZES), _VoyageNamed(), path, recorded_at="2026-12-13T00:00:00Z")
+
+    gate(tmp_path, path)
+
+    assert _config_tau(tmp_path) == 0.42
+
+
+def test_a_recording_of_the_uncalibrated_fake_embedder_has_no_tau(tmp_path, fake_recording, settings):
+    settings.EVIDENCE_TAU = 0.42
+
+    gate(tmp_path, fake_recording)
+
+    assert _config_tau(tmp_path) is None
