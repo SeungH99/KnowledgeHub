@@ -488,12 +488,12 @@ def test_the_summary_reports_glue_blocks_next_to_the_uncited_rate():
 # 이슈 49: 인용 문단이 뒷받침하는 같은 문장 조각은 주장도 연결 글도 아니라 따로 센다
 
 class WithSupportedClause(FakeProvider):
-    """인용 문단의 앞 30자를 인용 없는 조건절로 앞에 붙인다(문단 글이라 뒷받침된다)."""
+    """인용 문단의 앞 토큰 4개를 글자 그대로 인용 없는 조건절로 앞에 붙인다(문단에서 옮긴 글이라 뒷받침된다)."""
 
     def generate(self, request):
         response = super().generate(request)
         quoted = response.parts[0].citations[0].cited_text
-        return replace(response, parts=[TextPart(quoted[:30]), *response.parts])
+        return replace(response, parts=[TextPart(" ".join(quoted.split()[:4]) + " "), *response.parts])
 
 
 @pytest.mark.django_db

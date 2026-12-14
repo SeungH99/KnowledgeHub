@@ -1,8 +1,9 @@
 """저장된 실제 응답 재채점(이슈 49). 새 API 호출 없이 `generation_calls.jsonl`의 `raw_parts`로 인용 대조(`answers.verify`)를 다시 돌린다.
 
 기록에는 보낸 문단이 없어(`sent[]`를 다시 만들 수 없다) 인용 본문 `cited_text`를 인용 문단 글로 삼는다. 운영 대조는 보낸 문단을 쓰고 `cited_text`가 그 문단과
-같은지 확인하므로(공백 무시) 같은 글이다. 한 가지 차이: 인용 범위가 문단 여럿이면 기록은 이어 붙은 글 하나라 그대로 쓴다. 청크 전체를 아는 것이 아니므로
-"인용하지 않은 옆 문단"의 글은 지원 글에 들지 않는다(운영과 같다). 인용 번호 범위·청크 일치는 여기서 보지 않는다(기록이 이미 운영에서 통과한 응답이다).
+같은지 확인하므로(공백 무시) 같은 글이다. 한 가지 차이: 인용 범위가 문단 여럿이면 운영은 문단마다 따로 후보지만 기록은 이어 붙은 글 하나라 쪼갤 수 없다(그런 인용 수는
+요약 `multi_paragraph_citations`로 알린다). 청크 전체를 아는 것이 아니므로 "인용하지 않은 옆 문단"의 글은 지원 글에 들지 않는다(운영과 같다).
+인용 번호 범위·청크 일치는 여기서 보지 않는다(기록이 이미 운영에서 통과한 응답이다).
 """
 
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ def _resolve(citation):
     if not citation.source.startswith(prefix):
         return None
     try:
-        return UUID(citation.source[len(prefix):]), citation.cited_text
+        return UUID(citation.source[len(prefix):]), [citation.cited_text]
     except ValueError:
         return None
 
@@ -77,10 +78,8 @@ def summarize(records, *, follow_up=None):
             "flips_call": result.flipped,
             "text": accepted.text,
             "support": accepted.support,
-            "coverage": accepted.report.coverage,
-            "chars": accepted.report.chars,
-            "negation": accepted.report.negation,
-            "head": accepted.report.head.strip(),
+            "head": accepted.report.head,
+            "paragraph_index": accepted.report.paragraph_index,
         }
         for result in results
         for accepted in result.accepted
@@ -92,5 +91,7 @@ def summarize(records, *, follow_up=None):
         "flipped": sum(1 for result in results if result.flipped),
         "flipped_cases": [result.label for result in results if result.flipped],
         "accepted_parts": rows,
-        "max_chars": max((row["chars"] for row in rows), default=None),
+        "multi_paragraph_citations": sum(
+            1 for result in results for raw in result.record["raw_parts"] for citation in raw["citations"] if citation["end_block_index"] - citation["start_block_index"] > 1
+        ),
     }

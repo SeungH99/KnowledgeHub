@@ -13,7 +13,7 @@
 
 import re
 import unicodedata
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from uuid import UUID
 
 CHECK_FAILED = "CITATION_CHECK_FAILED"
@@ -25,6 +25,8 @@ _CONNECTOR = re.compile(r"(?:[\s\W_]|\d{1,2}[.)])*")
 # 연결 글 허용 조건(이슈 42). 공백을 뺀 글자 수 상한, 숫자 금지, 부정·예외 표지 금지. 표지는 짧아도 뜻을 바꾸므로(예: "지 않습니다.") 하나라도 있으면 주장으로 본다.
 GLUE_MAX_CHARS = 12
 _DIGIT = re.compile(r"\d")
+# 한글 숫자 금액(삼만 원, 오천 명 ...)도 숫자다. 아라비아 숫자가 없어도 연결 글이 아니다(짧은 주장이 연결 글로 새지 않게 한다).
+_KOREAN_AMOUNT = re.compile(r"[일이삼사오육칠팔구십백천만억조]{2,}\s*(?:원|명|개|건|회|일|년|개월|시간|분|배|퍼센트)")
 _NEGATION = re.compile(r"않|못|없|아니|아닙|아닌|금지|제외|불가|마세요|(?<![가-힣])안(?![가-힣])|안[되돼됩됐]")
 
 
@@ -57,23 +59,22 @@ def is_glue(text):
     return len(_squash(text)) <= GLUE_MAX_CHARS and not _DIGIT.search(text) and not _NEGATION.search(text) and not _KOREAN_AMOUNT.search(text)
 
 
-# 인용 문단이 뒷받침하는 같은 문장 조각(이슈 49, 사용자 결정 2026-12-14). 인용 없는 조각이 같은 문장 안에서 인용 조각 바로 옆에 있고 그 인용 문단의 글로 뒷받침되면 주장이 아니다.
+# 인용 문단에서 글자 그대로 옮긴 같은 문장 조각(이슈 49, 사용자 결정 2026-12-14, 리뷰 2회차에서 바꿔 쓴 글은 받지 않기로 했다). 인용 없는 조각이 같은 문장 안에서 인용 조각 바로 옆에 있고
+# 그 인용 조각의 인용 문단(문단 하나씩 따로) 안에 글자 그대로 있으면 주장이 아니다. 낱말 유사도(2-gram)·숫자·부정 표지 대조는 정직한 바꿔 쓰기와 뜻을 뒤집은 글을 가르지 못해 두지 않는다.
 # 보증은 출처 연결이다: 그 말이 독자가 열어 볼 수 있는 인용 문단 안에 있다. 문단 뜻과 같다는 것까지는 보지 않는다(인용 블록의 글과 인용 문단의 대조도 지금 없다).
-# 조각과 지원 글은 모두 NFKC로 바꾼 뒤 비교한다(전각 숫자·영문). 뒷받침 조건은 전부 만족해야 한다(`support_report`):
-#   1. 한글·영문·숫자 글자 수가 SUPPORTED_MAX_CHARS 이하.
-#   2. 숫자: 소수는 한 숫자("3.5")이고 천 단위 쉼표는 뺀다. 모든 숫자가 지원 글에 있고, 숫자 바로 뒤의 단위 글자(만, 억, 일, 회, % ...)가 있으면 그 숫자와 단위의 짝도 지원 글에 있다.
-#      한글 숫자 금액(삼만 원 등)은 지원 글에 글자 그대로 있다.
-#   3. 부정·예외 표지가 조각이나 지원 글 어디에든 있으면 조각이 지원 글에 글자 그대로 들어 있을 때만 받는다(글자는 한글·영문·숫자만 본다).
-#   4. 표지가 없으면 모든 글자가 지원 글에 있는 2-gram 하나에는 속해야 하고(문단에 없는 글자 바꿔치기를 막는다), 2-gram의 SUPPORTED_MIN_BIGRAM_COVERAGE 이상이 지원 글에 있어야 한다.
-#   5. 위가 안 되면 첫 쉼표에서 나눠, 머리(쉼표 포함)가 연결 글(`is_glue`)이고 나머지가 위 조건을 만족하면 받는다("네, ..."). 머리에 부정 표지가 있으면("아니요, ...") 받지 않는다.
-SUPPORTED_MAX_CHARS = 60  # 조각의 한글·영문·숫자 글자 수 상한(잠정). 실제 응답에서 필요한 길이는 이슈 49 재채점 보고에 있다
-SUPPORTED_MIN_BIGRAM_COVERAGE = 0.8  # 글자 2-gram 중 인용 문단에 있는 비율의 하한(이상)
+# `support_report`의 규칙:
+#   1. 조각과 문단을 NFKC로 바꾼다.
+#   2. 조각 앞의 "네," "예,"만 뗀다(다른 머리는 떼지 않는다). 양 끝의 공백과 쉼표를 벗기고, 남은 글이 없으면 받지 않는다.
+#   3. 조각의 공백 토큰이 문단 하나의 연속한 토큰 열과 같아야 한다(문단을 이어 붙이지 않는다). 기호까지 모든 글자를 비교하고, 다음 차이만 무시한다:
+#      열 첫 문단 토큰 앞의 여는 괄호·따옴표, 열 마지막 문단 토큰 뒤의 구두점·닫는 괄호·따옴표, 조각 마지막 토큰 뒤의 구두점. 토큰 안에서 시작하거나 끝나는 일치는 일치가 아니다.
+#   4. 열 바로 앞 문단 토큰이 부정어(안, 못, no, not, never, non, without, except, cannot, n't 꼴)이면 받지 않는다. 그 토큰이 문장을 끝내는 토큰이면 부정어가 아니다.
+_ANSWER_HEAD = re.compile(r"^\s*(?:네|예)\s*,\s*")
+_EDGE = " \t\r\n,"
+_OPENERS = "([{\"'“‘「『"
+_TRAILERS = ".,;:!?)]}\"'”’」』"
+_NEGATORS = frozenset({"안", "못", "no", "not", "never", "non", "without", "except", "cannot"})
 _SENTENCE_END = (".", "?", "!", "。", "\n", "\r")
 _CLOSERS = " \t)]}\"'”’」』»›》〉"  # 문장 끝 뒤에 붙는 닫는 표시. 끝을 볼 때 걷어 낸다
-_CORE_CHARS = re.compile(r"[가-힣A-Za-z0-9]+")
-_NUMBER = re.compile(r"[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
-_UNIT = re.compile(r"\s*([가-힣A-Za-z%‰])")
-_KOREAN_AMOUNT = re.compile(r"[일이삼사오육칠팔구십백천만억조]{2,}\s*(?:원|명|개|건|회|일|년|개월|시간|분|배|퍼센트)")
 
 CONNECTOR, GLUE, SUPPORTED, CLAIM = "connector", "glue", "supported", "claim"
 
@@ -92,89 +93,67 @@ def starts_with_sentence_break(text):
     return _nfkc(text).lstrip(" \t").startswith(_SENTENCE_END)
 
 
-def _core(text):
-    """한글·영문·숫자만 남긴 값(공백과 구두점을 지운다)."""
-    return "".join(_CORE_CHARS.findall(text))
+def _is_negator(token):
+    word = token.strip(_OPENERS + _TRAILERS).replace("’", "'").lower()
+    return word in _NEGATORS or word.endswith("n't")
 
 
-def _numbers(text):
-    """(숫자, 바로 뒤 단위 글자) 목록. 숫자는 쉼표를 뺀 문자열이고 소수는 한 숫자다. 단위가 없으면 빈 문자열이다."""
-    found = []
-    for match in _NUMBER.finditer(text):
-        unit = _UNIT.match(text, match.end())
-        found.append((match.group().replace(",", ""), unit.group(1) if unit else ""))
-    return found
+def _same_token(wanted, got, *, first, last, clause_last):
+    forms = {got}
+    if first:
+        forms |= {form.lstrip(_OPENERS) for form in forms}
+    if last:
+        forms |= {form.rstrip(_TRAILERS) for form in forms}
+    wanted_forms = {wanted, wanted.rstrip(_TRAILERS)} if clause_last else {wanted}
+    return bool(forms & wanted_forms)
 
 
-def _bigrams(core):
-    return [core[index : index + 2] for index in range(len(core) - 1)]
+def _contains_run(wanted, tokens):
+    size = len(wanted)
+    for start in range(len(tokens) - size + 1):
+        window = tokens[start : start + size]
+        if not all(_same_token(wanted[i], window[i], first=i == 0, last=i == size - 1, clause_last=i == size - 1) for i in range(size)):
+            continue
+        before = tokens[start - 1] if start else None
+        if before is not None and not before.rstrip(_CLOSERS).endswith(_SENTENCE_END) and _is_negator(before):
+            continue
+        return True
+    return False
 
 
 @dataclass(frozen=True)
 class SupportReport:
-    """조각 하나를 인용 문단 글에 견준 결과. `coverage`는 2-gram 비율이고, 글자 그대로를 요구하는 경우(`negation`)는 들어 있으면 1.0 아니면 0.0이다.
-    `negation`은 조각이나 지원 글에 부정·예외 표지가 있다는 뜻이다. `head`는 5번 규칙으로 받았을 때 떼어 낸 연결 글 머리다. `reason`은 받지 못한 이유(받았으면 빈 문자열)."""
+    """조각 하나를 인용 문단에 견준 결과. `head`는 뗀 "네,"·"예,"(없으면 빈 문자열), `paragraph`는 글자 그대로 들어 있던 문단과 그 번호(`paragraph_index`, 후보 목록 안 위치).
+    `reason`은 받지 못한 이유다: `empty`(남는 글이 없다), `not_verbatim`(어느 문단에도 글자 그대로 없다)."""
 
     ok: bool
-    chars: int
-    digits_ok: bool
-    negation: bool
-    coverage: float
-    all_chars_covered: bool = True
-    head: str = ""
     reason: str = ""
+    head: str = ""
+    paragraph: str = ""
+    paragraph_index: int = -1
 
 
-def _check(text, support):
-    core, support_core = _core(text), _core(support)
-    supported_numbers = _numbers(support)
-    known_numbers = {number for number, _ in supported_numbers}
-    known_pairs = set(supported_numbers)
-    digits_ok = all(
-        number in known_numbers and (not unit or (number, unit) in known_pairs) for number, unit in _numbers(text)
-    ) and all(_core(amount) in support_core for amount in _KOREAN_AMOUNT.findall(text))
-    negation = _NEGATION.search(text) is not None or _NEGATION.search(support) is not None
-    if negation or len(core) < 2:  # 표지가 있으면 글자 그대로 들어 있을 때만. 2-gram을 못 만드는 한두 글자도 같다
-        coverage = 1.0 if core and core in support_core else 0.0
-        all_covered = coverage == 1.0
-    else:
-        known = set(_bigrams(support_core))
-        hits = [pair in known for pair in _bigrams(core)]
-        coverage = sum(hits) / len(hits)
-        all_covered = all((hits[i - 1] if i > 0 else False) or (hits[i] if i < len(hits) else False) for i in range(len(core)))
-    if not digits_ok:
-        reason = "number"
-    elif not all_covered:
-        reason = "verbatim" if negation else "uncovered_char"
-    elif coverage < SUPPORTED_MIN_BIGRAM_COVERAGE - 1e-9:
-        reason = "coverage"
-    else:
-        reason = ""
-    return SupportReport(not reason, len(core), digits_ok, negation, coverage, all_covered, "", reason)
+def support_report(text, paragraphs):
+    """`paragraphs`는 인용 문단의 글 목록이다(문단마다 따로 후보다)."""
+    text = _nfkc(text)
+    match = _ANSWER_HEAD.match(text)
+    head = match.group().strip() if match else ""
+    wanted = text[match.end() :].strip(_EDGE).split() if match else text.strip(_EDGE).split()
+    if not wanted:
+        return SupportReport(False, "empty", head)
+    for index, paragraph in enumerate(paragraphs):
+        if _contains_run(wanted, _nfkc(paragraph).split()):
+            return SupportReport(True, "", head, paragraph, index)
+    return SupportReport(False, "not_verbatim", head)
 
 
-def support_report(text, support):
-    text, support = _nfkc(text), _nfkc(support)
-    chars = len(_core(text))
-    if not 0 < chars <= SUPPORTED_MAX_CHARS:
-        return SupportReport(False, chars, True, False, 0.0, False, "", "length")
-    report = _check(text, support)
-    if not report.ok:
-        head, comma, rest = text.partition(",")
-        if comma and rest.strip() and is_glue(head + comma):
-            tail = _check(rest, support)
-            if tail.ok:
-                return replace(tail, chars=chars, head=head + comma)
-    return report
-
-
-def is_supported_clause(text, support):
-    return support_report(text, support).ok
+def is_supported_clause(text, paragraphs):
+    return support_report(text, paragraphs).ok
 
 
 @dataclass(frozen=True)
 class Judgement:
-    """인용 없는 조각 하나의 판정. `support`와 `report`는 받아들인 조각(SUPPORTED)에만 있다."""
+    """인용 없는 조각 하나의 판정. `support`와 `report`는 받아들인 조각(SUPPORTED)에만 있고 `support`는 글자 그대로 들어 있던 문단이다."""
 
     kind: str
     support: str = ""
@@ -184,11 +163,11 @@ class Judgement:
 def judge_uncited(parts, resolve):
     """부분마다 인용 없는 조각이면 `Judgement`, 인용이 있으면 None. 인용이 하나라도 안 맞는 조각은 옆 조각을 뒷받침하지 못한다.
     옆은 바로 앞뒤 조각뿐이다(사이에 연결 글이 끼면 붙어 있지 않다). 뒤 조각이 인용이고 이 조각이 문장을 끝내지 않으면 앞쪽 조건절, 앞 조각이 인용이고 그 글이 문장을 끝내지 않으며 이 조각이 문장 끝 표시로 시작하지 않으면 뒤쪽 조각이다.
-    두 쪽이 다 해당하면 어느 한쪽 문단의 글로 뒷받침되면 받는다."""
+    두 쪽이 다 해당하면 어느 한쪽 문단 안에 글자 그대로 있으면 받는다. 지원 글은 옆 인용 조각의 모든 인용의 문단 목록이다."""
     supports = []
     for part in parts:
-        texts = [resolve(citation) for citation in part.citations]
-        supports.append("".join(found[1] for found in texts) if part.citations and all(texts) else None)
+        found = [resolve(citation) for citation in part.citations]
+        supports.append([paragraph for item in found for paragraph in item[1]] if part.citations and all(found) else None)
     judgements = []
     for index, part in enumerate(parts):
         if part.citations:
@@ -209,15 +188,15 @@ def _judge_clause(parts, supports, index):
         sides.append(supports[index + 1])
     if index > 0 and supports[index - 1] is not None and not ends_sentence(parts[index - 1].text) and not starts_with_sentence_break(text):
         sides.append(supports[index - 1])
-    for support in sides:
-        report = support_report(text, support)
+    for paragraphs in sides:
+        report = support_report(text, paragraphs)
         if report.ok:
-            return Judgement(SUPPORTED, support, report)
+            return Judgement(SUPPORTED, report.paragraph, report)
     return Judgement(CLAIM)
 
 
 def _verified_chunk(citation, sent):
-    """인용이 맞으면 (그 청크의 ID, 인용한 문단 범위를 이은 글), 아니면 None. 글은 모델이 준 `cited_text`가 아니라 보낸 문단(`sent`)에서 읽는다."""
+    """인용이 맞으면 (그 청크의 ID, 인용한 문단 범위의 문단 글 목록), 아니면 None. 글은 모델이 준 `cited_text`가 아니라 보낸 문단(`sent`)에서 읽는다."""
     index = citation.search_result_index
     if not 0 <= index < len(sent):
         return None
@@ -226,10 +205,10 @@ def _verified_chunk(citation, sent):
         return None
     if not 0 <= citation.start_block_index < citation.end_block_index <= len(chunk.paragraphs):
         return None
-    joined = "".join(chunk.paragraphs[citation.start_block_index : citation.end_block_index])
-    if _squash(citation.cited_text) != _squash(joined):
+    paragraphs = chunk.paragraphs[citation.start_block_index : citation.end_block_index]
+    if _squash(citation.cited_text) != _squash("".join(paragraphs)):
         return None
-    return chunk.chunk_id, joined
+    return chunk.chunk_id, list(paragraphs)
 
 
 def resolver_of(sent):

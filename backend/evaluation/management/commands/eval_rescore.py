@@ -28,9 +28,10 @@ class Command(BaseCommand):
         out = self.stdout.write
         out(f"기록 {summary['calls']}회, 기록상 인용 대조 실패 {summary['recorded_failed']}, 실패했던 호출 {summary['failed_before']}(현재 코드의 이전 규칙 기준), 통과로 바뀐 호출 {summary['flipped']}\n")
         out(f"통과로 바뀐 호출: {', '.join(summary['flipped_cases']) or '없음'}\n")
-        out(f"새로 받아들인 조각 {len(summary['accepted_parts'])}개(최대 {summary['max_chars']}자):\n")
+        out(f"새로 받아들인 조각 {len(summary['accepted_parts'])}개(여러 문단에 걸친 인용 {summary['multi_paragraph_citations']}개는 기록이 문단을 쪼갤 수 없다):\n")
         for row in summary["accepted_parts"]:
             mark = "통과로 바뀜" if row["flips_call"] else "호출은 여전히 실패"
-            out(f"- [{row['case_id']}] ({mark}) 커버리지 {row['coverage']:.2f}, {row['chars']}자{', 글자 그대로 요구(조각이나 문단에 부정·예외 표지)' if row['negation'] else ''}{f", 머리 {row['head']!r}" if row['head'] else ''}\n    조각: {row['text']!r}\n    인용 문단: {row['support']!r}\n")
+            head = f", 머리 {row['head']!r}" if row["head"] else ""
+            out(f"- [{row['case_id']}] ({mark}{head})\n    조각: {row['text']!r}\n    글자 그대로 들어 있던 인용 문단: {row['support']!r}\n")
         if options["json"]:
             Path(options["json"]).write_text(json.dumps(summary, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
