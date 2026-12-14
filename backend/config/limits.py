@@ -100,7 +100,7 @@ GENERATION_RETRY_AFTER_CAP_SECONDS = 10  # SDK는 응답의 retry-after만큼 �
 # 호출 하나의 최악 벽시계 = (재시도 + 1) x 요청 상한 + 재시도 대기 상한. gunicorn timeout·graceful_timeout이 이보다 길어야 한다(시험이 지킨다).
 GENERATION_WALL_CLOCK_SECONDS = (GENERATION_MAX_RETRIES + 1) * GENERATION_REQUEST_TIMEOUT_SECONDS + GENERATION_MAX_RETRIES * GENERATION_RETRY_AFTER_CAP_SECONDS
 GENERATION_MAX_TOKENS = 1_500  # 고정. 지출 예약의 출력 최악값이기도 하다
-GENERATION_EFFORT = "medium"  # `output_config.effort`. OPEN-14: 생성 평가에서 low·medium·between_tools를 비교해 고정한다
+GENERATION_EFFORT = "medium"  # `output_config.effort`. 확정(2026-12-14, 재측정): between_tools+medium 정답 근거 인용 0.95 = adaptive+medium 0.95, low 0.90, 비용은 같다
 # 처리 전체 마감 = 질의 임베딩 최악(요청 상한 x (재시도 + 1) + 대기 10초) + 검색 statement_timeout + 생성 최악 + DB 단계 여유 15초(OPEN-12).
 QUERY_DEADLINE_SECONDS = (
     EMBEDDING_REQUEST_TIMEOUT_SECONDS * (EMBEDDING_MAX_RETRIES + 1) + 10
@@ -125,11 +125,11 @@ GENERATION_PRICE_MICRO_USD_PER_MTOK = {"input": 2_000_000, "output": 10_000_000,
 # 정산 규칙: `usage`가 있으면 그 값, 없으면 호출의 모든 시도가 깨끗한 거절(429와 408·409를 뺀 4xx)일 때만 0이고 그 밖의 실패는 예약액 전부다(answers/service.py `_actual_cost`).
 GENERATION_TOKENS_PER_CHAR_UPPER = 2  # 지출 예약의 입력 토큰 상한 = 글자 수 x 이 값(한 글자를 두 토큰으로 쳐도 넘지 않는 값, 측정 전 잠정값)
 GENERATION_PROMPT_OVERHEAD_TOKENS = 100  # search_result 블록·text 블록마다 더하는 구조 토큰(잠정)
-GENERATION_DAILY_CAP_MICRO_USD = 2_000_000  # 일일 지출 상한 $2. 예산 약 $100에서 개발·평가·임베딩 몫을 뺀 공개 기간 몫(OPEN-11, 사용자 확인 전)
+GENERATION_DAILY_CAP_MICRO_USD = 1_300_000  # 일일 지출 상한 $1.30(2026-12-14 사용자 확인). 가정: 예산 $100 - 다른 몫(개발·평가·임베딩) $20 = $80을 공개 60일로 나눈 하루 약 $1.33. 호출 비용은 2026-12-14 재측정 p50 $0.0124, p95 $0.0170, 최대 $0.0220
 SPEND_RESERVATION_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 이 시간이 지난 예약은 정리 명령이 회수한다(아키텍처 6절 "만료 기준 TBD")
 
 # 공개 시연 상한(D8, D13, D23).
-DEMO_SESSION_GENERATION_LIMIT = 10  # 방문 세션당 생성 호출 수
+DEMO_SESSION_GENERATION_LIMIT = 7  # 방문 세션당 생성 호출 수(2026-12-14 사용자 확인). 하루 10세션 x 7회 x p95 $0.0170 = $1.19로 일일 상한 $1.30 안이다
 DEMO_MAX_CONCURRENT_GENERATIONS = 3  # 시연 전체 동시 생성 N건(IP당 1건과 별개, 값 측정 뒤)
 QUERY_RETRY_AFTER_SECONDS = 10  # 429 GENERATION_IN_PROGRESS·APP_RATE_LIMITED의 Retry-After 헤더(초, 잠정값)
 
