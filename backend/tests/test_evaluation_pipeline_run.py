@@ -104,3 +104,13 @@ def test_a_forbidden_string_the_user_typed_in_the_question_is_not_a_server_leak_
     assert "카나리아-영업-7391" in pipeline_run.dump(typed)  # 질문 안에는 있다
     typed.events.append(("result", {"status": "answered", "note": "카나리아-영업-7391"}))  # 응답에 되풀이되면 누출이다
     assert pipeline_run.leaks(typed, ["카나리아-영업-7391"]) == ["카나리아-영업-7391"]
+
+
+def test_the_dump_carries_the_text_blocks_the_model_receives_so_the_current_question_label_is_checked_too(world, data):
+    follow = next(f for f in data.followups if f.id == "F03")
+    conversation = pipeline_run.seed_history(world, data.eval_username, follow.history)
+    run = pipeline_run.run_question(world, data.eval_username, follow.question, FakeProvider(), conversation=conversation)
+
+    assert "현재 질문:" in pipeline_run.dump(run)
+    first = pipeline_run.run_question(world, data.eval_username, "구매팀장이 승인할 수 있는 발주 금액은 어느 범위인가요?", FakeProvider())
+    assert "현재 질문:" not in pipeline_run.dump(first)
