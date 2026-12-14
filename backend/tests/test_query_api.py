@@ -288,7 +288,9 @@ def test_a_full_processing_pool_is_429_app_rate_limited_before_anything_is_writt
     assert Turn.objects.count() == 1 and InProgressQuery.objects.count() == 1
     gate.set()
     read_stream(first)
-    assert ask(second_client, org).status_code == 200  # 자리가 반납됐다
+    again = ask(second_client, org)
+    assert again.status_code == 200  # 자리가 반납됐다
+    assert read_stream(again)[-1][0] == "result"  # 스트림을 끝까지 읽어 처리 스레드가 시험보다 오래 살지 않게 한다(이슈 30)
 
 
 # 처리 실패와 끊김

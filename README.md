@@ -349,7 +349,9 @@ docker compose exec -T backend python manage.py smoke_query --skip-upload --ques
 | `eval_retrieval --gate`(가짜 녹화 파일로 재생 경로 끝까지: 세계 만들기 + 평가 + 벡터 단독 + 모델 입력 누출 60질의) | 23초 | 21초 | 녹화 파일이 없는 단계 A는 2초(평가 안 함) |
 | `eval_retrieval --sweep`(27개 설정 + 벡터 단독 + τ) | 1분 44초 | - | - |
 | `eval_generation`(가짜 공급자, `--limit 2`, 20회) | 16초 | - | - |
-| 백엔드 전체 `pytest`(2,260건) | 27분 14초 | - | 13분 27초 |
+| 백엔드 전체 `pytest`, 직렬(이슈 47 전, 2,338건) | 22분 32초(2026-12-14, 시험 안 비밀번호 해시 3,200회가 656초) | - | 19분 33초(백엔드 테스트 단계 1,173초, job 전체 약 24분) |
+| 백엔드 전체 `pytest`, 직렬(시험 전용 빠른 해시, 2,342건) | 11분 4초~11분 46초(2회) | - | - |
+| 백엔드 전체 `pytest -n 4`(병렬, 2,342건, 이 PC 24코어) | 3분 23초~3분 49초(연속 3회) | - | 4분 34초(`-n 4`, run 49235962746: 백엔드 테스트 단계 274초, 시험 2,342건 269.87초, job 전체 9분 16초) |
 
 #### 사용자가 실행하는 명령(진짜 API는 사용자만 부릅니다)
 
@@ -435,8 +437,12 @@ docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
 스택을 띄운 상태에서 실행합니다.
 
 ```bash
-# 백엔드 테스트(pytest). 테스트용 DB를 새로 만들고 마이그레이션을 적용한 뒤 돕니다.
+# 백엔드 테스트(pytest). 테스트용 DB를 새로 만들고 마이그레이션을 적용한 뒤 돕니다. 기본은 단일 프로세스입니다. 시험 실행에서만 비밀번호 해시를 빠른 MD5로 바꿉니다(tests/conftest.py). 운영 설정은 Django 기본 해시이고 tests/test_password_hashers.py가 지킵니다.
 docker compose exec backend pytest
+
+# 병렬(pytest-xdist). 작업자마다 test_knowledgehub_gw0, gw1... 데이터베이스를 따로 만들고 CI는 -n 4와 느린 시험 15건 표시(--durations=15)를 씁니다.
+# 작업자 수는 pytest.ini에 두지 않습니다(-n auto는 코어 수만큼 띄워 DB 연결이 늘어납니다). PostgreSQL max_connections 100에는 작업자 4개에서 최대 17연결이었습니다.
+docker compose exec backend pytest -n 4 --durations=15
 
 # 마이그레이션 누락 검사
 docker compose exec backend python manage.py makemigrations --check --dry-run

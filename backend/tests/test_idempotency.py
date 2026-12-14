@@ -136,7 +136,11 @@ def test_same_key_from_another_user_or_organization_is_independent(admin):
     assert len(scoped_urls.WORK_LOG) == 3
 
 
-@pytest.mark.parametrize("key", [None, "not-a-uuid", str(uuid.uuid1()), "0" * 32])
+# 버전 1 UUID는 고정값으로 둔다. 시험 이름(매개변수)이 수집 때마다 달라지면 pytest-xdist 작업자끼리 수집 목록이 달라 실행이 멈춘다.
+V1_UUID = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+
+
+@pytest.mark.parametrize("key", [None, "not-a-uuid", V1_UUID, "0" * 32])
 def test_missing_or_non_v4_key_is_400_invalid_input(admin, key):
     org, _, client = admin
 
