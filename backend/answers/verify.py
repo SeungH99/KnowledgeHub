@@ -12,7 +12,8 @@
 """
 
 import re
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 CHECK_FAILED = "CITATION_CHECK_FAILED"
@@ -52,24 +53,43 @@ def _squash(text):
 
 
 def is_glue(text):
-    """인용 없는 짧은 연결 글: 공백 뺀 12자 이하, 숫자 없음, 부정·예외 표지 없음."""
-    return len(_squash(text)) <= GLUE_MAX_CHARS and not _DIGIT.search(text) and not _NEGATION.search(text)
+    """인용 없는 짧은 연결 글: 공백 뺀 12자 이하, 숫자(한글 숫자 금액 포함) 없음, 부정·예외 표지 없음."""
+    return len(_squash(text)) <= GLUE_MAX_CHARS and not _DIGIT.search(text) and not _NEGATION.search(text) and not _KOREAN_AMOUNT.search(text)
 
 
 # 인용 문단이 뒷받침하는 같은 문장 조각(이슈 49, 사용자 결정 2026-12-14). 인용 없는 조각이 같은 문장 안에서 인용 조각 바로 옆에 있고 그 인용 문단의 글로 뒷받침되면 주장이 아니다.
 # 보증은 출처 연결이다: 그 말이 독자가 열어 볼 수 있는 인용 문단 안에 있다. 문단 뜻과 같다는 것까지는 보지 않는다(인용 블록의 글과 인용 문단의 대조도 지금 없다).
+# 조각과 지원 글은 모두 NFKC로 바꾼 뒤 비교한다(전각 숫자·영문). 뒷받침 조건은 전부 만족해야 한다(`support_report`):
+#   1. 한글·영문·숫자 글자 수가 SUPPORTED_MAX_CHARS 이하.
+#   2. 숫자: 소수는 한 숫자("3.5")이고 천 단위 쉼표는 뺀다. 모든 숫자가 지원 글에 있고, 숫자 바로 뒤의 단위 글자(만, 억, 일, 회, % ...)가 있으면 그 숫자와 단위의 짝도 지원 글에 있다.
+#      한글 숫자 금액(삼만 원 등)은 지원 글에 글자 그대로 있다.
+#   3. 부정·예외 표지가 조각이나 지원 글 어디에든 있으면 조각이 지원 글에 글자 그대로 들어 있을 때만 받는다(글자는 한글·영문·숫자만 본다).
+#   4. 표지가 없으면 모든 글자가 지원 글에 있는 2-gram 하나에는 속해야 하고(문단에 없는 글자 바꿔치기를 막는다), 2-gram의 SUPPORTED_MIN_BIGRAM_COVERAGE 이상이 지원 글에 있어야 한다.
+#   5. 위가 안 되면 첫 쉼표에서 나눠, 머리(쉼표 포함)가 연결 글(`is_glue`)이고 나머지가 위 조건을 만족하면 받는다("네, ..."). 머리에 부정 표지가 있으면("아니요, ...") 받지 않는다.
 SUPPORTED_MAX_CHARS = 60  # 조각의 한글·영문·숫자 글자 수 상한(잠정). 실제 응답에서 필요한 길이는 이슈 49 재채점 보고에 있다
 SUPPORTED_MIN_BIGRAM_COVERAGE = 0.8  # 글자 2-gram 중 인용 문단에 있는 비율의 하한(이상)
 _SENTENCE_END = (".", "?", "!", "。", "\n", "\r")
+_CLOSERS = " \t)]}\"'”’」』»›》〉"  # 문장 끝 뒤에 붙는 닫는 표시. 끝을 볼 때 걷어 낸다
 _CORE_CHARS = re.compile(r"[가-힣A-Za-z0-9]+")
-_DIGIT_RUN = re.compile(r"[0-9]+(?:,[0-9]{3})*")
+_NUMBER = re.compile(r"[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
+_UNIT = re.compile(r"\s*([가-힣A-Za-z%‰])")
+_KOREAN_AMOUNT = re.compile(r"[일이삼사오육칠팔구십백천만억조]{2,}\s*(?:원|명|개|건|회|일|년|개월|시간|분|배|퍼센트)")
 
 CONNECTOR, GLUE, SUPPORTED, CLAIM = "connector", "glue", "supported", "claim"
 
 
+def _nfkc(text):
+    return unicodedata.normalize("NFKC", text)
+
+
 def ends_sentence(text):
-    """끝(뒤쪽 공백 제외)이 `.` `?` `!` `。` 또는 줄바꿈이면 문장이 거기서 끝난다."""
-    return text.rstrip(" \t").endswith(_SENTENCE_END)
+    """끝(뒤쪽 공백과 닫는 따옴표·괄호는 뺀다)이 `.` `?` `!` `。` 또는 줄바꿈이면 문장이 거기서 끝난다."""
+    return _nfkc(text).rstrip(_CLOSERS).endswith(_SENTENCE_END)
+
+
+def starts_with_sentence_break(text):
+    """앞(공백 제외)이 문장 끝 표시나 줄바꿈이면 이 글은 앞 문장을 끝내는 글자로 시작한다."""
+    return _nfkc(text).lstrip(" \t").startswith(_SENTENCE_END)
 
 
 def _core(text):
@@ -77,8 +97,13 @@ def _core(text):
     return "".join(_CORE_CHARS.findall(text))
 
 
-def _digit_runs(text):
-    return {run.replace(",", "") for run in _DIGIT_RUN.findall(text)}
+def _numbers(text):
+    """(숫자, 바로 뒤 단위 글자) 목록. 숫자는 쉼표를 뺀 문자열이고 소수는 한 숫자다. 단위가 없으면 빈 문자열이다."""
+    found = []
+    for match in _NUMBER.finditer(text):
+        unit = _UNIT.match(text, match.end())
+        found.append((match.group().replace(",", ""), unit.group(1) if unit else ""))
+    return found
 
 
 def _bigrams(core):
@@ -87,28 +112,60 @@ def _bigrams(core):
 
 @dataclass(frozen=True)
 class SupportReport:
-    """조각 하나를 인용 문단 글에 견준 결과. `coverage`는 부정 표지가 없을 때 2-gram 비율이고, 있을 때는 글자 그대로 들어 있으면 1.0 아니면 0.0이다."""
+    """조각 하나를 인용 문단 글에 견준 결과. `coverage`는 2-gram 비율이고, 글자 그대로를 요구하는 경우(`negation`)는 들어 있으면 1.0 아니면 0.0이다.
+    `negation`은 조각이나 지원 글에 부정·예외 표지가 있다는 뜻이다. `head`는 5번 규칙으로 받았을 때 떼어 낸 연결 글 머리다. `reason`은 받지 못한 이유(받았으면 빈 문자열)."""
 
     ok: bool
     chars: int
     digits_ok: bool
     negation: bool
     coverage: float
+    all_chars_covered: bool = True
+    head: str = ""
+    reason: str = ""
+
+
+def _check(text, support):
+    core, support_core = _core(text), _core(support)
+    supported_numbers = _numbers(support)
+    known_numbers = {number for number, _ in supported_numbers}
+    known_pairs = set(supported_numbers)
+    digits_ok = all(
+        number in known_numbers and (not unit or (number, unit) in known_pairs) for number, unit in _numbers(text)
+    ) and all(_core(amount) in support_core for amount in _KOREAN_AMOUNT.findall(text))
+    negation = _NEGATION.search(text) is not None or _NEGATION.search(support) is not None
+    if negation or len(core) < 2:  # 표지가 있으면 글자 그대로 들어 있을 때만. 2-gram을 못 만드는 한두 글자도 같다
+        coverage = 1.0 if core and core in support_core else 0.0
+        all_covered = coverage == 1.0
+    else:
+        known = set(_bigrams(support_core))
+        hits = [pair in known for pair in _bigrams(core)]
+        coverage = sum(hits) / len(hits)
+        all_covered = all((hits[i - 1] if i > 0 else False) or (hits[i] if i < len(hits) else False) for i in range(len(core)))
+    if not digits_ok:
+        reason = "number"
+    elif not all_covered:
+        reason = "verbatim" if negation else "uncovered_char"
+    elif coverage < SUPPORTED_MIN_BIGRAM_COVERAGE - 1e-9:
+        reason = "coverage"
+    else:
+        reason = ""
+    return SupportReport(not reason, len(core), digits_ok, negation, coverage, all_covered, "", reason)
 
 
 def support_report(text, support):
-    core, support_core = _core(text), _core(support)
-    digits_ok = _digit_runs(text) <= _digit_runs(support)
-    negation = _NEGATION.search(text) is not None
-    if negation or len(core) < 2:  # 표지가 있으면 글자 그대로 들어 있을 때만. 2-gram을 못 만드는 한두 글자도 같다
-        coverage = 1.0 if core and core in support_core else 0.0
-    else:
-        known = set(_bigrams(support_core))
-        pairs = _bigrams(core)
-        coverage = sum(1 for pair in pairs if pair in known) / len(pairs)
-    in_cap = 0 < len(core) <= SUPPORTED_MAX_CHARS
-    ok = in_cap and digits_ok and (coverage == 1.0 if negation else coverage >= SUPPORTED_MIN_BIGRAM_COVERAGE - 1e-9)
-    return SupportReport(ok, len(core), digits_ok, negation, coverage)
+    text, support = _nfkc(text), _nfkc(support)
+    chars = len(_core(text))
+    if not 0 < chars <= SUPPORTED_MAX_CHARS:
+        return SupportReport(False, chars, True, False, 0.0, False, "", "length")
+    report = _check(text, support)
+    if not report.ok:
+        head, comma, rest = text.partition(",")
+        if comma and rest.strip() and is_glue(head + comma):
+            tail = _check(rest, support)
+            if tail.ok:
+                return replace(tail, chars=chars, head=head + comma)
+    return report
 
 
 def is_supported_clause(text, support):
@@ -126,7 +183,7 @@ class Judgement:
 
 def judge_uncited(parts, resolve):
     """부분마다 인용 없는 조각이면 `Judgement`, 인용이 있으면 None. 인용이 하나라도 안 맞는 조각은 옆 조각을 뒷받침하지 못한다.
-    옆은 바로 앞뒤 조각뿐이다(사이에 연결 글이 끼면 붙어 있지 않다). 뒤 조각이 인용이고 이 조각이 문장을 끝내지 않으면 앞쪽 조건절, 앞 조각이 인용이고 그 글이 문장을 끝내지 않으면 뒤쪽 조각이다.
+    옆은 바로 앞뒤 조각뿐이다(사이에 연결 글이 끼면 붙어 있지 않다). 뒤 조각이 인용이고 이 조각이 문장을 끝내지 않으면 앞쪽 조건절, 앞 조각이 인용이고 그 글이 문장을 끝내지 않으며 이 조각이 문장 끝 표시로 시작하지 않으면 뒤쪽 조각이다.
     두 쪽이 다 해당하면 어느 한쪽 문단의 글로 뒷받침되면 받는다."""
     supports = []
     for part in parts:
@@ -150,7 +207,7 @@ def _judge_clause(parts, supports, index):
     sides = []
     if index + 1 < len(parts) and supports[index + 1] is not None and not ends_sentence(text):
         sides.append(supports[index + 1])
-    if index > 0 and supports[index - 1] is not None and not ends_sentence(parts[index - 1].text):
+    if index > 0 and supports[index - 1] is not None and not ends_sentence(parts[index - 1].text) and not starts_with_sentence_break(text):
         sides.append(supports[index - 1])
     for support in sides:
         report = support_report(text, support)

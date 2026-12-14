@@ -116,3 +116,26 @@ def test_a_call_with_no_citation_at_all_is_a_withhold_not_a_failed_citation_chec
     summary = rescore.summarize([refusal, CLAUSE])
 
     assert summary["failed_before"] == 1 and summary["flipped"] == 1 and summary["recorded_failed"] == 1
+
+
+SALES = "연 매출이 10억 원 이상인 거래처는 최근 1년 이내에 발급된 신용평가서를 추가로 제출한다."
+
+
+def test_a_comma_glue_head_is_reported_next_to_the_supported_rest_and_a_negated_passage_marks_the_verbatim_path():
+    comma = record("F07", [part("네, 연 매출이 10억 원 이상인 거래처는 "), part("신용평가서를 추가로 제출합니다.", SALES)])
+    order = record("F08", [part(" 500만 원을 넘으면 "), part("대표이사의 사전 승인이 필요합니다.", ORDER)])
+
+    rows = rescore.summarize([comma, order])["accepted_parts"]
+
+    assert rows[0]["head"] == "네," and rows[0]["negation"] is False
+    assert rows[1]["head"] == "" and rows[1]["negation"] is True  # 문단에 "없이"·"않는다"가 있어 글자 그대로를 요구했다
+
+
+def test_the_command_prints_the_head_and_the_verbatim_marker(tmp_path):
+    path = tmp_path / "generation_calls.jsonl"
+    path.write_text(json.dumps(record("F07", [part("네, 연 매출이 10억 원 이상인 거래처는 "), part("신용평가서를 추가로 제출합니다.", SALES)]), ensure_ascii=False) + "\n", encoding="utf-8")
+    out = io.StringIO()
+
+    call_command("eval_rescore", str(path), stdout=out)
+
+    assert "머리 '네,'" in out.getvalue()

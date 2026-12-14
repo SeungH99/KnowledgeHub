@@ -31,6 +31,6 @@ class Command(BaseCommand):
         out(f"새로 받아들인 조각 {len(summary['accepted_parts'])}개(최대 {summary['max_chars']}자):\n")
         for row in summary["accepted_parts"]:
             mark = "통과로 바뀜" if row["flips_call"] else "호출은 여전히 실패"
-            out(f"- [{row['case_id']}] ({mark}) 커버리지 {row['coverage']:.2f}, {row['chars']}자{', 부정 표지' if row['negation'] else ''}\n    조각: {row['text']!r}\n    인용 문단: {row['support']!r}\n")
+            out(f"- [{row['case_id']}] ({mark}) 커버리지 {row['coverage']:.2f}, {row['chars']}자{', 글자 그대로 요구(조각이나 문단에 부정·예외 표지)' if row['negation'] else ''}{f", 머리 {row['head']!r}" if row['head'] else ''}\n    조각: {row['text']!r}\n    인용 문단: {row['support']!r}\n")
         if options["json"]:
             Path(options["json"]).write_text(json.dumps(summary, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

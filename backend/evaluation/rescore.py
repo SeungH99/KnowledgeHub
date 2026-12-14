@@ -80,6 +80,7 @@ def summarize(records, *, follow_up=None):
             "coverage": accepted.report.coverage,
             "chars": accepted.report.chars,
             "negation": accepted.report.negation,
+            "head": accepted.report.head.strip(),
         }
         for result in results
         for accepted in result.accepted
