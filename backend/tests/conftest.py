@@ -13,6 +13,13 @@ def clear_throttle_counters():
 
 
 @pytest.fixture(autouse=True)
+def use_fast_password_hasher(settings):
+    # Django 기본 PBKDF2는 100만 회라 해시 한 번에 약 0.2초다(시험 한 번에 사용자 만들기와 로그인으로 수차례). 시험 실행에서만 빠른 해시를 쓴다(Django 문서 "Speeding up the tests > Password hashing").
+    # pytest 실행 밖에는 영향이 없다. 운영 설정은 Django 기본 해시 그대로이고 tests/test_password_hashers.py가 지킨다.
+    settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+
+@pytest.fixture(autouse=True)
 def pin_enabled_formats(settings):
     # 1단계 기본(pdf, md, txt)을 가정하는 시험이 .env의 KH_ENABLED_FORMATS 값에 흔들리지 않게 시험마다 고정한다.
     # 다른 값이 필요한 시험은 시험 안에서 settings.ENABLED_FORMATS를 다시 정한다.
