@@ -152,7 +152,7 @@ docker compose exec backend python manage.py grant_membership --org <조직 UUID
 
 위 열람 응답은 모두 `Cache-Control: no-store, private`이고(거절 404와 401에도) 없는·권한 없는·지운·저장 전·파일 대기·활성 색인 없는 문서는 같은 404 본문입니다. 철회(멤버십·부서·열람 범위·삭제·재색인)는 커밋 직후 첫 요청부터 반영됩니다(결과 캐시가 없고 요청마다 판정).
 
-**검색 후보**(`candidates`): 질의에서 글자·숫자 낱말(최대 8개)을 뽑아 `lower(c.text) LIKE lower('%낱말%')`로 후보를 고르고(대소문자를 가리지 않습니다. `lower(text)`에 건 pg_bigm `gin_bigm_ops` GIN 색인 `chunk_text_bigm_idx`, 2음절도 색인을 씁니다) 질의 낱말을 많이 가진 순으로 순위를 매기며, 벡터는 현재 임베딩 모델의 벡터만 코사인 거리 정확 검색(색인 없음)입니다. 두 갈래 모두 ACL 조인을 순위 계산 전에 적용하고 RRF(k=60)로 합칩니다. 후보 수(30, 30, 결과 20)·RRF 상수·`statement_timeout` 5초는 `config/limits.py`의 잠정값이고 검색 평가(이슈 18)에서 확정합니다. 질의 임베딩 실패와 DB 시간 초과는 503 `SEARCH_UNAVAILABLE`입니다. 근거 충분성 판정은 `search/sufficiency.py`의 자리만 있고 τ(`EVIDENCE_TAU`)는 이슈 18이 정합니다. 시험과 CI는 가짜 임베딩만 씁니다.
+**검색 후보**(`candidates`): 질의에서 글자·숫자 낱말(최대 8개)을 뽑아 `lower(c.text) LIKE lower('%낱말%')`로 후보를 고르고(대소문자를 가리지 않습니다. `lower(text)`에 건 pg_bigm `gin_bigm_ops` GIN 색인 `chunk_text_bigm_idx`, 2음절도 색인을 씁니다) 질의 낱말을 많이 가진 순으로 순위를 매기며, 벡터는 현재 임베딩 모델의 벡터만 코사인 거리 정확 검색(색인 없음)입니다. 두 갈래 모두 ACL 조인을 순위 계산 전에 적용하고 RRF(k=60)로 합칩니다. 후보 수(30, 30)와 RRF 상수 60은 이슈 18 단계 B 실측 뒤 확정했고(2026-12-14), 결과 20과 `statement_timeout` 5초는 `config/limits.py`의 잠정값입니다. 질의 임베딩 실패와 DB 시간 초과는 503 `SEARCH_UNAVAILABLE`입니다. 근거 충분성 판정(`search/sufficiency.py`)은 허용된 이전 청크가 있으면 통과, 후보가 없으면 보류, 아니면 벡터 최고 유사도가 τ(`EVIDENCE_TAU` 0.42, 잠정) 이상일 때만 통과입니다. 키워드 적중은 순위에만 쓰고 판정에는 쓰지 않습니다(이슈 42). τ는 voyage-4 녹화 기준이라 가짜 임베더(시험, 가짜 백엔드 스택)에는 적용하지 않고 후보가 있으면 통과시킵니다. 시험과 CI는 가짜 임베딩만 씁니다.
 
 **측정**(OPEN-03·04, 2026-12-10, 로컬 Docker(24 vCPU, 다른 컨테이너와 CPU 공유), 합성 가상 한글 코퍼스, `docker compose exec backend python manage.py measure_search --chunks N --queries Q`가 한 트랜잭션에서 만들고 되돌립니다. **t3.medium에서는 재지 않았고(OPEN-24) 임베딩 호출은 가짜라 네트워크 시간이 없습니다**). 문서의 70%는 조직 공개, 20%는 사용자의 부서, 10%는 다른 부서(ACL이 거름). 질의 8종(2음절 한 낱말부터 4낱말까지)을 돌려가며 `candidates()` 한 번(키워드 + 벡터 + RRF)의 벽시계를 쟀습니다.
 
@@ -422,7 +422,7 @@ docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
 
 그 뒤 main 세션이 결과 파일(`results/retrieval_sweep.*`, `generation_*`)을 읽어 값(청크 크기, 후보 수, RRF 상수, τ, T, P, effort, 일일 상한, 세션 한도)을 `config/limits.py`에 넣고 `manage.py eval_report`로 리포트를 다시 만들어 커밋합니다. 코드 변경은 없습니다.
 
-**사람이 채점하는 지표**: 정확 응답률(정답인가)과 핵심 주장 근거(핵심 주장을 실제 인용이 받치는가)는 `results/scoring_sheet.csv`에 호출마다 한 줄로 나옵니다. 기계가 채점하는 지표: 유효 인용 100%, 정답 근거(버전·위치·문단) 인용 여부, 보류 10/10, 누출 0건, 인용 없는 블록 비율과 그로 인한 근거 전용 전락 수(OPEN-09), 응답 모델(fallback 감지).
+**사람이 채점하는 지표**: 정확 응답률(정답인가)과 핵심 주장 근거(핵심 주장을 실제 인용이 받치는가)는 `results/scoring_sheet.csv`에 호출마다 한 줄로 나옵니다. 기계가 채점하는 지표: 유효 인용 100%, 정답 근거(버전·위치·문단) 인용 여부, 보류 10/10, 누출 0건, 인용 없는 주장 블록 비율(허용된 연결 글은 `glue_blocks`로 따로 셉니다)과 그로 인한 근거 전용 전락 수(OPEN-09), 응답 모델(fallback 감지).
 
 ### 포트
 
