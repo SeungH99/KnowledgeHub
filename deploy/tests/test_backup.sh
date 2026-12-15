@@ -100,6 +100,18 @@ check "원본 묶음 업로드 실패: 0이 아닌 종료 코드" "$(backup FAKE
 check "원본 묶음 업로드 실패: DB 덤프를 올리지 않음" "$(uploads)" "$bucket/$originals_key;"
 check "원본 묶음 업로드 실패: 임시 파일을 남기지 않음" "$(ls "$work/state/backup-tmp" 2>/dev/null | wc -l | tr -d ' ')" 0
 
+# 실패 출력과 정상 출력에 버킷 이름을 쓰지 않는다(공개 Actions 로그에 남는다). aws의 오류 글은 남기고 버킷 이름만 가린다.
+setup
+check "성공 출력 검사: 종료 코드" "$(backup)" 0
+check "성공 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+setup
+check "원본 업로드 실패 출력 검사: 종료 코드" "$(backup FAKE_AWS_FAIL=up:kh/originals/)" 1
+check "원본 업로드 실패: 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+check "원본 업로드 실패: aws 오류 글은 남고 버킷만 가려짐" "$(contains "$(output)" "<bucket>")" yes
+setup
+check "DB 업로드 실패 출력 검사: 종료 코드" "$(backup FAKE_AWS_FAIL=up:kh/db/)" 1
+check "DB 업로드 실패: 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+
 setup
 check "DB 덤프 업로드 실패: 0이 아닌 종료 코드" "$(backup FAKE_AWS_FAIL=up:kh/db/)" 1
 check "DB 덤프 업로드 실패: 실패를 알림" "$(contains "$(output)" "백업 실패")" yes

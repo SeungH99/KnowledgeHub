@@ -8,6 +8,7 @@
 #   4. 원본 묶음을 작업 폴더에 풀어 파일 수를 세고 DB의 문서 버전이 가리키는 파일이 모두 있는지 확인한다.
 #   5. 실패해도 성공해도 임시 DB와 작업 폴더를 지운다.
 # 설정: KH_BACKUP_BUCKET(필수), KH_AWS_REGION(기본 ap-southeast-2), KH_STATE_DIR, KH_RESTORE_ALLOW_EMPTY=1(조직이 없는 시드 전 백업도 통과시킨다).
+# 출력은 공개 저장소의 Actions 로그에 남으므로 aws는 deploy/lib.sh의 aws_masked로 부르고 버킷 이름을 출력하지 않는다.
 # 운영 DB로 실제 복원하는 절차는 이 스크립트가 아니라 deploy/README.md의 "수동 최후 수단"이다.
 set -euo pipefail
 
@@ -42,8 +43,8 @@ main() {
   # 1. 짝 고르기. 이름 끝의 STAMP가 같고 두 접두에 모두 있는 것 중 가장 최근.
   local db_names originals_names stamp="" candidate pattern='[0-9]{8}'
   [ -z "$day" ] || pattern=$day
-  db_names=$(TZ=UTC aws s3 ls "s3://$bucket/kh/db/" | awk '{print $NF}' | grep -E "^knowledgehub-db-${pattern}T[0-9]{6}Z\.dump$" | sort -r || true)
-  originals_names=$(TZ=UTC aws s3 ls "s3://$bucket/kh/originals/" | awk '{print $NF}' || true)
+  db_names=$(TZ=UTC aws_masked s3 ls "s3://$bucket/kh/db/" | awk '{print $NF}' | grep -E "^knowledgehub-db-${pattern}T[0-9]{6}Z\.dump$" | sort -r || true)
+  originals_names=$(TZ=UTC aws_masked s3 ls "s3://$bucket/kh/originals/" | awk '{print $NF}' || true)
   for candidate in $db_names; do
     candidate=${candidate#knowledgehub-db-}
     candidate=${candidate%.dump}
@@ -65,8 +66,8 @@ main() {
   trap "cleanup '$work' '$tmpdb'" EXIT
 
   # 2. 내려받기
-  aws s3 cp --only-show-errors "s3://$bucket/kh/db/knowledgehub-db-$stamp.dump" "$work/db.dump" || { echo "DB 덤프를 내려받지 못했다." >&2; return 1; }
-  aws s3 cp --only-show-errors "s3://$bucket/kh/originals/knowledgehub-originals-$stamp.tar.gz" "$work/originals.tar.gz" || { echo "원본 묶음을 내려받지 못했다." >&2; return 1; }
+  aws_masked s3 cp --only-show-errors "s3://$bucket/kh/db/knowledgehub-db-$stamp.dump" "$work/db.dump" || { echo "DB 덤프를 내려받지 못했다." >&2; return 1; }
+  aws_masked s3 cp --only-show-errors "s3://$bucket/kh/originals/knowledgehub-originals-$stamp.tar.gz" "$work/originals.tar.gz" || { echo "원본 묶음을 내려받지 못했다." >&2; return 1; }
 
   # 3. 임시 DB에 복원. 이름이 운영 DB와 같으면 만들지 않는다.
   docker compose exec -T db sh -c '[ "$0" != "$POSTGRES_DB" ] && createdb -U "$POSTGRES_USER" "$0"' "$tmpdb" || { echo "임시 DB를 만들지 못했다." >&2; return 1; }
@@ -76,11 +77,12 @@ main() {
   local failures=0 value
   value=$(query "$tmpdb" "SELECT count(*) FROM pg_extension WHERE extname IN ('vector', 'pg_bigm', 'ltree')")
   if [ "$value" = 3 ]; then echo "확장 3개(vector, pg_bigm, ltree) 있음"; else echo "확장이 3개가 아니다: $value개 (vector, pg_bigm, ltree)" >&2; failures=$((failures + 1)); fi
-  local table orgs=0
+  local table orgs=0 versions=0
   for table in "${TABLES[@]}"; do
     value=$(query "$tmpdb" "SELECT count(*) FROM $table")
     echo "$table: $value"
     [ "$table" != organizations_organization ] || orgs=$value
+    [ "$table" != library_documentversion ] || versions=$value
   done
   if [ "$orgs" = 0 ] && [ "$(setting KH_RESTORE_ALLOW_EMPTY)" != 1 ]; then
     echo "조직 행이 없다. 빈 DB의 백업이다(시드 전이면 KH_RESTORE_ALLOW_EMPTY=1)." >&2
@@ -89,18 +91,28 @@ main() {
 
   # 4. 원본 묶음: 파일 수와 DB가 가리키는 파일
   tar -xzf "$work/originals.tar.gz" -C "$work/originals" || { echo "원본 묶음을 풀지 못했다." >&2; return 1; }
-  local files key missing=0 referenced=0
+  local files key keys="" missing=0 referenced=0
   files=$(find "$work/originals" -type f | wc -l | tr -d ' ')
-  while IFS= read -r key; do
-    [ -n "$key" ] || continue
-    referenced=$((referenced + 1))
-    if [ ! -f "$work/originals/$key" ]; then
-      echo "원본 파일이 묶음에 없다: $key" >&2
-      missing=$((missing + 1))
+  # 목록을 먼저 변수로 받는다. 프로세스 치환(< <(...))은 질의가 실패해도 set -e가 종료 코드를 보지 못해 통과로 셀 수 있다.
+  if keys=$(query "$tmpdb" "SELECT DISTINCT k FROM (SELECT storage_key AS k FROM library_documentversion UNION SELECT html_storage_key FROM library_documentversion) AS keys WHERE k IS NOT NULL AND k <> ''"); then
+    while IFS= read -r key; do
+      [ -n "$key" ] || continue
+      referenced=$((referenced + 1))
+      if [ ! -f "$work/originals/$key" ]; then
+        echo "원본 파일이 묶음에 없다: $key" >&2
+        missing=$((missing + 1))
+      fi
+    done <<< "$keys"
+    echo "원본 파일 ${files}개, DB가 가리키는 파일 ${referenced}개, 없는 파일 ${missing}개"
+    [ "$missing" = 0 ] || failures=$((failures + 1))
+    if [ "$versions" -gt 0 ] && [ "$referenced" = 0 ]; then
+      echo "문서 버전 행이 ${versions}개인데 가리키는 원본 파일이 하나도 없다. 저장 키를 읽지 못했을 수 있다." >&2
+      failures=$((failures + 1))
     fi
-  done < <(query "$tmpdb" "SELECT DISTINCT k FROM (SELECT storage_key AS k FROM library_documentversion UNION SELECT html_storage_key FROM library_documentversion) AS keys WHERE k IS NOT NULL AND k <> ''")
-  echo "원본 파일 ${files}개, DB가 가리키는 파일 ${referenced}개, 없는 파일 ${missing}개"
-  [ "$missing" = 0 ] || failures=$((failures + 1))
+  else
+    echo "DB가 가리키는 원본 파일 목록을 읽지 못했다. 원본 파일 확인을 통과로 세지 않는다." >&2
+    failures=$((failures + 1))
+  fi
 
   if [ "$failures" -gt 0 ]; then
     echo "복원 확인 실패: $failures건 ($stamp)" >&2

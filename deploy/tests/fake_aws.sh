@@ -36,7 +36,7 @@ if [ "${1:-}" = s3 ] && [ "${2:-}" = cp ]; then
   exit 0
 fi
 if [ "${1:-}" = s3 ] && [ "${2:-}" = ls ]; then
-  if fails "ls" "ls"; then echo "list failed" >&2; exit 1; fi
+  if fails "ls" "ls"; then echo "list failed: $3" >&2; exit 1; fi
   dir=$(path_of "$3")
   [ -d "$dir" ] || exit 0
   for file in "$dir"*; do

@@ -25,6 +25,21 @@ edge_network() {
   printf '%s' "${name:-portfolio-edge}"
 }
 
+# aws를 실행하되 오류 출력(stderr)의 버킷 이름을 <bucket>으로 바꿔 내보낸다. 서버 출력은 공개 저장소의 Actions 로그에 그대로 남는다.
+# aws의 종료 코드와 표준 출력은 그대로 지킨다. aws 오류 글에는 s3://<버킷>/<키>가 들어 있어서 aws를 직접 부르지 않고 이 함수로 부른다.
+aws_masked() {
+  local bucket errfile line code=0
+  bucket=$(setting KH_BACKUP_BUCKET)
+  errfile=$(mktemp)
+  aws "$@" 2> "$errfile" || code=$?
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$bucket" ]; then line=${line//"$bucket"/<bucket>}; fi
+    printf '%s\n' "$line" >&2
+  done < "$errfile"
+  rm -f "$errfile"
+  return "$code"
+}
+
 # 한 커밋의 이미지 태그를 정한다. compose.prod.yaml이 KH_TAG(커밋 SHA)와 KH_DB_TAG(그 커밋의 db/ 디렉터리 트리 해시)를 요구한다.
 use_release() {
   local sha=$1

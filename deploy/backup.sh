@@ -12,6 +12,7 @@
 #   KH_AWS_REGION     기본 ap-southeast-2
 #   KH_STATE_DIR      기본 /opt/knowledgehub/state (임시 파일은 backup-tmp/에 만들고 끝나면 지운다)
 # 자격 증명은 인스턴스 역할이 준다. 키를 파일이나 환경 변수에 두지 않는다.
+# 출력은 공개 저장소의 Actions 로그에 남으므로 aws는 deploy/lib.sh의 aws_masked로 부르고 버킷 이름을 출력하지 않는다.
 set -euo pipefail
 
 main() {
@@ -56,8 +57,8 @@ main() {
   tar -tzf "$originals_file.partial" > /dev/null || { echo "백업 실패: 원본 문서 묶음이 올바른 tar가 아니다." >&2; return 1; }
   mv "$originals_file.partial" "$originals_file"
 
-  aws s3 cp --only-show-errors "$originals_file" "s3://$bucket/kh/originals/${originals_file##*/}" || { echo "백업 실패: 원본 문서 묶음을 올리지 못했다. DB 덤프는 올리지 않는다." >&2; return 1; }
-  aws s3 cp --only-show-errors "$db_file" "s3://$bucket/kh/db/${db_file##*/}" || { echo "백업 실패: DB 덤프를 올리지 못했다." >&2; return 1; }
+  aws_masked s3 cp --only-show-errors "$originals_file" "s3://$bucket/kh/originals/${originals_file##*/}" || { echo "백업 실패: 원본 문서 묶음을 올리지 못했다. DB 덤프는 올리지 않는다." >&2; return 1; }
+  aws_masked s3 cp --only-show-errors "$db_file" "s3://$bucket/kh/db/${db_file##*/}" || { echo "백업 실패: DB 덤프를 올리지 못했다." >&2; return 1; }
 
   echo "백업 완료: $stamp (DB $(wc -c < "$db_file") 바이트, 원본 묶음 $(wc -c < "$originals_file") 바이트)"
 }

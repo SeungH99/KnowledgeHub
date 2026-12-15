@@ -65,7 +65,9 @@ case "$script" in
     sql=${9:-}
     case "$sql" in
       *pg_extension*) cat "$STUB/ext_count" ;;
-      *storage_key*) cat "$STUB/keys" ;;
+      *storage_key*)
+        [ ! -f "$STUB/keys_fail" ] || exit 1
+        cat "$STUB/keys" ;;
       *"count(*) FROM "*) table=${sql##*FROM }; cat "$STUB/count_$table" ;;
     esac ;;
 esac
@@ -138,6 +140,38 @@ printf 'org/o1/sha256/abc\norg/o1/sha256/missing\n' > "$work/stub/keys"
 check "DB가 가리키는 원본 파일이 묶음에 없으면 실패" "$(restore)" 1
 check "원본 파일 없음: 없는 파일 이름을 알림" "$(contains "$(output)" "org/o1/sha256/missing")" yes
 check "원본 파일 없음: 임시 DB는 그래도 지움" "$(contains "$(calls)" "dropdb")" yes
+
+# DB가 가리키는 원본 파일 목록 질의가 실패하면 통과로 세지 않는다.
+setup
+touch "$work/stub/keys_fail"
+check "파일 목록 질의 실패: 0이 아닌 종료 코드" "$(restore)" 1
+check "파일 목록 질의 실패: 복원 확인 통과라고 하지 않음" "$(contains "$(output)" "복원 확인 통과")" no
+check "파일 목록 질의 실패: 이유를 알림" "$(contains "$(output)" "원본 파일 목록")" yes
+check "파일 목록 질의 실패: 임시 DB는 그래도 지움" "$(contains "$(calls)" "dropdb")" yes
+
+# 문서 버전 행이 있는데 가리키는 파일이 0개면 이상한 것이다(저장 키 열이 비었거나 질의가 틀림).
+setup
+: > "$work/stub/keys"
+check "버전 행은 있는데 가리키는 파일이 0개: 실패" "$(restore)" 1
+check "버전 행은 있는데 가리키는 파일이 0개: 이유를 알림" "$(contains "$(output)" "가리키는 원본 파일이 하나도 없다")" yes
+echo 0 > "$work/stub/count_library_documentversion"
+check "버전 행이 0개이면 가리키는 파일이 0개여도 통과" "$(restore)" 0
+
+# 실패 출력과 정상 출력에 버킷 이름을 쓰지 않는다(공개 Actions 로그에 남는다).
+setup
+ARGS=(2026-12-14)
+restore > /dev/null
+check "정상 경로 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+setup
+check "DB 덤프 내려받기 실패: 종료 코드" "$(restore FAKE_AWS_FAIL=down:kh/db/)" 1
+check "DB 덤프 내려받기 실패: 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+check "DB 덤프 내려받기 실패: aws 오류 글은 남고 버킷만 가려짐" "$(contains "$(output)" "<bucket>")" yes
+setup
+check "원본 묶음 내려받기 실패: 종료 코드" "$(restore FAKE_AWS_FAIL=down:kh/originals/)" 1
+check "원본 묶음 내려받기 실패: 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
+setup
+check "목록 조회 실패(버킷 이름 검사): 종료 코드" "$(restore FAKE_AWS_FAIL=ls)" 1
+check "목록 조회 실패: 출력에 버킷 이름이 없음" "$(contains "$(output)" "$bucket")" no
 
 setup
 touch "$work/stub/restore_fails"

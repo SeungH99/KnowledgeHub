@@ -49,6 +49,9 @@ check "복원: 종료 코드" "$code" 0
 check "복원: 확장 3개 확인" "$(contains "$(cat "$work/restore.out")" "확장 3개(vector, pg_bigm, ltree) 있음")" yes
 check "복원: 조직 행 수가 운영 DB와 같음" "$(contains "$(cat "$work/restore.out")" "organizations_organization: $orgs_before")" yes
 check "복원: 마지막 줄이 복원 확인 통과" "$(contains "$(tail -n 1 "$work/restore.out")" "복원 확인 통과")" yes
+# 가리키는 파일 수가 0이면 "모두 있음"이 빈 목록 때문에 통과한 것일 수 있다. 시드 데이터에는 원본 파일이 있는 문서 버전이 있다.
+pointed=$(sed -n 's/^원본 파일 [0-9]*개, DB가 가리키는 파일 \([0-9]*\)개.*/\1/p' "$work/restore.out")
+check "복원: DB가 가리키는 원본 파일이 1개 이상" "$([ "${pointed:-0}" -gt 0 ] && echo yes || echo no)" yes
 check "복원: 임시 DB를 지움" "$(temp_dbs)" 0
 check "복원: 운영 DB의 조직 행 수가 그대로" "$(sql "SELECT count(*) FROM organizations_organization")" "$orgs_before"
 check "복원: 작업 폴더를 지움" "$(ls "$work/state/restore-tmp" 2>/dev/null | wc -l | tr -d ' ')" 0
