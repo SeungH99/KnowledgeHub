@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { modifyRouteRegex } from "next/dist/lib/redirect-status";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import nextConfig from "../next.config.mjs";
 
@@ -33,9 +34,15 @@ describe("next.config security headers", () => {
     return (await nextConfig.headers?.()) as HeaderRule[];
   }
 
-  // Next matches a source with path-to-regexp; getPathMatch is the helper Next uses for its own routes.
+  // Matches a source the way Next's server does: same options as buildCustomRoute in next/dist/server/lib/router-utils/filesystem.js
+  // (strict, removeUnnamedParams, and the regexModifier that modifyRouteRegex provides; a header route has no restricted paths).
   function applies(rule: HeaderRule, pathname: string) {
-    return getPathMatch(rule.source)(pathname) !== false;
+    const match = getPathMatch(rule.source, {
+      strict: true,
+      removeUnnamedParams: true,
+      regexModifier: (regex) => modifyRouteRegex(regex),
+    });
+    return match(pathname) !== false;
   }
 
   it("sets nosniff, same-origin referrer and DENY framing on the page responses", async () => {
@@ -55,10 +62,12 @@ describe("next.config security headers", () => {
   it("covers pages and static assets but leaves /api/v1/ alone, where Django already sets the same headers", async () => {
     const rule = (await rules())[0];
 
-    for (const page of ["/", "/login", "/documents/abc", "/_next/static/x.js"]) {
+    // /api/v10/x and /api/v1x are not API paths (the rewrites need /api/v1 followed by a slash or the end), so they are pages and get the headers.
+    for (const page of ["/", "/login", "/documents/abc", "/_next/static/x.js", "/api/v10/x", "/api/v1x", "/api/v1x/y"]) {
       expect(applies(rule, page), page).toBe(true);
     }
-    for (const api of ["/api/v1/health/ready/", "/api/v1/queries/", "/api/v1/auth/login"]) {
+    // /api/v1 without the trailing slash also matches the second rewrite and reaches Django, so it is left alone too.
+    for (const api of ["/api/v1", "/api/v1/", "/api/v1/health/ready/", "/api/v1/queries/", "/api/v1/auth/login"]) {
       expect(applies(rule, api), api).toBe(false);
     }
   });
