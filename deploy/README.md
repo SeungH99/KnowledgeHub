@@ -121,7 +121,7 @@ Deploy 워크플로의 시작은 수동 실행(`workflow_dispatch`)뿐이고 `ma
 cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --detach <SHA> && deploy/deploy.sh <SHA>
 ```
 
-`deploy.sh`의 순서: 잠금(`deploy.lock`, 백업·정리와 같은 파일) → 배포 전 DB 스냅샷(최근 5개 보관, 아래 규칙) → edge 네트워크 확인(없으면 만듦) → 이미지 받기 → `docker compose up`(migrate가 backend와 worker보다 먼저 한 번 실행됨) → smoke → `LAST_GOOD` 기록 → 방금 올린 태그가 아닌 KH 이미지 정리(같은 서버의 ERP 이미지는 지우지 않습니다).
+`deploy.sh`의 순서: 잠금(`deploy.lock`, 백업·정리와 같은 파일) → 배포 전 DB 스냅샷(최근 5개 보관, 아래 규칙) → edge 네트워크 확인(없으면 만듦. ERP 배포와 겹쳐 만들기가 "already exists"로 실패해도 그 뒤 확인에서 네트워크가 있으면 성공으로 봅니다. 만들지도 못하고 없기도 하면 그 자리에서 멈춥니다) → 이미지 받기 → `docker compose up`(migrate가 backend와 worker보다 먼저 한 번 실행됨) → smoke → `LAST_GOOD` 기록 → 방금 올린 태그가 아닌 KH 이미지 정리(같은 서버의 ERP 이미지는 지우지 않습니다).
 
 - 스냅샷 없이는 마이그레이션이 돌지 않습니다. 스냅샷을 만들지 못하거나(`pg_dump` 실패) DB 상태를 확인하지 못하면(`docker compose ps` 실패) 배포를 시작하지 않고 0이 아닌 코드로 끝납니다. 이전 배포(`LAST_GOOD`)가 있는데 DB가 실행 중이 아니어도 시작하지 않습니다. 이때는 아래 "DB가 꺼져 있을 때"로 DB를 올린 뒤 다시 배포합니다. `LAST_GOOD`이 없는 첫 배포만 DB가 없어서 스냅샷을 건너뜁니다.
 - 시작하기 전에 실패하면(잠금 시간 초과, 스냅샷 실패, 설정 누락, 첫 배포 전용 방식 거부) 컨테이너는 그대로이므로 서버의 작업 트리도 `LAST_GOOD` 커밋으로 되돌립니다. 워크플로가 새 커밋을 먼저 checkout하기 때문에, 되돌리지 않으면 정기 백업, 정리, 점검이 새 커밋의 스크립트와 compose 파일을 쓰게 됩니다. 되돌리기가 실패하면 경고만 남기고 원래 실패로 끝납니다. 시작 전과 배포 중의 모든 단계(네트워크 만들기, 스냅샷 파일 이름 바꾸기, `LAST_GOOD` 쓰기 등)는 하나라도 실패하면 그 자리에서 멈추고 0이 아닌 코드로 끝납니다. 실패한 단계가 있는데 "배포 완료"로 끝나는 일은 없습니다.

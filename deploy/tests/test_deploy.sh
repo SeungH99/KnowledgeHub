@@ -66,6 +66,12 @@ case "$1 $2" in
   "network inspect") [ -f "$STUB/network_exists" ] ;;
   "network create")
     echo "network-create $3" >> "$STUB/calls"
+    # network_create_race: ERP 배포가 먼저 만들어서 create는 이미 있다며 실패하고, 그 뒤 inspect는 성공한다.
+    if [ -f "$STUB/network_create_race" ]; then
+      echo "Error response from daemon: network with name $3 already exists" >&2
+      touch "$STUB/network_exists"
+      exit 1
+    fi
     [ ! -f "$STUB/network_create_fails" ] ;;
   "image ls") cat "$STUB/images" ;;
   "image rm") echo "rm ${3#ghcr.io/example/knowledgehub-}" >> "$STUB/calls" ;;
@@ -264,6 +270,16 @@ check "네트워크 만들기 실패: 받기, 기동, smoke를 부르지 않음"
 check "네트워크 만들기 실패: LAST_GOOD 유지" "$(last_good)" aaa
 check "네트워크 만들기 실패: 배포 완료라고 하지 않음" "$(contains "$(output)" "배포 완료")" no
 check "네트워크 만들기 실패: 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+
+# ERP 배포와 겹쳐 create가 "already exists"로 실패해도 그 뒤 inspect가 성공하면 배포를 이어 간다.
+setup
+check "네트워크 경합 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/network_create_race"
+rm -f "$work/stub/network_exists"
+: > "$work/stub/calls"
+check "네트워크 만들기 경합: 종료 코드" "$(deploy bbb)" 0
+check "네트워크 만들기 경합: 만들기 시도 뒤 받기, 기동, smoke까지 감" "$(calls)" "network-create portfolio-edge;pull bbb dbtree1;up bbb;smoke bbb full $host user= pw=yes;rm backend:old1;rm frontend:old1;rm db:dbtree0;"
+check "네트워크 만들기 경합: LAST_GOOD 갱신" "$(last_good)" bbb
 
 # 스냅샷 파일 이름 바꾸기(mv)가 실패하면 .dump 없이 배포를 진행하지 않는다. 스냅샷 디렉터리를 쓸 수 없게 만들어 흉내 낸다.
 setup
