@@ -92,7 +92,7 @@ SEARCH_STATEMENT_TIMEOUT_MS = 5_000  # 검색 질의 하나의 DB 시간 상한(
 EVIDENCE_TAU = 0.42
 
 # 질의 처리와 생성(시스템 아키텍처 4.1·4.2·6·7절, OPEN-05·11·12·14, 이슈 9). 아래 값은 모두 잠정이다. 생성 평가(KH-F08, 질문별 `usage`)로 1회 비용과
-# 지연 분포를 잰 뒤 확정하고, T·P는 후속 질문 묶음 측정(OPEN-11)으로 정한다.
+# 지연 분포를 잰 뒤 확정한다. T·P는 2026-12-14 후속 질문 재측정으로 확정했다(아래).
 GENERATION_MODEL = "claude-sonnet-5-5"  # 2026-12-11 확인: 입력 $2·출력 $10 per MTok, 캐시 읽기 $0.10(문서 Claude Sonnet 5.5 overview)
 GENERATION_REQUEST_TIMEOUT_SECONDS = 45  # SDK `timeout`. 요청 한 번(재시도 아님)의 상한. max_tokens 1,500짜리 비스트리밍 요청의 지연보다 충분히 길다
 GENERATION_MAX_RETRIES = 1  # SDK `max_retries`. 기본 2회를 쓰지 않는다
@@ -112,8 +112,11 @@ GUNICORN_TIMEOUT_SECONDS = 240  # 질의 처리 마감보다 길어야 한다. g
 GUNICORN_THREADS = 8  # 질의 하나가 스레드 2개(요청, 처리)를 쓴다. 동시 질의는 이 값의 절반 정도다. 측정 전 잠정값(OPEN-05)
 
 QUERY_QUESTION_MAX_CHARS = 500  # 질문 길이 한도. 400 INVALID_INPUT
-QUERY_PRIOR_TURNS = 3  # T: 모델 맥락에 넣을 이전 턴 수
-QUERY_PRIOR_CHUNKS = 6  # P: 모델에 다시 보낼 이전 청크 수
+# T·P 확정(사용자 확인 2026-12-14, 이슈 49, OPEN-11). 근거: 후속 질문 재측정(이름표 반영 뒤, T마다 후속 20건) 기계 대용 정확도 T1 0.70, T2 0.75, T3 0.65, T4 0.75, T5 0.65.
+# 한 건이 5점이라 추세가 없는 오차 범위이고, 입력 토큰 p50은 T1 6,129, T2 6,459, T3 6,907로 T가 늘수록 늘어난다. T 2는 T 3과 정확도가 같거나 높고 입력이 더 작다.
+# P 4 = 2턴 x 2청크: 평가의 이전 턴은 청크를 하나씩만 인용해 도구가 제안한 P 2는 여러 청크를 인용한 턴으로는 재지 못했다.
+QUERY_PRIOR_TURNS = 2  # T: 모델 맥락에 넣을 이전 턴 수(확정 2026-12-14)
+QUERY_PRIOR_CHUNKS = 4  # P: 모델에 다시 보낼 이전 청크 수(확정 2026-12-14)
 QUERY_NEW_CANDIDATES = 8  # N: RRF 상위에서 새로 보내는 후보 수(후보 전체 SEARCH_RESULT_LIMIT 중)
 QUERY_EVIDENCE_MAX = 5  # 근거 전용 결과에 싣는 근거 수
 QUERY_PROCESSING_CONCURRENCY = 4  # 프로세스당 처리 스레드 세마포어. 넘으면 스트림 전 429 APP_RATE_LIMITED(OPEN-05, 측정 전 잠정값)
