@@ -84,7 +84,7 @@ AWS와 서버에서 하는 일은 AWS 계정을 가진 사람이 직접 합니�
 | `KH_AWS_REGION` | 선택. 기본 `ap-southeast-2` |
 | `KH_SNAPSHOT_KEEP` | 선택. 배포 전 DB 스냅샷 보관 개수, 기본 `5` |
 | `KH_SMOKE_USERNAME` | 선택. smoke가 로그인하는 계정, 기본 `admin-all`(`seed_demo`가 만든 가상 계정) |
-| `KH_SMOKE_ERP_URL` | 선택. 값이 있으면 smoke가 그 ERP 호스트 응답이 KH의 것이 아닌지 확인합니다. 없으면 건너뜁니다 |
+| `KH_SMOKE_ERP_URL` | 선택. 값이 있으면 smoke가 그 ERP 호스트 응답이 KH의 것이 아닌지 확인합니다(KH의 응답이 오면 실패). 연결하지 못하면 경고(curl 종료 코드만, 주소는 출력하지 않음)를 남기고 이 확인만 건너뜁니다. 없으면 건너뜁니다 |
 | `KH_DISK_WARN_PERCENT`, `KH_OOM_WINDOW_HOURS`, `KH_BACKUP_MAX_AGE_HOURS` | 선택. 점검 문턱: 기본 `80`, `26`, `26` |
 
 배포한 이미지의 태그(`KH_TAG`, `KH_DB_TAG`)는 `.env`에 적지 않습니다. `deploy.sh`가 정합니다. 서버 세션에서 `docker compose` 명령을 직접 실행할 때는 마지막 배포의 태그를 불러옵니다.
@@ -121,15 +121,32 @@ Deploy 워크플로의 시작은 수동 실행(`workflow_dispatch`)뿐이고 `ma
 cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --detach <SHA> && deploy/deploy.sh <SHA>
 ```
 
-`deploy.sh`의 순서: 잠금(`deploy.lock`, 백업·정리와 같은 파일) → 배포 전 DB 스냅샷(실패하면 배포를 시작하지 않음, 최근 5개 보관) → edge 네트워크 확인(없으면 만듦) → 이미지 받기 → `docker compose up`(migrate가 backend와 worker보다 먼저 한 번 실행됨) → smoke → `LAST_GOOD` 기록 → 방금 올린 태그가 아닌 KH 이미지 정리(같은 서버의 ERP 이미지는 지우지 않습니다).
+`deploy.sh`의 순서: 잠금(`deploy.lock`, 백업·정리와 같은 파일) → 배포 전 DB 스냅샷(최근 5개 보관, 아래 규칙) → edge 네트워크 확인(없으면 만듦) → 이미지 받기 → `docker compose up`(migrate가 backend와 worker보다 먼저 한 번 실행됨) → smoke → `LAST_GOOD` 기록 → 방금 올린 태그가 아닌 KH 이미지 정리(같은 서버의 ERP 이미지는 지우지 않습니다).
 
+- 스냅샷 없이는 마이그레이션이 돌지 않습니다. 스냅샷을 만들지 못하거나(`pg_dump` 실패) DB 상태를 확인하지 못하면(`docker compose ps` 실패) 배포를 시작하지 않고 0이 아닌 코드로 끝납니다. 이전 배포(`LAST_GOOD`)가 있는데 DB가 실행 중이 아니어도 시작하지 않습니다. 이때는 아래 "DB가 꺼져 있을 때"로 DB를 올린 뒤 다시 배포합니다. `LAST_GOOD`이 없는 첫 배포만 DB가 없어서 스냅샷을 건너뜁니다.
+- 시작하기 전에 실패하면(잠금 시간 초과, 스냅샷 실패, 설정 누락, 첫 배포 전용 방식 거부) 컨테이너는 그대로이므로 서버의 작업 트리도 `LAST_GOOD` 커밋으로 되돌립니다. 워크플로가 새 커밋을 먼저 checkout하기 때문에, 되돌리지 않으면 정기 백업, 정리, 점검이 새 커밋의 스크립트와 compose 파일을 쓰게 됩니다. 되돌리기가 실패하면 경고만 남기고 원래 실패로 끝납니다.
 - 이미지 받기, 기동, smoke 중 하나라도 실패하면 `LAST_GOOD` 커밋의 코드와 이미지로 다시 올리고 0이 아닌 코드로 끝납니다.
-- 첫 배포(`LAST_GOOD` 없음)가 실패하면 되돌릴 것이 없다고 알리고 스택을 그대로 둡니다. 로그를 확인한 뒤 다시 배포합니다.
+- 첫 배포(`LAST_GOOD` 없음)가 실패하면 되돌릴 것이 없다고 알리고 스택을 그대로 둡니다. 실패한 커밋이 `LAST_GOOD`과 같은 커밋일 때도 되돌릴 다른 커밋이 없어 스택을 그대로 둡니다. 로그를 확인한 뒤 다시 배포합니다.
 - **DB는 되돌리지 않습니다.** 그래서 마이그레이션은 직전 배포의 코드와 호환돼야 합니다. migrate가 끝난 뒤 옛 backend가 내려가기 전까지 옛 코드가 새 스키마를 만나기도 합니다. 컬럼 삭제, 이름 변경, NOT NULL 추가는 두 번의 배포로 나눕니다(먼저 코드가 새 구조를 쓰게 하고, 다음 배포에서 옛 구조를 지웁니다).
 - 스냅샷은 `/opt/knowledgehub/state/snapshots/`의 `pg_dump --format=custom` 파일입니다. 스냅샷으로 되돌리는 일은 아래 "수동 최후 수단"입니다.
 - 서버가 재부팅되면 컨테이너는 재시작 정책(`unless-stopped`)으로 스스로 다시 뜹니다.
 
 직접 되돌릴 때는 SSM 세션에서 `deploy/deploy.sh <되돌릴 SHA>`를 실행합니다.
+
+### DB가 꺼져 있을 때
+
+`LAST_GOOD`이 있는데 DB 컨테이너가 실행 중이 아니면 배포가 시작되지 않습니다. 서버의 SSM 세션에서 마지막 배포의 태그로 DB만 올리고 다시 배포합니다.
+
+```sh
+cd /opt/knowledgehub/app
+sudo bash -c '. deploy/lib.sh && use_last_good && docker compose up --detach --wait db'
+```
+
+DB가 올라온 것을 확인(`docker compose ps db`)한 뒤 Deploy 워크플로를 다시 실행합니다. 올라오지 않으면 `docker compose logs db`로 원인을 봅니다.
+
+### 제한 시간
+
+워크플로의 서버 명령 제한은 2700초(job 제한 60분)입니다. 실패해 `LAST_GOOD`으로 되돌리는 최악 경로는 잠금 대기 600초 + 스냅샷 120초(가정) + 2회 x (이미지 받기 120초(가정) + 컨테이너 정지 유예 250초 + 기동 대기 180초 + smoke 최대 270초) = 2360초입니다. 이 계산은 `deploy/tests/test_workflows.py`가 코드에서 다시 세어 제한 시간이 더 긴지 확인합니다.
 
 ## 백업과 복원
 
@@ -146,6 +163,7 @@ cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --d
 - 7일 보관은 버킷의 수명 주기 규칙이 접두(`kh/db/`, `kh/originals/`) 단위로 합니다. 규칙은 ERP 스택 템플릿 몫입니다(KH 스크립트는 규칙을 만들지 않고 객체를 지우지 않습니다). 규칙이 없으면 백업이 계속 쌓이므로 첫 배포 전에 확인합니다.
 - 자격 증명은 인스턴스 역할이 줍니다(키를 파일에 두지 않습니다). 인스턴스 역할에 `kh/` 접두의 `PutObject`·`GetObject`와 버킷 `ListBucket` 권한이 있어야 합니다(ERP 스택 몫).
 - 실패하면 0이 아닌 코드로 끝납니다. 올리기 전에 덤프가 비었는지와 tar가 읽히는지를 확인합니다.
+- 서버 출력은 공개 저장소의 Actions 로그에 남습니다. `aws`의 오류 글에 든 버킷 이름은 `lib.sh`의 `aws_masked`가 `<bucket>`으로 바꿔 내보내고(종료 코드는 그대로), 정상 경로에는 버킷 이름을 찍지 않습니다. 계정 ID는 러너의 `configure-aws-credentials`가 `mask-aws-account-id`로 로그에서 가립니다.
 
 ### 복원 연습
 
@@ -155,7 +173,7 @@ cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --d
 cd /opt/knowledgehub/app && sudo deploy/restore.sh latest
 ```
 
-확인하는 것: 확장 3개(`vector`, `pg_bigm`, `ltree`), 주요 테이블 행 수 출력(조직 행이 0이면 실패, 시드 전 백업은 `KH_RESTORE_ALLOW_EMPTY=1`), 원본 묶음을 임시 폴더에 풀어 파일 수를 세고 DB의 문서 버전이 가리키는 파일이 모두 있는지. 서버 디스크에 덤프와 묶음을 내려받을 공간이 필요합니다.
+확인하는 것: 확장 3개(`vector`, `pg_bigm`, `ltree`), 주요 테이블 행 수 출력(조직 행이 0이면 실패, 시드 전 백업은 `KH_RESTORE_ALLOW_EMPTY=1`), 원본 묶음을 임시 폴더에 풀어 파일 수를 세고 DB의 문서 버전이 가리키는 파일이 모두 있는지. 가리키는 파일 목록을 읽지 못하거나, 문서 버전 행이 있는데 가리키는 파일이 하나도 없으면 실패입니다. 서버 디스크에 덤프와 묶음을 내려받을 공간이 필요합니다.
 
 ### 운영 DB로 실제 복원하는 절차(수동 최후 수단)
 
