@@ -38,9 +38,18 @@ const doc = (extra: Partial<FakeDoc> & { id: string }): FakeDoc => ({
 });
 const failure = (code: string, next_action: "REPLACE_FILE" | "RETRY" | "CONTACT_OPERATOR") => ({ code, message: "서버 문구", next_action });
 // 5초 갱신은 useEffect가 등록한다. 제목이 DOM에 나온 뒤에도 effect가 아직 안 돌았을 수 있고, 등록 전에 시간을 돌리면 아무 일도 없다.
-// vi.waitFor는 안전한 진짜 타이머로 확인하므로 setInterval이 가짜인 동안에도 조건을 기다린다(RTL waitFor는 DOM이 바뀔 때만 다시 확인한다).
+// 그래서 등록될 때까지 진짜 타이머로 기다린다(이 describe에서는 setInterval만 가짜다). 가짜 시간은 돌리지 않는다.
+// vi.waitFor를 쓰지 않는 이유: 가짜 타이머가 켜져 있으면 확인할 때마다 가짜 시간을 50ms 돌려서 tick()이 5000ms보다 많이 돈다.
+// Testing Library의 waitFor도 쓸 수 없다. setInterval이 가짜인 동안에는 DOM이 바뀔 때만 다시 확인한다.
+async function refreshRegistered() {
+  const deadline = performance.now() + 1000;
+  while (vi.getTimerCount() === 0) {
+    if (performance.now() > deadline) throw new Error("5초 갱신이 등록되지 않았다");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 const tick = async () => {
-  await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+  await refreshRegistered();
   await act(async () => void vi.advanceTimersByTime(5000));
 };
 const heading = () => screen.findByRole("heading", { level: 1, name: /\.(pdf|md|txt)$/ });
@@ -205,7 +214,7 @@ describe("a failed new version (DR29, DR36)", () => {
 
 describe("while a job runs (DR12, DR43)", () => {
   // 시간을 돌리는 시험에만 가짜 setInterval을 건다. 화면을 띄우기 전에 켜 둬야 5초 갱신이 가짜 타이머에 등록된다.
-  // 가짜인 동안 RTL의 waitFor는 DOM이 바뀔 때만 다시 확인하므로 다른 시험에는 걸지 않는다.
+  // 가짜인 동안 Testing Library의 waitFor는 DOM이 바뀔 때만 다시 확인하므로 다른 시험에는 걸지 않는다.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   });
