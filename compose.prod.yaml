@@ -65,7 +65,8 @@ services:
           - kh-frontend
 
 networks:
-  # 앞단 Nginx(ERP edge)와 이어지는 외부 Docker 네트워크. 이름은 edge 쪽에서 정한다. 아래 기본값은 가안이다(정해지면 서버 .env의 KH_EDGE_NETWORK로 맞춘다).
+  # 앞단 Nginx(ERP edge)와 이어지는 외부 Docker 네트워크. 이름은 portfolio-edge다(ERP 쪽 세션이 정한 값, 2026-12-15 사용자 전달). ERP compose도 같은 이름을 쓴다.
+  # backend와 frontend만 kh-backend, kh-frontend 별칭으로 붙는다. 다르게 쓰려면 서버 .env의 KH_EDGE_NETWORK로 바꾼다.
   edge:
     external: true
     name: ${KH_EDGE_NETWORK:-portfolio-edge}

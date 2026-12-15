@@ -60,7 +60,7 @@ check "바인드 마운트 없음" "$(q '[.services[].volumes[]? | select(.type 
 
 # edge 네트워크: 외부 네트워크이고 backend와 frontend만 별칭으로 붙는다.
 check "edge 네트워크는 외부 네트워크" "$(q '.networks.edge.external')" true
-check "edge 네트워크 기본 이름(가안)" "$(q '.networks.edge.name')" portfolio-edge
+check "edge 네트워크 기본 이름" "$(q '.networks.edge.name')" portfolio-edge
 check "KH_EDGE_NETWORK로 edge 이름을 바꿈" "$(render "" KH_EDGE_NETWORK=custom-edge | jq -r '.networks.edge.name')" custom-edge
 check "backend의 edge 별칭" "$(q '.services.backend.networks.edge.aliases | join(",")')" kh-backend
 check "frontend의 edge 별칭" "$(q '.services.frontend.networks.edge.aliases | join(",")')" kh-frontend

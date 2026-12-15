@@ -18,7 +18,7 @@ state_dir() {
   printf '%s' "${dir:-/opt/knowledgehub/state}"
 }
 
-# 외부 edge 네트워크 이름. 가안 portfolio-edge는 compose.prod.yaml의 기본값과 같다(앞단 Nginx 쪽 세션이 이름을 정하면 서버 .env의 KH_EDGE_NETWORK로 맞춘다).
+# 외부 edge 네트워크 이름. 기본값 portfolio-edge는 compose.prod.yaml의 기본값과 같고 ERP 쪽 세션이 정한 이름이다(2026-12-15 사용자 전달). 서버 .env의 KH_EDGE_NETWORK로 바꿀 수 있다.
 edge_network() {
   local name
   name=$(setting KH_EDGE_NETWORK)
