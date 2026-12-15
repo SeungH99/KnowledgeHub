@@ -571,7 +571,7 @@ describe("review fixes: inline names, stale answers, closed dialogs", () => {
     expect(screen.getByRole("textbox", { name: "빈 폴더 이름 바꾸기" })).toBeTruthy();
     release();
     await waitFor(() => expect(treeItem("보관함")).toBeTruthy());
-    expect(active()).toBe(treeItem("보관함"));
+    await waitFor(() => expect(active()).toBe(treeItem("보관함")));
   });
 
   it("an admin without a management scope gets the reader empty line, not the 'create something' line", async () => {

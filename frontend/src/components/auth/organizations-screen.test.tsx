@@ -128,7 +128,7 @@ describe("KH-S02 조직 선택", () => {
 
     const title = await screen.findByRole("heading", { level: 2, name: "사용할 수 있는 조직이 없습니다." });
 
-    expect(document.activeElement).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
     expect(screen.getByRole("button", { name: "로그아웃" })).toBeTruthy();
   });
 

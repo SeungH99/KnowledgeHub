@@ -37,13 +37,17 @@ const doc = (extra: Partial<FakeDoc> & { id: string }): FakeDoc => ({
   ...extra,
 });
 const failure = (code: string, next_action: "REPLACE_FILE" | "RETRY" | "CONTACT_OPERATOR") => ({ code, message: "서버 문구", next_action });
-const tick = () => act(async () => void vi.advanceTimersByTime(5000));
+// 5초 갱신은 useEffect가 등록한다. 제목이 DOM에 나온 뒤에도 effect가 아직 안 돌았을 수 있고, 등록 전에 시간을 돌리면 아무 일도 없다.
+// vi.waitFor는 안전한 진짜 타이머로 확인하므로 setInterval이 가짜인 동안에도 조건을 기다린다(RTL waitFor는 DOM이 바뀔 때만 다시 확인한다).
+const tick = async () => {
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+  await act(async () => void vi.advanceTimersByTime(5000));
+};
 const heading = () => screen.findByRole("heading", { level: 1, name: /\.(pdf|md|txt)$/ });
 
 beforeEach(() => {
   push.mockReset();
   server = seededServer();
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -57,7 +61,7 @@ describe("a healthy document (KH-S05)", () => {
 
     const title = await heading();
     expect(title.textContent).toBe("구매 승인 절차.pdf");
-    expect(document.activeElement).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
     expect(await screen.findByText("구매 규정 / 승인 절차")).toBeTruthy();
     expect(screen.getByText(/열람 범위 구매팀/)).toBeTruthy();
     const status = screen.getByText("검색 중", { selector: "dt" }).closest("dl") as HTMLElement;
@@ -200,6 +204,12 @@ describe("a failed new version (DR29, DR36)", () => {
 });
 
 describe("while a job runs (DR12, DR43)", () => {
+  // 시간을 돌리는 시험에만 가짜 setInterval을 건다. 화면을 띄우기 전에 켜 둬야 5초 갱신이 가짜 타이머에 등록된다.
+  // 가짜인 동안 RTL의 waitFor는 DOM이 바뀔 때만 다시 확인하므로 다른 시험에는 걸지 않는다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  });
+
   it("disables the duplicate actions with the reason and re-reads every 5 seconds until the job is done", async () => {
     server.documents.push(doc({ id: "p1", target_job: { id: "job-p", status: "QUEUED", version_no: 2 } }));
     mount("p1");
@@ -374,7 +384,7 @@ describe("who and what can open it", () => {
   it("shows the neutral not-openable line with a safe link back for a document the admin cannot see", async () => {
     mount("nope");
     const title = await screen.findByRole("heading", { level: 1, name: "요청한 문서를 열 수 없습니다." });
-    expect(document.activeElement).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
     expect(screen.getByText("문서 목록에서 다시 선택해 주세요.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "문서 목록" }).getAttribute("href")).toBe(`/o/${ORG}/documents`);
   });
