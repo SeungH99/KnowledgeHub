@@ -1,7 +1,7 @@
 name: Deploy
 
 # 이미지를 빌드해 GHCR에 올리고, SSM으로 서버에서 deploy/deploy.sh를 실행한다(deploy/README.md).
-# 시작은 수동 실행(workflow_dispatch)뿐이다. main push에 자동으로 배포하지 않는다(2026-12-15 사용자 결정).
+# 시작은 수동 실행(workflow_dispatch)뿐이다. main push에 자동으로 배포하지 않는다.
 # main에서만 돈다. 배포할 커밋의 CI(main push)가 성공했는지 확인하고 아니면 멈춘다.
 # 필요한 저장소 Secrets: AWS_DEPLOY_ROLE_ARN, DEPLOY_INSTANCE_ID, DEPLOY_HOST. 선택 Variables: KH_APP_DIR(서버의 앱 경로, 기본 /opt/knowledgehub/app).
 # 장기 AWS 키는 쓰지 않는다. GitHub OIDC 토큰으로 역할을 잠시 맡는다.

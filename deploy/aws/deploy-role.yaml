@@ -1,6 +1,6 @@
-# KnowledgeHub AI 배포 역할 CloudFormation 템플릿이다. 만들기만 하는 파일이고 배포는 AWS에 쓰기 권한이 있는 사람(사용자)이 한다.
+# KnowledgeHub AI 배포 역할 CloudFormation 템플릿이다. 만들기만 하는 파일이고 배포는 AWS에 쓰기 권한이 있는 사람이 한다.
 # 만드는 것은 GitHub Actions가 OIDC로 맡는 IAM 역할 하나뿐이다. 서버(EC2), 보안 그룹, 인스턴스 역할, 백업 버킷, 수명 주기 규칙, 인스턴스 역할의 S3 권한은
-# ERP 스택 템플릿 몫이다(ERP 쪽 세션이 정한 값, 2026-12-15 사용자 전달). 이 템플릿은 그것들을 만들거나 바꾸지 않는다.
+# ERP 스택 템플릿이 만든다. 이 템플릿은 그것들을 만들거나 바꾸지 않는다.
 # 이 역할은 KH 저장소의 main 브랜치에서 실행한 워크플로(deploy, backup, cleanup-daily, health-check)만 맡을 수 있고,
 # 파라미터로 받은 인스턴스 한 대에 AWS-RunShellScript 문서로 SSM 명령을 보내고 그 결과를 읽는 권한만 가진다.
 #
@@ -8,7 +8,7 @@
 #     --template-file deploy/aws/deploy-role.yaml --capabilities CAPABILITY_IAM \
 #     --parameter-overrides GitHubOidcProviderArn=<이미 있는 provider ARN> GitHubOidcSubjectPrefix=<sub 접두사> InstanceId=<인스턴스 ID>
 # IAM 역할을 만들므로 CAPABILITY_IAM이 필요하다. 이 파일에는 한글이 있다. Windows의 AWS CLI는 파일을 로캘 인코딩으로 읽으므로 AWS_CLI_FILE_ENCODING=UTF-8을 설정한다.
-# 값(provider ARN, 인스턴스 ID)은 저장소에 적지 않는다. 사용자가 ERP 스택의 출력과 IAM 콘솔에서 확인해 명령에 직접 넣는다(deploy/README.md).
+# 값(provider ARN, 인스턴스 ID)은 저장소에 적지 않는다. ERP 스택의 출력과 IAM 콘솔에서 확인해 명령에 직접 넣는다(deploy/README.md).
 #
 # 알아 둘 것:
 # - GitHub OIDC provider는 한 계정에 같은 URL이 하나만 있을 수 있다. ERP 스택이 이미 만들었으므로 이 템플릿은 새로 만들지 않고 ARN을 파라미터로 받는다.

@@ -1,5 +1,5 @@
 # deploy/*.sh가 함께 쓰는 함수다. source로 읽는다. 저장소(앱) 디렉터리에서 실행한다고 가정한다.
-# 서버 경로 가안: 앱 /opt/knowledgehub/app, 상태 /opt/knowledgehub/state. 상태 경로는 KH_STATE_DIR로 바꾼다.
+# 서버 경로 기본값: 앱 /opt/knowledgehub/app, 상태 /opt/knowledgehub/state. 상태 경로는 KH_STATE_DIR로 바꾼다.
 
 # 설정 값 하나를 읽는다. 환경 변수가 먼저이고 없으면 .env의 이름=값 줄(마지막 것)이다. .env를 셸로 실행하지 않는다.
 # 값 앞뒤의 따옴표는 뗀다. 값이 없으면 빈 문자열이다.
@@ -18,7 +18,7 @@ state_dir() {
   printf '%s' "${dir:-/opt/knowledgehub/state}"
 }
 
-# 외부 edge 네트워크 이름. 기본값 portfolio-edge는 compose.prod.yaml의 기본값과 같고 ERP 쪽 세션이 정한 이름이다(2026-12-15 사용자 전달). 서버 .env의 KH_EDGE_NETWORK로 바꿀 수 있다.
+# 외부 edge 네트워크 이름. 기본값 portfolio-edge는 compose.prod.yaml의 기본값과 같고 ERP compose도 같은 이름을 쓴다. 서버 .env의 KH_EDGE_NETWORK로 바꿀 수 있다.
 edge_network() {
   local name
   name=$(setting KH_EDGE_NETWORK)

@@ -23,13 +23,13 @@
 | `.github/workflows/deploy.yml` | 수동 실행. 이미지 빌드, 운영 이미지 검사, 비밀값 검사, GHCR push, SSM으로 `deploy.sh` 실행 |
 | `.github/workflows/backup.yml`, `cleanup-daily.yml`, `health-check.yml` | 매일 정기 실행(수동 실행도 가능) |
 
-서버 경로 가안: 앱 `/opt/knowledgehub/app`, 상태 `/opt/knowledgehub/state`(서버 `.env`의 `KH_STATE_DIR`, 워크플로의 Variable `KH_APP_DIR`로 바꿀 수 있습니다).
+서버 경로 기본값: 앱 `/opt/knowledgehub/app`, 상태 `/opt/knowledgehub/state`(서버 `.env`의 `KH_STATE_DIR`, 워크플로의 Variable `KH_APP_DIR`로 바꿀 수 있습니다).
 
 ## 처음 한 번 하는 준비
 
-AWS와 서버에서 하는 일은 사용자가 직접 합니다. 이 저장소의 변경은 이 일 없이도 병합할 수 있습니다.
+AWS와 서버에서 하는 일은 AWS 계정을 가진 사람이 직접 합니다. 저장소의 코드는 이 일 없이도 병합할 수 있습니다.
 
-1. **ERP 스택이 만드는 것(ERP 쪽 세션이 정한 값, 2026-12-15 사용자 전달)**: 백업 S3 버킷, 그 버킷의 7일 만료 수명 주기 규칙(접두 `kh/db/`와 `kh/originals/` 포함), 인스턴스 역할의 S3 권한은 KH 템플릿이 아니라 ERP 스택 몫입니다. 스택 출력의 버킷 이름을 아래 서버 `.env`의 `KH_BACKUP_BUCKET`에 옮깁니다. KH 스크립트는 S3 객체를 지우지 않습니다(만료만이 지웁니다).
+1. **ERP 스택이 만드는 것**: 백업 S3 버킷, 그 버킷의 7일 만료 수명 주기 규칙(접두 `kh/db/`와 `kh/originals/` 포함), 인스턴스 역할의 S3 권한은 KH 템플릿이 아니라 ERP 스택 몫입니다. 스택 출력의 버킷 이름을 아래 서버 `.env`의 `KH_BACKUP_BUCKET`에 옮깁니다. KH 스크립트는 S3 객체를 지우지 않습니다(만료만이 지웁니다).
 2. **KH 배포 역할 스택 만들기.** 이미 있는 GitHub OIDC provider를 참조하므로 새로 만들지 않습니다.
 
    ```sh
@@ -68,7 +68,7 @@ AWS와 서버에서 하는 일은 사용자가 직접 합니다. 이 저장소�
 | `KH_HOST` | 공개 호스트 이름(smoke가 `https://<KH_HOST>`를 부릅니다) |
 | `KH_STATE_DIR` | 기본 `/opt/knowledgehub/state` |
 | `KH_IMAGE_PREFIX` | `ghcr.io/<소문자 소유자>/knowledgehub` |
-| `KH_EDGE_NETWORK` | 선택. 기본 `portfolio-edge`(ERP 쪽 세션이 정한 이름). 없으면 `deploy.sh`가 만듭니다 |
+| `KH_EDGE_NETWORK` | 선택. 기본 `portfolio-edge`(ERP compose도 같은 이름을 씁니다). 없으면 `deploy.sh`가 만듭니다 |
 | `POSTGRES_PASSWORD` | 새로 만든 무작위 값 |
 | `DJANGO_SECRET_KEY` | 새로 만든 무작위 값(50자 이상) |
 | `DJANGO_ALLOWED_HOSTS` | `<호스트 이름>,kh-backend,127.0.0.1` (`kh-backend`는 화면 서버가 내부에서 부르는 이름, `127.0.0.1`은 컨테이너 안의 상태 확인) |
@@ -79,7 +79,7 @@ AWS와 서버에서 하는 일은 사용자가 직접 합니다. 이 저장소�
 | `KH_GENERATION_BACKEND`, `ANTHROPIC_API_KEY` | `anthropic`과 Anthropic 키. 마찬가지로 필수입니다 |
 | `KH_GENERATION_ENABLED` | 기본 `1`. `0`이면 모든 질의가 근거 전용이고 Claude 송신이 0회입니다 |
 | `DEMO_PASSWORD` | `seed_demo`가 가상 계정에 주는 비밀번호이자 smoke의 로그인 비밀번호. 저장소의 공개 예제 값이면 `seed_demo`가 거부합니다 |
-| `KH_DEMO_LOGIN_ENABLED` | 기본 `0`. 공개 시연을 켜는 일은 이 PR 밖입니다 |
+| `KH_DEMO_LOGIN_ENABLED` | 기본 `0`. 공개 시연은 이 문서의 범위 밖입니다 |
 | `KH_BACKUP_BUCKET` | 백업 버킷 이름(ERP 스택 출력에서 옮김) |
 | `KH_AWS_REGION` | 선택. 기본 `ap-southeast-2` |
 | `KH_SNAPSHOT_KEEP` | 선택. 배포 전 DB 스냅샷 보관 개수, 기본 `5` |
@@ -108,7 +108,7 @@ sudo bash -c '. deploy/lib.sh && use_last_good && docker compose ps'
 
 ## 배포와 되돌리기
 
-Deploy 워크플로의 시작은 수동 실행(`workflow_dispatch`)뿐이고 `main`에서만 돕니다. main에 push해도 자동 배포하지 않습니다(2026-12-15 사용자 결정).
+Deploy 워크플로의 시작은 수동 실행(`workflow_dispatch`)뿐이고 `main`에서만 돕니다. main에 push해도 자동 배포하지 않습니다.
 
 - 배포할 커밋(실행한 `main`의 커밋)의 main push CI가 `success`가 아니면 이미지를 빌드하기 전에 멈춥니다.
 - backend(prod 단계), frontend, PG 이미지를 빌드합니다. backend와 frontend는 커밋 SHA로, PG 이미지는 `db/` 디렉터리의 git 트리 해시로 태그를 답니다. `db/`가 같으면 이미 올라간 PG 이미지를 다시 빌드하지 않습니다(다시 올리면 이미지 ID가 바뀌어 배포마다 DB 컨테이너가 다시 만들어집니다).
@@ -133,7 +133,7 @@ cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --d
 
 ## 백업과 복원
 
-백업은 매일 1회, 7일 보관입니다(2026-12-15 사용자 결정). KH DB와 원본 문서가 이 저장소 몫이고 ERP DB 백업은 ERP 저장소 몫입니다.
+백업은 매일 1회, 7일 보관입니다. KH DB와 원본 문서가 이 저장소 몫이고 ERP DB 백업은 ERP 저장소 몫입니다.
 
 `deploy/backup.sh`(워크플로 `backup.yml`)는 DB 덤프를 먼저 뜨고 원본 문서 볼륨을 tar 묶음으로 만든 뒤, 같은 날짜 표시(`STAMP=YYYYMMDDTHHMMSSZ`)로 올립니다.
 
@@ -159,7 +159,7 @@ cd /opt/knowledgehub/app && sudo deploy/restore.sh latest
 
 ### 운영 DB로 실제 복원하는 절차(수동 최후 수단)
 
-데이터가 사라질 수 있으므로 사용자가 판단합니다. 자동화하지 않았습니다.
+데이터가 사라질 수 있으므로 운영자가 판단합니다. 자동화하지 않았습니다.
 
 1. 한 짝을 받습니다: `aws s3 cp s3://<버킷>/kh/db/knowledgehub-db-<STAMP>.dump .`, `aws s3 cp s3://<버킷>/kh/originals/knowledgehub-originals-<STAMP>.tar.gz .`
 2. 지금의 DB 스냅샷을 먼저 뜹니다(`deploy.sh`의 스냅샷과 같은 명령).
@@ -204,8 +204,8 @@ CI는 `deploy` job에서 `run_all.sh`와 운영 이미지 검사를, 백엔드 j
 
 ## 알려진 한계
 
-- 서버와 AWS가 있어야만 확인되는 것은 이 PR에서 시험하지 못했습니다: 실제 S3 업로드와 내려받기, 수명 주기 만료, SSM 실행과 OIDC 역할 맡기, 서버에서의 `docker compose` 운영 기동과 재부팅 뒤 자동 기동, 실제 GHCR push와 공개 전환, edge를 거친 smoke(Host별 응답), 실제 Anthropic과 Voyage 호출, 서버의 `journalctl`과 디스크 값, CloudFormation 템플릿의 실제 생성. 첫 배포에서 처음 확인됩니다.
-- 정기 워크플로가 실행하는 스크립트는 서버에 체크아웃된 마지막 배포 커밋의 것입니다. 이 PR을 병합한 뒤 Deploy를 한 번 실행해야 서버에 스크립트가 생깁니다. 그 전에는 정기 워크플로가 "스크립트가 서버에 없다"며 실패합니다(Secrets가 있는 경우).
+- 서버와 AWS가 있어야만 확인되는 것은 저장소의 시험으로는 확인하지 못했습니다: 실제 S3 업로드와 내려받기, 수명 주기 만료, SSM 실행과 OIDC 역할 맡기, 서버에서의 `docker compose` 운영 기동과 재부팅 뒤 자동 기동, 실제 GHCR push와 공개 전환, edge를 거친 smoke(Host별 응답), 실제 Anthropic과 Voyage 호출, 서버의 `journalctl`과 디스크 값, CloudFormation 템플릿의 실제 생성. 첫 배포에서 처음 확인됩니다.
+- 정기 워크플로가 실행하는 스크립트는 서버에 체크아웃된 마지막 배포 커밋의 것입니다. 이 워크플로를 처음 병합한 뒤 Deploy를 한 번 실행해야 서버에 스크립트가 생깁니다. 그 전에는 정기 워크플로가 "스크립트가 서버에 없다"며 실패합니다(Secrets가 있는 경우).
 - smoke는 로그인 뒤 세션 쿠키 속성을 확인하지 않고, 질의 계정은 `admin-all`(관리자)입니다. 질의마다 실제 Anthropic 호출이 1건 생깁니다.
 - 공개 저장소는 60일 동안 저장소 활동이 없으면 GitHub이 정기 실행을 끕니다.
 - 배포 역할은 인스턴스에서 root로 명령을 실행할 수 있습니다. `main`에 push할 수 있는 사람이 곧 서버를 바꿀 수 있는 사람입니다.
