@@ -430,6 +430,10 @@ docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
 
 **저장된 응답 재채점**(이슈 49, 새 API 호출 없음): `docker compose exec backend python manage.py eval_rescore <generation_calls.jsonl> [--follow-up-only|--exclude-follow-up] [--json 경로]`가 기록의 `raw_parts`로 인용 대조를 다시 돌려 통과로 바뀐 호출 수와 새로 받아들인 조각(커버리지, 글자 수)을 보여 줍니다. 기록에 보낸 문단이 없어 인용 본문 `cited_text`를 지원 글로 삼습니다. 2026-12-14 후속 질문 재측정 100회에서 인용 대조 실패 25회 중 7회가 통과로 바뀌고(받아들인 조각 12개) 후속이 아닌 기록 90회의 실패 5회는 그대로입니다. 규칙은 인용 조각 바로 옆의 인용 없는 조각이 그 인용 문단 하나에서 글자 그대로 옮긴 글일 때만 받습니다(NFC만 쓰고 호환 정규화는 쓰지 않아 위첨자·전각 글자가 같은 글로 접히지 않음, 공백 토큰 단위 일치, 조각 끝은 쉼표만 무시, 앞의 "네,"·"예,"만 뗌, 열 앞 같은 문장에 부정어가 있으면 거절, 문장 끝은 강조 표시·서식 문자를 걷어 내고 판정). 바꿔 쓴 글은 받지 않습니다(낱말 유사도로는 정직한 바꿔 쓰기와 뜻을 뒤집은 글을 가르지 못합니다). 보증은 출처 연결(그 말이 독자가 열어 볼 인용 문단에 있다)이지 문단 뜻과 같다는 것까지는 아닙니다. 인용 조각 자신의 글과 인용 문단의 대조는 없고, #42의 12자 이하 연결 글 규칙이 먼저 적용됩니다.
 
+### 배포
+
+서버 한 대(SmartFlow ERP와 같은 EC2)에 Docker Compose로 올립니다. `compose.yaml` 위에 `compose.prod.yaml`을 겹치면 GHCR 이미지(태그 필수), 호스트 포트 없음, 외부 Docker 네트워크 `portfolio-edge`(별칭 `kh-backend`, `kh-frontend`, DB와 워커는 붙이지 않음), 재시작 정책, 운영 값이 적용됩니다. 배포는 GitHub Actions의 Deploy 워크플로를 수동으로 실행해 시작합니다(main push로는 배포하지 않습니다). 이미지는 Actions가 빌드해 GHCR에 올리고 SSM Run Command가 서버에서 `deploy/deploy.sh`를 실행합니다. 배포 전 DB 스냅샷, smoke(실제 질의 1건이 `answered`), 실패 시 직전 이미지로 되돌리기, 매일 백업(DB 덤프와 원본 문서 묶음, S3, 7일), 매일 정리와 점검 워크플로, 복원 연습, 처음 한 번 하는 AWS와 서버 준비는 [deploy/README.md](deploy/README.md)에 있습니다. 호스트 이름, 인스턴스 ID, 역할 ARN, 버킷 이름은 저장소에 적지 않고 GitHub Secrets와 서버 `.env`에 둡니다.
+
 ### 포트
 
 호스트 포트는 `.env`의 `KH_FRONTEND_PORT`(기본 3300)와 `KH_BACKEND_PORT`(기본 8300)로 바꿉니다. 둘 다 `127.0.0.1`에만 열립니다. 같은 PC에서 SmartFlow ERP Compose(3000, 3100, 80, 443, 8080, 8443)와 함께 띄워도 겹치지 않게 골랐습니다. 데이터베이스 포트는 호스트에 열지 않습니다. 프런트엔드 포트를 바꾸면 `.env`의 `DJANGO_CSRF_TRUSTED_ORIGINS`도 같은 포트로 바꿉니다. 프런트엔드가 `/api/v1/`을 백엔드로 프록시할 때 Host가 `kh-backend:8000`으로 바뀌어서, 브라우저 주소를 신뢰 Origin으로 두지 않으면 POST가 CSRF 검사에서 막힙니다.
@@ -461,6 +465,24 @@ npm run build
 
 CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이미지를 빌드하고, `docker compose up --wait` 뒤에 health ready 스모크를 확인합니다.
 
+배포 꾸러미(이슈 19)의 시험은 스택 없이 돕니다(필요: docker compose 2.24.4 이상, jq, curl, python3). 스크립트는 가짜 docker, git, aws와 가짜 KH 서버(`deploy/tests/fake_kh_server.py`)로 시험하고 실제 AWS와 GHCR에는 요청하지 않습니다.
+
+```bash
+bash deploy/tests/run_all.sh                    # 아래 표의 시험을 모두 실행(CI의 deploy job과 같음)
+bash deploy/tests/test_backup_restore_stack.sh  # 떠 있는 스택(seed_demo 뒤)에서 백업, 복원 끝까지(S3만 가짜)
+```
+
+| 시험 | 확인하는 것 |
+| --- | --- |
+| `test_compose_prod.sh` | 필수 변수 누락 시 config 실패, 호스트 포트·`mem_limit`·bind mount 없음, edge 네트워크는 backend와 frontend만, 별칭, 재시작 정책, 정지 유예 시간 |
+| `test_check_prod_image.py`, `check_prod_image.py` | 운영 이미지에 INSTALLED_APPS의 앱 COPY 누락이 없는지, 비루트, pytest·시험 코드 없음, 배포가 쓰는 관리 명령 |
+| `test_deploy.sh` | 잠금, 스냅샷, 순서, smoke 실패 시 되돌리기, 첫 배포 실패, 이미지 정리 |
+| `test_smoke.sh` | 가짜 서버로 성공과 실패 경로(KH가 아닌 응답, 로그인 실패, 근거만 있는 응답, 인용 404, 원본 404) |
+| `test_backup.sh`, `test_restore.sh` | 날짜 표시가 같은 덤프와 묶음 한 짝, S3 삭제 없음, 실패 경로, 임시 DB 복원과 정리 |
+| `test_health_check.sh`, `test_ssm_run.sh`, `test_ops_scripts.sh` | 점검 문턱, SSM 실행기, 정리와 첫 시드 스크립트 |
+| `test_cfn_template.py` | CloudFormation 템플릿 구조(역할 하나, aud와 sub 정확 비교)와 저장소에 실제 값이 없는지 |
+
+
 ## 구성
 
 ```text
@@ -471,7 +493,9 @@ backend/    Django 프로젝트(config: 문제 응답, 예외 처리, 페이지�
             library 안 패키지: folders(폴더 모델·서비스·API), formats(형식 레지스트리·위치·형식 모듈·`GET formats/`), documents(문서·버전·작업·청크 모델, 접수, 원본 저장소), upload_batch(묶음 모델·등록·요약·취소), indexing(색인 워커: 가져오기·임대·파싱 자식 프로세스·청크 쓰기·활성 전환), embeddings(Voyage·가짜 임베딩 클라이언트). viewer(청크·문서 화면·원문 열람 API), 자리만 있는 패키지: converters. search 앱: 열람 ACL 집합 SQL 한 곳(`acl.py`), 공개 함수(`api.py`), 쌍별 설명 함수(`explain.py`), 하이브리드 후보(`hybrid.py`), 접근 판정 API
 db/         PostgreSQL 이미지(pgvector/pgvector:1.0.0-pg17 + pg_bigm v1.2-20261118 소스 빌드)
 frontend/   Next.js 앱. DS 토큰은 src/design/tokens.json, 화면은 로그인(/login), 조직 선택(/organizations), 앱 셸(/o/{orgId}/), 문서 관리 탐색기(/o/{orgId}/documents: 폴더 트리, 목록, 폴더 만들기·이름 바꾸기·옮기기·지우기, 새 문서 이름 칸)까지. 로그인 화면의 체험 계정 버튼은 프런트엔드 컨테이너의 KH_DEMO_LOGIN_ENABLED=1일 때만 보이고(백엔드와 같은 값), 브라우저는 같은 오리진 /api/v1/ 세션과 CSRF를 씁니다
-compose.yaml, .github/workflows/ci.yml
+compose.yaml, compose.prod.yaml, .github/workflows/ci.yml
+deploy/     배포 꾸러미(이슈 19): deploy.sh, smoke.sh, backup.sh, restore.sh, health-check.sh, cleanup-daily.sh, first-seed.sh, ssm-run.sh, lib.sh, check_prod_image.py, aws/deploy-role.yaml(배포 역할 CloudFormation 템플릿), tests/, README.md
+.github/workflows/  ci.yml, deploy.yml(수동 배포), backup.yml, cleanup-daily.yml, health-check.yml(매일 정기 실행)
 ```
 
 - **처리 한도**: 업로드 크기, 구조 상한, 파싱 자식 프로세스 한도, 행 창, 편집기 JSON 상한은 `backend/config/limits.py` 한 곳에 있고 Django 설정으로 노출됩니다. 값은 `backend/tests/test_processing_limits.py`가 고정합니다.

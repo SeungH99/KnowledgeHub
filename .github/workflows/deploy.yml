@@ -1,0 +1,161 @@
+name: Deploy
+
+# 이미지를 빌드해 GHCR에 올리고, SSM으로 서버에서 deploy/deploy.sh를 실행한다(deploy/README.md).
+# 시작은 수동 실행(workflow_dispatch)뿐이다. main push에 자동으로 배포하지 않는다.
+# main에서만 돈다. 배포할 커밋의 CI(main push)가 성공했는지 확인하고 아니면 멈춘다.
+# 필요한 저장소 Secrets: AWS_DEPLOY_ROLE_ARN, DEPLOY_INSTANCE_ID, DEPLOY_HOST. 선택 Variables: KH_APP_DIR(서버의 앱 경로, 기본 /opt/knowledgehub/app).
+# 장기 AWS 키는 쓰지 않는다. GitHub OIDC 토큰으로 역할을 잠시 맡는다.
+on:
+  workflow_dispatch:
+    inputs:
+      first_deploy:
+        description: 'LAST_GOOD이 없는 첫 배포다. 시드 전이라 질의 스모크를 건너뛰고 기본 확인(ready, 화면 서버)만 한다. 첫 배포 뒤 deploy/first-seed.sh를 실행한다.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DEPLOY_SHA: ${{ github.sha }}
+
+jobs:
+  gate:
+    name: 배포 대상 확인
+    # main이 아닌 브랜치에서 실행하면 이미지를 올리지 않는다. 배포 역할도 main에서만 맡을 수 있다.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # 이 커밋의 main push CI가 성공했는지 본다. 없거나 진행 중이거나 실패면 배포하지 않는다.
+      - name: CI 성공 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$DEPLOY_SHA" --limit 1 --json conclusion --jq '.[0].conclusion // "none"')
+          if [ "$conclusion" != success ]; then
+            echo "::error::커밋 $DEPLOY_SHA 의 main CI 결과가 success가 아니다($conclusion). CI가 끝나고 통과한 뒤에 배포한다."
+            exit 1
+          fi
+          echo "커밋 $DEPLOY_SHA 의 main CI가 성공했다."
+
+  build:
+    name: 이미지 빌드와 push
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      # GHCR 이미지 이름은 소문자여야 한다. PG 이미지는 db/ 디렉터리 트리 해시로 태그를 단다(compose.prod.yaml의 KH_DB_TAG).
+      - name: 이미지 이름과 태그 설정
+        run: |
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/knowledgehub" >> "$GITHUB_ENV"
+          echo "DB_TAG=$(git rev-parse "$DEPLOY_SHA:db")" >> "$GITHUB_ENV"
+
+      - name: GHCR 로그인
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: 이미지 빌드
+        run: |
+          docker build --target prod --tag "$IMAGE_PREFIX-backend:$DEPLOY_SHA" backend
+          docker build --tag "$IMAGE_PREFIX-frontend:$DEPLOY_SHA" frontend
+          # PG 이미지는 db/가 같으면 같은 태그다. 이미 올라가 있으면 다시 빌드하지 않는다(다시 올리면 이미지 ID가 바뀌어 서버의 DB 컨테이너가 배포마다 다시 만들어진다).
+          if docker manifest inspect "$IMAGE_PREFIX-db:$DB_TAG" > /dev/null 2>&1; then
+            echo "BUILD_DB=false" >> "$GITHUB_ENV"
+            echo "PG 이미지 $DB_TAG 는 이미 GHCR에 있다. 빌드하지 않는다."
+          else
+            echo "BUILD_DB=true" >> "$GITHUB_ENV"
+            docker build --tag "$IMAGE_PREFIX-db:$DB_TAG" db
+          fi
+
+      # 새 Django 앱의 COPY 누락, root 실행, 시험 코드 포함을 이미지 안에서 확인한다.
+      - name: 운영 이미지 검사
+        run: |
+          docker run --rm --interactive \
+            --env DJANGO_SECRET_KEY=check --env POSTGRES_DB=check --env POSTGRES_USER=check --env POSTGRES_PASSWORD=check \
+            --env POSTGRES_HOST=check --env POSTGRES_PORT=5432 \
+            "$IMAGE_PREFIX-backend:$DEPLOY_SHA" python - < deploy/check_prod_image.py
+
+      # 이미지는 공개된다. 비밀값이 들어 있으면 올리지 않는다.
+      - name: 이미지 비밀값 검사
+        run: |
+          images=("$IMAGE_PREFIX-backend:$DEPLOY_SHA" "$IMAGE_PREFIX-frontend:$DEPLOY_SHA")
+          if [ "$BUILD_DB" = true ]; then images+=("$IMAGE_PREFIX-db:$DB_TAG"); fi
+          for image in "${images[@]}"; do
+            docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock \
+              ghcr.io/aquasecurity/trivy:0.77.0 image --scanners secret --exit-code 1 --no-progress "$image"
+          done
+
+      - name: GHCR push
+        run: |
+          docker push "$IMAGE_PREFIX-backend:$DEPLOY_SHA"
+          docker push "$IMAGE_PREFIX-frontend:$DEPLOY_SHA"
+          if [ "$BUILD_DB" = true ]; then docker push "$IMAGE_PREFIX-db:$DB_TAG"; fi
+
+  deploy:
+    name: 서버 배포
+    needs: build
+    # 배포는 한 번에 하나만 한다. 진행 중인 배포를 취소하지 않는다. 같은 서버의 백업·정리·점검은 서버에서 deploy.lock으로 배포와 줄을 선다.
+    concurrency:
+      group: kh-deploy
+      cancel-in-progress: false
+    # job 제한은 SSM 제한 시간(아래)에 ssm-run.sh의 추가 대기 1분과 checkout, 설정 단계의 여유를 더한 것보다 길게 둔다.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INSTANCE_ID: ${{ secrets.DEPLOY_INSTANCE_ID }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      APP_DIR: ${{ vars.KH_APP_DIR || '/opt/knowledgehub/app' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Secrets 확인
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          for name in ROLE_ARN INSTANCE_ID DEPLOY_HOST; do
+            if [ -z "${!name}" ]; then
+              echo "::error::저장소 Secrets가 비어 있다($name). deploy/README.md의 처음 한 번 하는 준비를 먼저 한다."
+              exit 1
+            fi
+          done
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-southeast-2
+          # 이 저장소의 Actions 로그는 공개다. 서버 출력(aws 오류 등)에 계정 ID가 있어도 로그에서 가린다.
+          mask-aws-account-id: true
+
+      # deploy.sh가 스냅샷, 기동, smoke를 하고 실패하면 LAST_GOOD으로 되돌린다. 서버 출력과 결과는 ssm-run.sh가 가져온다.
+      # SSM 제한 시간 2700초는 최악 경로(실패해 되돌리는 경우)보다 길게 잡았다. 값은 deploy/tests/test_workflows.py가 코드에서 다시 세어 확인한다.
+      #   잠금 대기 600 + DB 스냅샷 120(가정) + 2회 x (이미지 받기 120(가정) + 컨테이너 정지 유예 250 + 기동 대기 180 + smoke 최대 270)
+      #   smoke 최대 270 = curl 10번 x 15초 + 질의 120초. 합계 2360초.
+      - name: SSM으로 배포 실행
+        env:
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
+        run: |
+          smoke_mode=""
+          if [ "$FIRST_DEPLOY" = true ]; then smoke_mode="KH_SMOKE_MODE=infra "; fi
+          deploy/ssm-run.sh "deploy $DEPLOY_SHA" 2700 \
+            "cd $APP_DIR && git fetch --quiet origin && git checkout --quiet --detach $DEPLOY_SHA && ${smoke_mode}deploy/deploy.sh $DEPLOY_SHA"
+
+      # 서버 밖(러너)에서 한 번 더 확인한다. 로그인과 질의 없이 ready와 화면 서버만 본다(비밀번호와 실제 호출이 필요 없다). 실패해도 자동으로 되돌리지 않는다.
+      - name: 외부에서 기본 확인
+        run: SMOKE_MODE=infra deploy/smoke.sh "https://$DEPLOY_HOST"

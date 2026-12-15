@@ -1,0 +1,100 @@
+# KnowledgeHub AI 배포 역할 CloudFormation 템플릿이다. 만들기만 하는 파일이고 배포는 AWS에 쓰기 권한이 있는 사람이 한다.
+# 만드는 것은 GitHub Actions가 OIDC로 맡는 IAM 역할 하나뿐이다. 서버(EC2), 보안 그룹, 인스턴스 역할, 백업 버킷, 수명 주기 규칙, 인스턴스 역할의 S3 권한은
+# ERP 스택 템플릿이 만든다. 이 템플릿은 그것들을 만들거나 바꾸지 않는다.
+# 이 역할은 KH 저장소의 main 브랜치에서 실행한 워크플로(deploy, backup, cleanup-daily, health-check)만 맡을 수 있고,
+# 파라미터로 받은 인스턴스 한 대에 AWS-RunShellScript 문서로 SSM 명령을 보내고 그 결과를 읽는 권한만 가진다.
+#
+#   aws cloudformation deploy --region <리전> --stack-name <스택 이름> \
+#     --template-file deploy/aws/deploy-role.yaml --capabilities CAPABILITY_IAM \
+#     --parameter-overrides GitHubOidcProviderArn=<이미 있는 provider ARN> GitHubOidcSubjectPrefix=<sub 접두사> InstanceId=<인스턴스 ID>
+# IAM 역할을 만들므로 CAPABILITY_IAM이 필요하다. 이 파일에는 한글이 있다. Windows의 AWS CLI는 파일을 로캘 인코딩으로 읽으므로 AWS_CLI_FILE_ENCODING=UTF-8을 설정한다.
+# 값(provider ARN, 인스턴스 ID)은 저장소에 적지 않는다. ERP 스택의 출력과 IAM 콘솔에서 확인해 명령에 직접 넣는다(deploy/README.md).
+#
+# 알아 둘 것:
+# - GitHub OIDC provider는 한 계정에 같은 URL이 하나만 있을 수 있다. ERP 스택이 이미 만들었으므로 이 템플릿은 새로 만들지 않고 ARN을 파라미터로 받는다.
+# - 이 역할은 인스턴스에서 root로 임의의 셸 명령을 실행할 수 있다. KH 저장소의 main 브랜치에 push할 수 있는 사람이 곧 서버를 바꿀 수 있는 사람이다. main을 보호한다.
+# - 인스턴스를 교체하면(ERP 스택 업데이트) 인스턴스 ID가 바뀐다. 그때 이 스택을 새 ID로 업데이트하고 저장소 Secret DEPLOY_INSTANCE_ID도 바꾼다.
+
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >-
+  KnowledgeHub AI deploy role. One IAM role that GitHub Actions assumes through the existing GitHub OIDC provider
+  and uses to run SSM Run Command (AWS-RunShellScript) on one instance. No servers, buckets, or long-lived keys.
+
+Metadata:
+  # aws-cloudformation 스킬이 템플릿에 남기도록 정한 표시다. 리소스에는 영향을 주지 않는다.
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  # 새로 만들지 않고 이미 있는 provider를 참조한다. ERP 스택이 만든 것의 ARN이다.
+  GitHubOidcProviderArn:
+    Type: String
+    Description: ARN of the existing IAM OIDC provider for token.actions.githubusercontent.com (created by the ERP stack). Not created here.
+    AllowedPattern: '^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\.actions\.githubusercontent\.com$'
+    ConstraintDescription: Must be the ARN of the IAM OIDC provider for token.actions.githubusercontent.com.
+
+  # GitHub는 2026-07-15 이후에 만든 저장소의 sub 클레임에 소유자 ID와 저장소 ID를 넣는다(repo:owner@소유자ID/repo@저장소ID).
+  # 그 전에 만든 저장소는 repo:owner/repo를 쓴다. 저장소가 실제로 쓰는 값은 아래 명령으로 확인한다.
+  #   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+  GitHubOidcSubjectPrefix:
+    Type: String
+    Description: 'Repository part of the GitHub OIDC sub claim for the KnowledgeHub repository: repo:owner@ownerID/repo@repoID or repo:owner/repo.'
+    AllowedPattern: '^repo:[A-Za-z0-9-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$'
+    ConstraintDescription: 'Must look like repo:owner@ownerID/repo@repoID or repo:owner/repo.'
+
+  InstanceId:
+    Type: String
+    Description: ID of the one EC2 instance that receives deploy, backup, cleanup, and health-check commands (same instance as the ERP stack).
+    AllowedPattern: '^i-[0-9a-f]{8,17}$'
+    ConstraintDescription: Must be i- followed by 8 to 17 lowercase hex characters.
+
+Resources:
+  # GitHub Actions 워크플로가 맡는 역할이다.
+  # 신뢰 조건은 StringEquals로 정확히 비교한다: aud는 sts.amazonaws.com, sub는 이 저장소의 main 브랜치(<접두사>:ref:refs/heads/main)다.
+  # 워크플로 job에 environment를 지정하면 sub 형식이 달라져 역할을 맡지 못한다(KH 워크플로는 environment를 쓰지 않는다).
+  # 역할 이름은 적지 않는다(CloudFormation이 스택 이름을 넣어 만든다). 값은 Outputs의 DeployRoleArn으로 확인한다.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets the KnowledgeHub GitHub Actions workflows run commands on the shared instance through SSM without long-lived AWS keys.
+        must:
+          - Trust only the existing OIDC provider with StringEquals on aud and sub (main branch of the KnowledgeHub repository).
+          - Allow ssm:SendCommand only on the one instance and the AWS-RunShellScript document.
+          - Do not add S3 or other permissions here. The backup bucket and the instance role permissions belong to the ERP stack.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Sub '${GitHubOidcSubjectPrefix}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: SsmRunShellScript
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # 이 인스턴스에 AWS-RunShellScript 문서로만 명령을 보낼 수 있다. AWS가 제공하는 문서의 ARN에는 계정 ID가 없다.
+              - Sid: SendCommandToTheInstance
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript
+              # ssm:GetCommandInvocation은 리소스 단위 권한을 지원하지 않아 Resource를 *로 둔다. 읽기 전용이다.
+              - Sid: ReadCommandResult
+                Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+
+Outputs:
+  # CloudFormation 콘솔이 Outputs의 한글 설명을 ???로 보여 주므로(ERP 템플릿에서 확인) 설명은 영어로 적는다.
+  DeployRoleArn:
+    Description: ARN of the KnowledgeHub GitHub Actions deploy role. Put it in the GitHub secret AWS_DEPLOY_ROLE_ARN.
+    Value: !GetAtt DeployRole.Arn

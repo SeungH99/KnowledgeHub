@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# deploy/health-check.sh를 가짜 df, journalctl, docker, aws로 확인한다.
+#   bash deploy/tests/test_health_check.sh
+# 디스크 사용률, 커널 OOM 기록, KH 컨테이너 상태, 백업이 하루 안에 있었는지(DB와 원본 묶음 둘 다)를 본다. 문제가 하나라도 있으면 0이 아닌 코드다.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=deploy/tests/helpers.sh
+. "$repo/deploy/tests/helpers.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+bucket=kh-fake-backups
+
+hours_ago() { date -u -d "-$1 hours" '+%Y-%m-%d %H:%M:%S'; }
+
+setup() {
+  rm -rf "$work/app" "$work/bin" "$work/state" "$work/stub" "$work/s3"
+  mkdir -p "$work/app/deploy" "$work/bin" "$work/state" "$work/stub" "$work/s3/$bucket/kh/db" "$work/s3/$bucket/kh/originals"
+  cp "$repo/deploy/health-check.sh" "$work/app/deploy/health-check.sh" 2>/dev/null || true
+  cp "$repo/deploy/lib.sh" "$work/app/deploy/lib.sh" 2>/dev/null || true
+  printf 'KH_STATE_DIR=%s\nKH_BACKUP_BUCKET=%s\n' "$work/state" "$bucket" > "$work/app/.env"
+  echo aaa > "$work/state/LAST_GOOD"
+  echo "knowledgehub-db-x" > "$work/s3/$bucket/kh/db/knowledgehub-db-20261215T023000Z.dump"
+  echo "knowledgehub-originals-x" > "$work/s3/$bucket/kh/originals/knowledgehub-originals-20261215T023000Z.tar.gz"
+  echo 41 > "$work/stub/disk"
+  : > "$work/stub/oom"
+  cat > "$work/stub/containers" <<'LIST'
+db running healthy
+backend running healthy
+worker running healthy
+frontend running healthy
+migrate exited
+LIST
+  cp "$repo/deploy/tests/fake_aws.sh" "$work/bin/aws"
+  cat > "$work/bin/git" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in rev-parse) echo dbtree1 ;; esac
+STUB
+  cat > "$work/bin/df" <<'STUB'
+#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/fake 31000000 1000 2000 $(cat "$STUB/disk")% /"
+STUB
+  cat > "$work/bin/journalctl" <<'STUB'
+#!/usr/bin/env bash
+[ ! -f "$STUB/journal_fails" ] || exit 1
+cat "$STUB/oom"
+STUB
+  cat > "$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1 $2" = "compose ps" ]; then
+  [ ! -f "$STUB/docker_fails" ] || exit 1
+  cat "$STUB/containers"
+fi
+STUB
+  chmod +x "$work/bin/"*
+}
+
+check_health() {
+  local code=0
+  env "$@" STUB="$work/stub" FAKE_S3_DIR="$work/s3" FAKE_AWS_LOG="$work/aws.log" PATH="$work/bin:$PATH" \
+    bash "$work/app/deploy/health-check.sh" > "$work/output" 2>&1 || code=$?
+  echo "$code"
+}
+output() { cat "$work/output"; }
+
+setup
+check "정상: 종료 코드" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 0
+check "정상: 통과 항목을 출력" "$(contains "$(output)" "점검 통과")" yes
+check "정상: 마지막 줄이 요약" "$(contains "$(output | tail -n 1)" "문제 없음")" yes
+
+setup
+echo 92 > "$work/stub/disk"
+check "디스크 92%: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "디스크 92%: 디스크 문제를 알림" "$(contains "$(output)" "디스크")" yes
+echo 80 > "$work/stub/disk"
+check "디스크 80%(기본 문턱 80 이상): 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+echo 79 > "$work/stub/disk"
+check "디스크 79%: 통과" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 0
+echo 85 > "$work/stub/disk"
+check "KH_DISK_WARN_PERCENT를 올리면 85%도 통과" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" KH_DISK_WARN_PERCENT=90)" 0
+
+setup
+echo "Dec 15 03:12:01 host kernel: Out of memory: Killed process 4242 (python) total-vm:123kB" > "$work/stub/oom"
+check "커널 OOM 기록: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "커널 OOM 기록: OOM을 알림" "$(contains "$(output)" "OOM")" yes
+setup
+touch "$work/stub/journal_fails"
+check "커널 로그를 읽지 못하면 실패(조용히 통과하지 않음)" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+
+setup
+sed -i 's/^worker running healthy/worker exited/' "$work/stub/containers"
+check "worker가 멈춤: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "worker가 멈춤: 서비스 이름을 알림" "$(contains "$(output)" "worker")" yes
+setup
+sed -i 's/^backend running healthy/backend running unhealthy/' "$work/stub/containers"
+check "backend가 unhealthy: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+setup
+sed -i '/^frontend/d' "$work/stub/containers"
+check "frontend 컨테이너가 없음: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+setup
+touch "$work/stub/docker_fails"
+check "docker compose ps 실패: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+
+# 백업: 두 접두(kh/db/, kh/originals/)의 가장 최근 객체가 모두 하루(기본 26시간) 안이어야 한다.
+setup
+check "백업이 30시간 전: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 30)")" 1
+check "백업이 오래됨: 백업 문제를 알림" "$(contains "$(output)" "백업")" yes
+check "백업이 25시간 전: 통과(기본 26시간)" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 25)")" 0
+check "KH_BACKUP_MAX_AGE_HOURS=12면 25시간 전은 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 25)" KH_BACKUP_MAX_AGE_HOURS=12)" 1
+rm "$work/s3/$bucket/kh/originals/"*
+check "원본 묶음 접두가 비어 있으면 실패(DB 덤프만 있어도)" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "원본 묶음 접두 문제: kh/originals를 알림" "$(contains "$(output)" "kh/originals")" yes
+setup
+rm "$work/s3/$bucket/kh/db/"*
+check "DB 덤프 접두가 비어 있으면 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+setup
+check "S3 목록 조회 실패: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls)" 1
+setup
+sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
+check "버킷 이름이 없으면 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+
+# 문제가 여러 개면 모두 보고한다.
+setup
+echo 95 > "$work/stub/disk"
+echo "kernel: oom-kill:constraint=CONSTRAINT_NONE" > "$work/stub/oom"
+check "문제가 여러 개: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 40)")" 1
+check "문제가 여러 개: 디스크, OOM, 백업을 모두 알림" "$(contains "$(output)" "디스크")$(contains "$(output)" "OOM")$(contains "$(output)" "백업")" yesyesyes
+
+finish "health-check.sh 시험"
