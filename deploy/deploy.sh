@@ -146,7 +146,9 @@ ensure_edge_network() {
   local name
   name=$(edge_network)
   docker network inspect "$name" > /dev/null 2>&1 && return 0
-  docker network create "$name" > /dev/null || docker network inspect "$name" > /dev/null 2>&1
+  docker network create "$name" > /dev/null && return 0
+  docker network inspect "$name" > /dev/null 2>&1 || return 1
+  echo "edge 네트워크 ${name}가 이미 있다(다른 배포가 먼저 만들었다). 계속한다."
 }
 
 # 한 커밋의 코드와 이미지로 스택을 올린다. migrate 서비스가 backend와 worker보다 먼저 실행된다.
