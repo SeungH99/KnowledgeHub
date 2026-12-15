@@ -1,0 +1,214 @@
+# 배포
+
+서버 한 대(SmartFlow ERP와 같은 EC2)에서 Docker Compose로 `compose.yaml`과 `compose.prod.yaml`을 겹쳐 실행합니다. 이미지는 GitHub Actions가 빌드해 GHCR에 올리고, 서버는 인증 없이 받습니다. SSH는 쓰지 않고 AWS Systems Manager(SSM)로 명령을 실행합니다. KH는 호스트 포트를 열지 않고, 앞단 Nginx(ERP edge)가 외부 Docker 네트워크 `portfolio-edge`로 `kh-backend`, `kh-frontend`에 붙습니다.
+
+호스트 이름, 인스턴스 ID, 역할 ARN, 버킷 이름, IP 주소는 저장소에 적지 않습니다. GitHub Secrets와 서버의 `.env`에만 둡니다. 이 문서의 `<...>`는 직접 채울 자리입니다.
+
+## 구성 요소
+
+| 파일 | 역할 |
+| --- | --- |
+| `compose.prod.yaml` | 운영 오버라이드: GHCR 이미지(태그 필수), 호스트 포트 없음, edge 네트워크 별칭 `kh-backend`·`kh-frontend`, 재시작 정책, 운영 값. `mem_limit`은 걸지 않습니다 |
+| `deploy/deploy.sh` | 한 커밋 배포: `deploy.lock` 잠금 → DB 스냅샷 → edge 네트워크 확인 → 이미지 받기 → migrate와 기동 → smoke → `LAST_GOOD` 기록 → 이전 KH 이미지 정리. 실패하면 되돌리기 |
+| `deploy/smoke.sh` | 배포된 스택을 바깥에서 확인: ready(확장 3개), 화면 서버, ERP 호스트 구분, 로그인, 시드 질의 `answered`, 인용 위치와 원본 파일 열람 |
+| `deploy/first-seed.sh` | 첫 배포 뒤 한 번 하는 시드(`seed_demo`, `seed_questions`, `seed_corpus`)와 질의 스모크. 배포마다 돌지 않습니다 |
+| `deploy/backup.sh`, `deploy/restore.sh` | S3 백업(DB 덤프 + 원본 문서 묶음)과 임시 DB 복원 연습 |
+| `deploy/cleanup-daily.sh` | `manage.py cleanup_daily`를 `deploy.lock` 아래에서 실행 |
+| `deploy/health-check.sh` | 디스크, 커널 OOM, 컨테이너 상태, 백업 최신성 점검 |
+| `deploy/ssm-run.sh` | 러너에서 SSM으로 서버 명령을 실행하고 출력과 결과를 가져오기(워크플로 공용) |
+| `deploy/lib.sh` | 위 스크립트의 공용 함수(`.env` 읽기, 상태 경로, 이미지 태그) |
+| `deploy/check_prod_image.py` | 운영 이미지 검사(비루트, Django 앱 COPY 누락, 관리 명령, 시험 코드 없음) |
+| `deploy/aws/deploy-role.yaml` | KH 배포 역할(IAM 역할 하나)을 만드는 CloudFormation 템플릿. 만들기만 하는 파일입니다 |
+| `deploy/tests/` | 위 스크립트의 시험(가짜 docker, git, aws와 가짜 KH 서버). `bash deploy/tests/run_all.sh` |
+| `.github/workflows/deploy.yml` | 수동 실행. 이미지 빌드, 운영 이미지 검사, 비밀값 검사, GHCR push, SSM으로 `deploy.sh` 실행 |
+| `.github/workflows/backup.yml`, `cleanup-daily.yml`, `health-check.yml` | 매일 정기 실행(수동 실행도 가능) |
+
+서버 경로 가안: 앱 `/opt/knowledgehub/app`, 상태 `/opt/knowledgehub/state`(서버 `.env`의 `KH_STATE_DIR`, 워크플로의 Variable `KH_APP_DIR`로 바꿀 수 있습니다).
+
+## 처음 한 번 하는 준비
+
+AWS와 서버에서 하는 일은 사용자가 직접 합니다. 이 저장소의 변경은 이 일 없이도 병합할 수 있습니다.
+
+1. **ERP 스택이 만드는 것(ERP 쪽 세션이 정한 값, 2026-12-15 사용자 전달)**: 백업 S3 버킷, 그 버킷의 7일 만료 수명 주기 규칙(접두 `kh/db/`와 `kh/originals/` 포함), 인스턴스 역할의 S3 권한은 KH 템플릿이 아니라 ERP 스택 몫입니다. 스택 출력의 버킷 이름을 아래 서버 `.env`의 `KH_BACKUP_BUCKET`에 옮깁니다. KH 스크립트는 S3 객체를 지우지 않습니다(만료만이 지웁니다).
+2. **KH 배포 역할 스택 만들기.** 이미 있는 GitHub OIDC provider를 참조하므로 새로 만들지 않습니다.
+
+   ```sh
+   # 이미 있는 provider의 ARN (token.actions.githubusercontent.com)
+   aws iam list-open-id-connect-providers
+
+   # 배포 역할의 신뢰 조건에 넣을 값. 저장소마다 형식이 다릅니다.
+   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+
+   # 템플릿에 한글 주석이 있으므로 Windows에서는 AWS_CLI_FILE_ENCODING=UTF-8을 먼저 설정합니다.
+   aws cloudformation deploy --region <리전> --stack-name <스택 이름> \
+     --template-file deploy/aws/deploy-role.yaml --capabilities CAPABILITY_IAM \
+     --parameter-overrides GitHubOidcProviderArn=<provider ARN> GitHubOidcSubjectPrefix=<위에서 조회한 값> InstanceId=<ERP와 같은 인스턴스 ID>
+
+   # 출력(배포 역할 ARN)
+   aws cloudformation describe-stacks --region <리전> --stack-name <스택 이름> --query "Stacks[0].Outputs" --output table
+   ```
+
+   역할은 KH 저장소 `main`에서 실행한 워크플로만 맡을 수 있고, 그 인스턴스에 `AWS-RunShellScript`로 SSM 명령을 보내고 결과를 읽는 권한만 가집니다. 인스턴스를 교체하면 인스턴스 ID가 바뀌므로 이 스택을 새 ID로 업데이트하고 Secret `DEPLOY_INSTANCE_ID`도 바꿉니다.
+3. 도메인 등록업체에서 KH 호스트 이름의 A 레코드를 서버의 Elastic IP로 설정합니다. 인증서와 `kh` 서버 블록은 ERP 저장소의 edge PR 몫입니다(이 저장소는 만들지 않습니다).
+4. SSM Session Manager로 서버에 들어가 앱과 상태 디렉터리를 만듭니다. Docker와 Compose는 ERP 스택이 이미 설치했습니다(Compose 2.24.4 이상이어야 `compose.prod.yaml`의 `!reset` 태그를 읽습니다).
+
+   ```sh
+   sudo git clone https://github.com/<owner>/<repo>.git /opt/knowledgehub/app
+   sudo mkdir -p /opt/knowledgehub/state
+   ```
+5. 같은 세션에서 `/opt/knowledgehub/app/.env`를 만들고 `sudo chmod 600`으로 둡니다(아래 표). `.env.example`의 값은 로컬 가상 데이터용이라 운영에 쓰지 않습니다.
+6. GitHub 저장소 Secrets에 `AWS_DEPLOY_ROLE_ARN`, `DEPLOY_INSTANCE_ID`, `DEPLOY_HOST`를 넣습니다.
+7. 첫 배포(아래 "첫 배포")를 하고, 첫 push 뒤 GHCR 패키지 3개(`knowledgehub-backend`, `knowledgehub-frontend`, `knowledgehub-db`, 이름은 `ghcr.io/<소문자 소유자>/` 아래)를 패키지 설정에서 공개로 바꿉니다. 공개 전환은 되돌릴 수 없습니다. 공개하기 전의 첫 배포는 서버가 이미지를 받지 못해 실패하므로, 바꾼 뒤 워크플로를 다시 실행합니다.
+
+### 서버의 `.env`
+
+| 변수 | 값 |
+| --- | --- |
+| `COMPOSE_FILE` | `compose.yaml:compose.prod.yaml` |
+| `KH_HOST` | 공개 호스트 이름(smoke가 `https://<KH_HOST>`를 부릅니다) |
+| `KH_STATE_DIR` | 기본 `/opt/knowledgehub/state` |
+| `KH_IMAGE_PREFIX` | `ghcr.io/<소문자 소유자>/knowledgehub` |
+| `KH_EDGE_NETWORK` | 선택. 기본 `portfolio-edge`(ERP 쪽 세션이 정한 이름). 없으면 `deploy.sh`가 만듭니다 |
+| `POSTGRES_PASSWORD` | 새로 만든 무작위 값 |
+| `DJANGO_SECRET_KEY` | 새로 만든 무작위 값(50자 이상) |
+| `DJANGO_ALLOWED_HOSTS` | `<호스트 이름>,kh-backend,127.0.0.1` (`kh-backend`는 화면 서버가 내부에서 부르는 이름, `127.0.0.1`은 컨테이너 안의 상태 확인) |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://<호스트 이름>` |
+| `DJANGO_HSTS_SECONDS` | 처음에는 `300`. HTTPS가 안정된 뒤 늘립니다 |
+| `KH_NUM_PROXIES` | 기본 `1`(앞단 Nginx 한 단) |
+| `KH_EMBEDDING_BACKEND`, `VOYAGE_API_KEY` | `voyage`와 Atlas의 Voyage 모델 API 키. 비우면 기동하지 않습니다(키 누락이 조용히 가짜로 돌지 않게 필수입니다) |
+| `KH_GENERATION_BACKEND`, `ANTHROPIC_API_KEY` | `anthropic`과 Anthropic 키. 마찬가지로 필수입니다 |
+| `KH_GENERATION_ENABLED` | 기본 `1`. `0`이면 모든 질의가 근거 전용이고 Claude 송신이 0회입니다 |
+| `DEMO_PASSWORD` | `seed_demo`가 가상 계정에 주는 비밀번호이자 smoke의 로그인 비밀번호. 저장소의 공개 예제 값이면 `seed_demo`가 거부합니다 |
+| `KH_DEMO_LOGIN_ENABLED` | 기본 `0`. 공개 시연을 켜는 일은 이 PR 밖입니다 |
+| `KH_BACKUP_BUCKET` | 백업 버킷 이름(ERP 스택 출력에서 옮김) |
+| `KH_AWS_REGION` | 선택. 기본 `ap-southeast-2` |
+| `KH_SNAPSHOT_KEEP` | 선택. 배포 전 DB 스냅샷 보관 개수, 기본 `5` |
+| `KH_SMOKE_USERNAME` | 선택. smoke가 로그인하는 계정, 기본 `admin-all`(`seed_demo`가 만든 가상 계정) |
+| `KH_SMOKE_ERP_URL` | 선택. 값이 있으면 smoke가 그 ERP 호스트 응답이 KH의 것이 아닌지 확인합니다. 없으면 건너뜁니다 |
+| `KH_DISK_WARN_PERCENT`, `KH_OOM_WINDOW_HOURS`, `KH_BACKUP_MAX_AGE_HOURS` | 선택. 점검 문턱: 기본 `80`, `26`, `26` |
+
+배포한 이미지의 태그(`KH_TAG`, `KH_DB_TAG`)는 `.env`에 적지 않습니다. `deploy.sh`가 정합니다. 서버 세션에서 `docker compose` 명령을 직접 실행할 때는 마지막 배포의 태그를 불러옵니다.
+
+```sh
+cd /opt/knowledgehub/app
+sudo bash -c '. deploy/lib.sh && use_last_good && docker compose ps'
+```
+
+### 첫 배포
+
+1. Actions에서 Deploy를 `main`으로 수동 실행하고 `first_deploy`를 켭니다. `LAST_GOOD`이 아직 없고 시드 전이라 질의 스모크가 `answered`일 수 없으므로, 이 한 번만 기본 확인(ready, 화면 서버)만 합니다. `LAST_GOOD`이 있는 서버에서는 이 방식을 거부합니다.
+2. 서버에서 시드를 실행합니다. 이 단계는 **실제 Voyage 임베딩 호출**(시드 코퍼스 86건 색인)과 **실제 Anthropic 호출 1건**(질의 스모크)을 합니다. `--yes`가 있어야 실행합니다.
+
+   ```sh
+   cd /opt/knowledgehub/app && sudo deploy/first-seed.sh --yes
+   ```
+
+   두 번 돌려도 같습니다(이미 있는 행과 문서는 바꾸지 않습니다).
+3. 이후 배포는 `first_deploy` 없이 실행합니다. 매 배포의 smoke가 실제 Anthropic 호출 1건을 합니다.
+
+## 배포와 되돌리기
+
+Deploy 워크플로의 시작은 수동 실행(`workflow_dispatch`)뿐이고 `main`에서만 돕니다. main에 push해도 자동 배포하지 않습니다(2026-12-15 사용자 결정).
+
+- 배포할 커밋(실행한 `main`의 커밋)의 main push CI가 `success`가 아니면 이미지를 빌드하기 전에 멈춥니다.
+- backend(prod 단계), frontend, PG 이미지를 빌드합니다. backend와 frontend는 커밋 SHA로, PG 이미지는 `db/` 디렉터리의 git 트리 해시로 태그를 답니다. `db/`가 같으면 이미 올라간 PG 이미지를 다시 빌드하지 않습니다(다시 올리면 이미지 ID가 바뀌어 배포마다 DB 컨테이너가 다시 만들어집니다).
+- 운영 이미지 검사(`deploy/check_prod_image.py`)와 비밀값 검사(Trivy, 이미지는 공개됩니다)를 통과해야 GHCR에 올립니다.
+- 배포 job은 한 번에 하나만 돌고 진행 중인 배포를 취소하지 않습니다.
+
+워크플로가 SSM으로 아래 명령을 실행합니다.
+
+```sh
+cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --detach <SHA> && deploy/deploy.sh <SHA>
+```
+
+`deploy.sh`의 순서: 잠금(`deploy.lock`, 백업·정리와 같은 파일) → 배포 전 DB 스냅샷(실패하면 배포를 시작하지 않음, 최근 5개 보관) → edge 네트워크 확인(없으면 만듦) → 이미지 받기 → `docker compose up`(migrate가 backend와 worker보다 먼저 한 번 실행됨) → smoke → `LAST_GOOD` 기록 → 방금 올린 태그가 아닌 KH 이미지 정리(같은 서버의 ERP 이미지는 지우지 않습니다).
+
+- 이미지 받기, 기동, smoke 중 하나라도 실패하면 `LAST_GOOD` 커밋의 코드와 이미지로 다시 올리고 0이 아닌 코드로 끝납니다.
+- 첫 배포(`LAST_GOOD` 없음)가 실패하면 되돌릴 것이 없다고 알리고 스택을 그대로 둡니다. 로그를 확인한 뒤 다시 배포합니다.
+- **DB는 되돌리지 않습니다.** 그래서 마이그레이션은 직전 배포의 코드와 호환돼야 합니다. migrate가 끝난 뒤 옛 backend가 내려가기 전까지 옛 코드가 새 스키마를 만나기도 합니다. 컬럼 삭제, 이름 변경, NOT NULL 추가는 두 번의 배포로 나눕니다(먼저 코드가 새 구조를 쓰게 하고, 다음 배포에서 옛 구조를 지웁니다).
+- 스냅샷은 `/opt/knowledgehub/state/snapshots/`의 `pg_dump --format=custom` 파일입니다. 스냅샷으로 되돌리는 일은 아래 "수동 최후 수단"입니다.
+- 서버가 재부팅되면 컨테이너는 재시작 정책(`unless-stopped`)으로 스스로 다시 뜹니다.
+
+직접 되돌릴 때는 SSM 세션에서 `deploy/deploy.sh <되돌릴 SHA>`를 실행합니다.
+
+## 백업과 복원
+
+백업은 매일 1회, 7일 보관입니다(2026-12-15 사용자 결정). KH DB와 원본 문서가 이 저장소 몫이고 ERP DB 백업은 ERP 저장소 몫입니다.
+
+`deploy/backup.sh`(워크플로 `backup.yml`)는 DB 덤프를 먼저 뜨고 원본 문서 볼륨을 tar 묶음으로 만든 뒤, 같은 날짜 표시(`STAMP=YYYYMMDDTHHMMSSZ`)로 올립니다.
+
+| 객체 | 내용 |
+| --- | --- |
+| `s3://<버킷>/kh/db/knowledgehub-db-<STAMP>.dump` | `pg_dump --format=custom` |
+| `s3://<버킷>/kh/originals/knowledgehub-originals-<STAMP>.tar.gz` | 원본 문서 볼륨 전체 |
+
+- 둘이 한 짝입니다. 복원할 때 DB 행과 원본 파일이 같은 시점이어야 하기 때문입니다. 원본 묶음을 먼저, DB 덤프를 나중에 올리므로 DB 덤프가 있으면 한 짝이 모두 올라간 것입니다. 복원은 두 객체가 다 있는 날짜만 씁니다.
+- 7일 보관은 버킷의 수명 주기 규칙이 접두(`kh/db/`, `kh/originals/`) 단위로 합니다. 규칙은 ERP 스택 템플릿 몫입니다(KH 스크립트는 규칙을 만들지 않고 객체를 지우지 않습니다). 규칙이 없으면 백업이 계속 쌓이므로 첫 배포 전에 확인합니다.
+- 자격 증명은 인스턴스 역할이 줍니다(키를 파일에 두지 않습니다). 인스턴스 역할에 `kh/` 접두의 `PutObject`·`GetObject`와 버킷 `ListBucket` 권한이 있어야 합니다(ERP 스택 몫).
+- 실패하면 0이 아닌 코드로 끝납니다. 올리기 전에 덤프가 비었는지와 tar가 읽히는지를 확인합니다.
+
+### 복원 연습
+
+`deploy/restore.sh <YYYY-MM-DD|YYYYMMDD|latest>`는 한 짝을 받아 **임시 DB**(`kh_restore_<STAMP>`)에 복원하고 확인한 뒤 임시 DB와 작업 폴더를 지웁니다. 운영 DB와 운영 볼륨은 건드리지 않습니다.
+
+```sh
+cd /opt/knowledgehub/app && sudo deploy/restore.sh latest
+```
+
+확인하는 것: 확장 3개(`vector`, `pg_bigm`, `ltree`), 주요 테이블 행 수 출력(조직 행이 0이면 실패, 시드 전 백업은 `KH_RESTORE_ALLOW_EMPTY=1`), 원본 묶음을 임시 폴더에 풀어 파일 수를 세고 DB의 문서 버전이 가리키는 파일이 모두 있는지. 서버 디스크에 덤프와 묶음을 내려받을 공간이 필요합니다.
+
+### 운영 DB로 실제 복원하는 절차(수동 최후 수단)
+
+데이터가 사라질 수 있으므로 사용자가 판단합니다. 자동화하지 않았습니다.
+
+1. 한 짝을 받습니다: `aws s3 cp s3://<버킷>/kh/db/knowledgehub-db-<STAMP>.dump .`, `aws s3 cp s3://<버킷>/kh/originals/knowledgehub-originals-<STAMP>.tar.gz .`
+2. 지금의 DB 스냅샷을 먼저 뜹니다(`deploy.sh`의 스냅샷과 같은 명령).
+3. 앱을 멈춥니다: `docker compose stop frontend backend worker`(마지막 배포의 태그를 불러온 세션에서).
+4. DB를 비우고 복원합니다.
+
+   ```sh
+   docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+   docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < knowledgehub-db-<STAMP>.dump
+   ```
+5. 원본 문서를 되돌립니다(덮어쓰기). backend를 띄운 뒤 묶음을 풉니다.
+
+   ```sh
+   docker compose up --detach --wait backend
+   docker compose exec -T backend sh -c 'tar -C "$KH_ORIGINAL_STORAGE_ROOT" -xzf -' < knowledgehub-originals-<STAMP>.tar.gz
+   ```
+6. 전체를 올리고 확인합니다: `docker compose up --detach --wait`, `deploy/smoke.sh https://<호스트>`(환경 변수 `SMOKE_PASSWORD` 필요).
+
+## 정기 워크플로
+
+모두 SSM으로 서버의 스크립트를 실행하고 같은 역할(`AWS_DEPLOY_ROLE_ARN`)을 씁니다. `main`에서만 돌고 수동 실행(`workflow_dispatch`)도 됩니다. 새 AWS 자원(경보 등)은 만들지 않습니다.
+
+| 워크플로 | 시각(UTC, KST) | 하는 일 |
+| --- | --- | --- |
+| `backup.yml` | 17:30, 02:30 | `deploy/backup.sh` |
+| `cleanup-daily.yml` | 18:00, 03:00 | `deploy/cleanup-daily.sh`(`manage.py cleanup_daily`, 한 단계라도 실패하면 실패) |
+| `health-check.yml` | 18:30, 03:30 | `deploy/health-check.sh`: 디스크 사용률(문턱 80%), 최근 26시간 커널 OOM 기록, KH 컨테이너 4개 healthy, `kh/db/`와 `kh/originals/`의 최신 객체가 26시간 안인지. 문제가 있으면 워크플로가 실패해 GitHub이 알립니다 |
+
+시각의 근거: 사용량이 적은 새벽이고, 30분씩 띄워 서로 겹치지 않습니다. 백업이 먼저라 정리가 지우기 전의 상태가 백업에 남고, 점검은 백업이 끝난 뒤라 그날의 백업을 봅니다. ERP의 데모 초기화(19:00 UTC)와도 겹치지 않습니다. 백업, 정리, 배포는 서버에서 같은 `deploy.lock`을 잡아 서로 줄을 섭니다(최대 10분).
+
+Secrets(`AWS_DEPLOY_ROLE_ARN`, `DEPLOY_INSTANCE_ID`)가 없는 저장소에서는 정기 워크플로가 실패하지 않고 건너뜁니다. 이때 경고(`::warning`)와 실행 요약에 "건너뜀"이 남으므로 성공으로만 보이지 않습니다.
+
+## 시험
+
+```sh
+bash deploy/tests/run_all.sh   # 스택 없이: 스크립트 시험, 운영 compose 구성, 판정 함수, 템플릿 구조 (필요: docker compose, jq, curl, python3)
+# 떠 있는 스택(seed_demo 뒤)에서: DB 덤프와 원본 묶음 -> (가짜 S3) -> 임시 DB 복원
+bash deploy/tests/test_backup_restore_stack.sh
+```
+
+CI는 `deploy` job에서 `run_all.sh`와 운영 이미지 검사를, 백엔드 job에서 백업·복원 스택 시험을 실행합니다.
+
+## 알려진 한계
+
+- 서버와 AWS가 있어야만 확인되는 것은 이 PR에서 시험하지 못했습니다: 실제 S3 업로드와 내려받기, 수명 주기 만료, SSM 실행과 OIDC 역할 맡기, 서버에서의 `docker compose` 운영 기동과 재부팅 뒤 자동 기동, 실제 GHCR push와 공개 전환, edge를 거친 smoke(Host별 응답), 실제 Anthropic과 Voyage 호출, 서버의 `journalctl`과 디스크 값, CloudFormation 템플릿의 실제 생성. 첫 배포에서 처음 확인됩니다.
+- 정기 워크플로가 실행하는 스크립트는 서버에 체크아웃된 마지막 배포 커밋의 것입니다. 이 PR을 병합한 뒤 Deploy를 한 번 실행해야 서버에 스크립트가 생깁니다. 그 전에는 정기 워크플로가 "스크립트가 서버에 없다"며 실패합니다(Secrets가 있는 경우).
+- smoke는 로그인 뒤 세션 쿠키 속성을 확인하지 않고, 질의 계정은 `admin-all`(관리자)입니다. 질의마다 실제 Anthropic 호출이 1건 생깁니다.
+- 공개 저장소는 60일 동안 저장소 활동이 없으면 GitHub이 정기 실행을 끕니다.
+- 배포 역할은 인스턴스에서 root로 명령을 실행할 수 있습니다. `main`에 push할 수 있는 사람이 곧 서버를 바꿀 수 있는 사람입니다.
+- 스냅샷과 백업은 같은 서버 디스크(스냅샷)와 S3(백업)에 있습니다. 서버 디스크는 DB, 원본 문서, 스냅샷, Docker 이미지가 함께 씁니다(점검의 디스크 문턱이 알립니다).
+- 첫 배포의 `first_deploy` 방식은 질의 스모크를 건너뜁니다. 시드 뒤 `deploy/first-seed.sh`의 스모크가 같은 확인을 대신합니다.
+- 컨테이너 메모리 상한(`mem_limit`)은 걸지 않습니다. 스왑이 없어 커널 OOM killer가 ERP 프로세스를 고를 수 있고, 점검이 OOM 기록으로 알립니다.
