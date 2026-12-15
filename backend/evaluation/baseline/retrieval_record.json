@@ -1,17 +1,17 @@
 {
  "record_version": 1,
- "recorded_at": "2026-12-13 14:28 UTC",
+ "recorded_at": "2026-12-15 04:48 UTC",
  "embedding_model": "voyage-4",
- "commit": "unknown",
+ "commit": "82717dc",
  "summary": {
-  "recall_at_5": 0.95,
+  "recall_at_5": 1.0,
   "per_format": {
    "md": {
     "hits": 7,
     "total": 7
    },
    "txt": {
-    "hits": 5,
+    "hits": 6,
     "total": 6
    },
    "pdf": {
@@ -39,7 +39,7 @@
   },
   "A05": {
    "hit": true,
-   "rank": 2
+   "rank": 1
   },
   "A06": {
    "hit": true,
@@ -50,8 +50,8 @@
    "rank": 1
   },
   "A08": {
-   "hit": false,
-   "rank": 8
+   "hit": true,
+   "rank": 1
   },
   "A09": {
    "hit": true,
@@ -87,7 +87,7 @@
   },
   "A17": {
    "hit": true,
-   "rank": 2
+   "rank": 1
   },
   "A18": {
    "hit": true,

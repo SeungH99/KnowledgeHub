@@ -27,6 +27,7 @@ class Command(BaseCommand):
         parser.add_argument("--force-record", action="store_true")
         parser.add_argument("--report", default=None, help="이 경로에 정적 HTML 리포트도 만든다")
         parser.add_argument("--commit", default=None)
+        parser.add_argument("--diagnose-keywords", action="store_true", help="--gate와 함께: 질의별 낱말·낱말별 청크 수·정답 청크 순위 표(keyword_diagnosis.json·md)를 results-dir에 쓴다")
         parser.add_argument("--sizes", default=None, help="--sweep의 청크 크기(쉼표). 기본은 녹화 계획의 크기")
 
     def handle(self, *args, **options):
@@ -38,6 +39,7 @@ class Command(BaseCommand):
             baseline_path=options["baseline"],
             write_record=options["write_record"],
             force_record=options["force_record"],
+            diagnose_keywords=options["diagnose_keywords"],
             commit=options["commit"],
             out=self.stdout.write,
         )

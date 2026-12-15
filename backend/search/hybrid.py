@@ -1,12 +1,12 @@
 """하이브리드 후보(시스템 아키텍처 3.3, ERD 5절): pg_bigm 키워드 + pgvector 정확 검색을 ACL 집합 위에서 따로 순위 매기고 RRF로 합친다.
 
-두 갈래 모두 ACL 조인(`acl.active_chunks_from`)을 순위 계산 전에 적용한다. 키워드는 낱말마다 `LIKE '%낱말%'`(pg_bigm GIN 색인이 2음절도 받는다)로 후보를
+두 갈래 모두 ACL 조인(`acl.active_chunks_from`)을 순위 계산 전에 적용한다. 낱말은 한글의 조사·어미를 뗀 어간이고 질문 낱말은 뺀다(`search/words.py`, 이슈 43).
+키워드는 낱말마다 `LIKE '%낱말%'`(pg_bigm GIN 색인이 2음절도 받는다)로 후보를
 고르고 질의 낱말을 많이 가진 순, 같으면 `bigm_similarity` 순으로 매긴다. 벡터는 현재 임베딩 모델의 벡터만 정확 검색(색인 없음, OPEN-04)으로 코사인 거리 순이다.
 후보 수·RRF 상수는 설정값이고 이슈 18에서 확정한다(OPEN-18). 질의 임베딩 실패와 DB 시간 초과는 503 SEARCH_UNAVAILABLE이다(OPEN-12).
 """
 
 import logging
-import re
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -16,12 +16,9 @@ from config.api_exceptions import ProblemError
 from library.embeddings.backend import get_embedder
 from library.embeddings.errors import EmbeddingFailed
 from search import acl
+from search import words as keyword_words
 
 logger = logging.getLogger("knowledgehub.search")
-
-# 낱말은 글자와 숫자만이다(밑줄과 문장부호, LIKE 와일드카드 %·_는 낱말이 아니다). 그래서 LIKE 패턴에 이스케이프할 문자가 없다.
-_WORD = re.compile(r"[^\W_]+")
-
 
 @dataclass(frozen=True)
 class Candidate:
@@ -35,15 +32,15 @@ class Candidate:
 @dataclass(frozen=True)
 class SearchResult:
     candidates: list
-    keyword_hits: int  # 키워드 갈래가 찾은 청크 수(근거 충분성 판정이 쓴다, OPEN-15)
+    # 키워드 갈래가 찾은 청크 수(상한 SEARCH_KEYWORD_LIMIT). 평가 보고(retrieval.py, keyword_diagnosis.py)가 잡음 정도를 보려고 기록할 뿐이다.
+    # 근거 충분성 판정은 쓰지 않는다(이슈 42). 낱말 정규화 뒤에는 어간이 넓게 걸려 이 수가 상한에 닿는 질의가 늘 수 있고 그것만으로 순위가 나빠졌다는 뜻은 아니다(이슈 43).
+    keyword_hits: int
     top_similarity: float | None  # 벡터 갈래 최상위 유사도
 
 
 def keywords(query):
-    """질의에서 LIKE로 걸 낱말. 한 글자 낱말은 다른 낱말이 있으면 뺀다(조사 한 글자가 모든 청크에 걸리는 것을 막는다)."""
-    words = list(dict.fromkeys(_WORD.findall(query)))
-    longer = [word for word in words if len(word) > 1]
-    return (longer or words)[: settings.SEARCH_MAX_KEYWORDS]
+    """질의에서 LIKE로 걸 낱말: 조사·어미를 뗀 어간에서 불용어와 중복을 빼고 앞에서 `SEARCH_MAX_KEYWORDS`개(search/words.py). 상한은 정규화 뒤에 건다."""
+    return keyword_words.extract(query)[: settings.SEARCH_MAX_KEYWORDS]
 
 
 def rrf_merge(keyword_ids, vector_ids, k, similarities=None):
@@ -60,6 +57,8 @@ def rrf_merge(keyword_ids, vector_ids, k, similarities=None):
 
 def keyword_query(scope, query, words):
     """키워드 갈래의 (SQL, 매개변수). 측정 도구(measure_search)도 이 조립기로 계획을 본다."""
+    if not words:
+        raise ValueError("keyword_query needs at least one word; skip the keyword leg when there are none")
     source, params = acl.active_chunks_from(scope)
     conditions = " OR ".join("lower(c.text) LIKE lower(%s)" for _ in words)
     matched = " + ".join("(lower(c.text) LIKE lower(%s))::int" for _ in words)
@@ -72,6 +71,19 @@ def keyword_query(scope, query, words):
         LIMIT %s
     """
     return sql, [*params, *patterns, *patterns, query, settings.SEARCH_KEYWORD_LIMIT]
+
+
+def word_chunk_counts(scope, words):
+    """낱말마다 그 낱말이 걸리는 청크 수. 키워드 갈래와 같은 ACL 조각(`acl.active_chunks_from`) 위에서 세므로 읽을 수 없는 청크는 세지 않는다."""
+    if not words:
+        return {}
+    source, params = acl.active_chunks_from(scope)
+    patterns = [f"%{word}%" for word in words]
+    counts = ", ".join("count(*) FILTER (WHERE lower(c.text) LIKE lower(%s))" for _ in words)
+    conditions = " OR ".join("lower(c.text) LIKE lower(%s)" for _ in words)
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {counts} {source} WHERE {conditions}", [*patterns, *params, *patterns])
+        return dict(zip(words, cursor.fetchone()))
 
 
 def _keyword_rows(scope, query, words):
@@ -103,10 +115,13 @@ def _vector_rows(scope, vector, model_key):
 
 
 def candidates(scope, query, *, embedder=None, limit=None):
-    """질의의 후보 청크를 RRF 순으로 낸다. 빈 질의(낱말 없음)는 임베딩하지 않고 빈 결과다."""
-    words = keywords(query)
-    if not words:
+    """질의의 후보 청크를 RRF 순으로 낸다. 빈 질의(낱말이 하나도 없음)는 임베딩하지 않고 빈 결과다.
+
+    불용어만 있는 질의("어떻게 되나요?")는 키워드 낱말이 없어 키워드 갈래를 건너뛰고 벡터 갈래만 돌린다.
+    """
+    if not keyword_words.WORD.search(query):
         return SearchResult([], 0, None)
+    words = keywords(query)
     embedder = embedder or get_embedder()
     try:
         vector = embedder.embed_query(query)
@@ -118,7 +133,7 @@ def candidates(scope, query, *, embedder=None, limit=None):
                 cursor.execute("SELECT current_setting('statement_timeout')")
                 previous_timeout = cursor.fetchone()[0]
                 cursor.execute("SELECT set_config('statement_timeout', %s, true)", [str(settings.SEARCH_STATEMENT_TIMEOUT_MS)])
-            keyword_ids = _keyword_rows(scope, query, words)
+            keyword_ids = _keyword_rows(scope, query, words) if words else []
             vector_rows = _vector_rows(scope, vector, embedder.model_key)
             # SET LOCAL은 트랜잭션 단위라 바깥 atomic 안에서는 savepoint를 풀어도 남는다. 성공하면 원래 값으로 되돌린다
             # (실패하면 savepoint 롤백이 GUC도 되돌린다).

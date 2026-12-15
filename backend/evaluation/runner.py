@@ -16,7 +16,7 @@ from django.conf import settings
 from django.db import transaction
 
 from evaluation import dataset as dataset_module
-from evaluation import gate, leakcheck, record_plan, report, retrieval, world
+from evaluation import gate, keyword_diagnosis, leakcheck, record_plan, report, retrieval, world
 from library.embeddings import recorded
 from search.sufficiency import evidence_tau_for_model
 from library.indexing.processor import PARSER_VERSION
@@ -81,6 +81,7 @@ def run_gate(
     baseline_path=None,
     write_record=False,
     force_record=False,
+    diagnose_keywords=False,
     data=None,
     embedding_label=None,
     commit=None,
@@ -128,6 +129,7 @@ def run_gate(
             honest = retrieval.evaluate(built, data, embedder, config)
             vector_only = retrieval.evaluate(built, data, embedder, config.replace(vector_only=True))["summary"]
             model_input = leakcheck.check_model_input(built, data, embedder)
+            diagnosis = keyword_diagnosis.diagnose(built, data, embedder) if diagnose_keywords else None
             raise _Rollback
     except _Rollback:
         pass
@@ -146,6 +148,8 @@ def run_gate(
     }
     _write(results_dir, payload)
     out(table(result, honest["summary"]))
+    if diagnosis is not None:
+        _write_diagnosis(results_dir, diagnosis, out)
     if write_record:
         if result.passed or force_record:
             baseline_path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +158,14 @@ def run_gate(
         else:
             out("관문이 실패해 직전 기록을 쓰지 않았습니다(--force-record로 강제할 수 있음).\n")
     return GateRun(0 if result.passed else 1, True, result.passed, payload)
+
+
+def _write_diagnosis(results_dir, diagnosis, out):
+    Path(results_dir).mkdir(parents=True, exist_ok=True)
+    (Path(results_dir) / "keyword_diagnosis.json").write_text(json.dumps(diagnosis, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    markdown = keyword_diagnosis.markdown_table(diagnosis)
+    (Path(results_dir) / "keyword_diagnosis.md").write_text(markdown, encoding="utf-8")
+    out(markdown)
 
 
 def render_report(results_dir, output, *, sweep=None, generation=None):

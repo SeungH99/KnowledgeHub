@@ -79,8 +79,21 @@ def test_a_complete_recording_runs_the_whole_gate_writes_results_and_the_first_r
     assert "Recall@5" in out
     if result.passed:
         assert baseline.exists() and json.loads(baseline.read_text(encoding="utf-8"))["record_version"] == 1
-        second, _ = gate(tmp_path, fake_recording)
-        assert second.exit_code == 0 and any(c["name"] == "previous_record" and not c["skipped"] for c in json.loads((tmp_path / "results" / "retrieval_gate.json").read_text(encoding="utf-8"))["gate"]["checks"])
+
+
+def test_a_second_gate_run_over_the_same_world_passes_against_the_record_the_first_wrote(tmp_path, fake_recording, world, monkeypatch):
+    # 가짜 임베더의 벡터는 무작위 동점이 많아 정답 청크가 상위 5위 경계에 놓일 수 있고, 세계를 새로 만들 때마다(청크 ID가 새로 정해짐) 적중이 달라질 수 있다.
+    # 이 시험은 직전 기록 비교의 동작을 보므로 같은 세계로 두 번 돈다(세계를 만드는 경로는 위 시험이 본다). 첫 실행의 통과 여부는 가짜 벡터의 Recall이라 따지지 않는다.
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+    baseline = tmp_path / "baseline.json"
+
+    first, _ = gate(tmp_path, fake_recording, write_record=True, force_record=True)
+    assert first.evaluated and baseline.exists()
+    second, _ = gate(tmp_path, fake_recording)
+
+    checks = {c["name"]: c for c in json.loads((tmp_path / "results" / "retrieval_gate.json").read_text(encoding="utf-8"))["gate"]["checks"]}
+    assert "previous_record" in checks and not checks["previous_record"]["skipped"] and checks["previous_record"]["ok"]
+    assert second.exit_code == first.exit_code
 
 
 def test_a_lowered_fixture_makes_the_job_fail_against_the_previous_record(tmp_path, fake_recording, data, world, monkeypatch):
@@ -150,3 +163,23 @@ def test_a_recording_of_the_uncalibrated_fake_embedder_has_no_tau(tmp_path, fake
     gate(tmp_path, fake_recording)
 
     assert _config_tau(tmp_path) is None
+
+
+def test_the_keyword_diagnosis_option_writes_the_per_question_table_next_to_the_gate_result(tmp_path, fake_recording, world, monkeypatch):
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+
+    result, out = gate(tmp_path, fake_recording, diagnose_keywords=True)
+
+    assert result.evaluated is True
+    rows = json.loads((tmp_path / "results" / "keyword_diagnosis.json").read_text(encoding="utf-8"))
+    assert [row["id"] for row in rows][:2] == ["A01", "A02"] and len(rows) == 20
+    assert "| A01 |" in (tmp_path / "results" / "keyword_diagnosis.md").read_text(encoding="utf-8")
+    assert "| A01 |" in out
+
+
+def test_without_the_option_no_diagnosis_file_is_written(tmp_path, fake_recording, world, monkeypatch):
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+
+    gate(tmp_path, fake_recording)
+
+    assert not (tmp_path / "results" / "keyword_diagnosis.json").exists()
