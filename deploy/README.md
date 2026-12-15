@@ -29,8 +29,10 @@
 
 AWS와 서버에서 하는 일은 AWS 계정을 가진 사람이 직접 합니다. 저장소의 코드는 이 일 없이도 병합할 수 있습니다.
 
-1. **ERP 스택이 만드는 것**: 백업 S3 버킷, 그 버킷의 7일 만료 수명 주기 규칙(접두 `kh/db/`와 `kh/originals/` 포함), 인스턴스 역할의 S3 권한은 KH 템플릿이 아니라 ERP 스택 몫입니다. 스택 출력의 버킷 이름을 아래 서버 `.env`의 `KH_BACKUP_BUCKET`에 옮깁니다. KH 스크립트는 S3 객체를 지우지 않습니다(만료만이 지웁니다).
-2. **KH 배포 역할 스택 만들기.** 이미 있는 GitHub OIDC provider를 참조하므로 새로 만들지 않습니다.
+순서는 ERP 저장소 `deploy/README.md`의 "KnowledgeHub 호스트" 절 "처음 여는 순서"와 같습니다. KH 호스트의 인증서와 80·443 서버 블록은 ERP 저장소의 게이트웨이가 만들고 갱신합니다. KH에는 인증서를 받는 단계가 없습니다. KH의 서버 smoke는 공개 호스트 이름으로(게이트웨이를 거쳐) 요청하므로, 게이트웨이의 443 블록이 켜지기 전에 KH를 배포하면 smoke가 실패합니다(아래 5~6단계를 먼저 합니다). 반대로 KH가 내려가 있으면 KH 호스트의 요청만 502이고 ERP 호스트는 영향이 없습니다.
+
+1. **ERP 스택이 만드는 것**: 백업 S3 버킷, 그 버킷의 7일 만료 수명 주기 규칙(접두 `kh/db/`와 `kh/originals/` 포함), 인스턴스 역할의 S3 권한, GitHub OIDC provider는 KH 템플릿이 아니라 ERP 스택 몫입니다. 버킷 이름은 ERP 스택 출력 `BackupBucketName`이고, 이 값을 아래 서버 `.env`의 `KH_BACKUP_BUCKET`에 옮깁니다. KH 스크립트는 S3 객체를 지우지 않습니다(만료만이 지웁니다).
+2. **KH 배포 역할 스택 만들기.** 이 템플릿(`deploy/aws/deploy-role.yaml`)이 KH 배포 역할을 만듭니다. 이미 있는 GitHub OIDC provider를 참조하므로 provider는 새로 만들지 않습니다. provider는 ERP 스택이 만든 하나뿐이고 ERP 스택에는 provider ARN 출력이 없어서 아래 `list-open-id-connect-providers`로 찾습니다. ERP 스택을 지우면 provider도 사라져 이 역할을 쓸 수 없게 됩니다.
 
    ```sh
    # 이미 있는 provider의 ARN (token.actions.githubusercontent.com)
@@ -49,16 +51,19 @@ AWS와 서버에서 하는 일은 AWS 계정을 가진 사람이 직접 합니�
    ```
 
    역할은 KH 저장소 `main`에서 실행한 워크플로만 맡을 수 있고, 그 인스턴스에 `AWS-RunShellScript`로 SSM 명령을 보내고 결과를 읽는 권한만 가집니다. 인스턴스를 교체하면 인스턴스 ID가 바뀌므로 이 스택을 새 ID로 업데이트하고 Secret `DEPLOY_INSTANCE_ID`도 바꿉니다.
-3. 도메인 등록업체에서 KH 호스트 이름의 A 레코드를 서버의 Elastic IP로 설정합니다. 인증서와 `kh` 서버 블록은 ERP 저장소의 edge PR 몫입니다(이 저장소는 만들지 않습니다).
-4. SSM Session Manager로 서버에 들어가 앱과 상태 디렉터리를 만듭니다. Docker와 Compose는 ERP 스택이 이미 설치했습니다(Compose 2.24.4 이상이어야 `compose.prod.yaml`의 `!reset` 태그를 읽습니다).
+3. 도메인 등록업체에서 KH 호스트 이름의 A 레코드를 서버의 Elastic IP로 설정합니다.
+4. ERP 서버의 `.env`에 KH 호스트 변수를 더합니다. 변수 이름과 값은 ERP 저장소 `deploy/README.md`의 "KnowledgeHub 호스트" 절을 따릅니다.
+5. ERP를 배포합니다(ERP 저장소의 Deploy 워크플로). 게이트웨이가 새 변수로 다시 만들어지면서 KH 호스트의 80 블록이 생깁니다. 인증서가 아직 없어 443 블록은 없습니다.
+6. 게이트웨이가 떠 있는 상태에서 ERP 저장소의 `deploy/issue-cert.sh --webroot <KH 호스트>`로 KH 인증서를 받습니다(443 블록이 켜집니다). 명령과 실행 위치는 ERP 문서의 같은 절 "처음 여는 순서"를 따릅니다. DNS가 Elastic IP를 가리킨 뒤에 실행해야 합니다. 갱신도 게이트웨이 쪽이 합니다.
+7. SSM Session Manager로 서버에 들어가 앱과 상태 디렉터리를 만듭니다. Docker와 Compose는 ERP 스택이 이미 설치했습니다(Compose 2.24.4 이상이어야 `compose.prod.yaml`의 `!reset` 태그를 읽습니다).
 
    ```sh
    sudo git clone https://github.com/<owner>/<repo>.git /opt/knowledgehub/app
    sudo mkdir -p /opt/knowledgehub/state
    ```
-5. 같은 세션에서 `/opt/knowledgehub/app/.env`를 만들고 `sudo chmod 600`으로 둡니다(아래 표). `.env.example`의 값은 로컬 가상 데이터용이라 운영에 쓰지 않습니다.
-6. GitHub 저장소 Secrets에 `AWS_DEPLOY_ROLE_ARN`, `DEPLOY_INSTANCE_ID`, `DEPLOY_HOST`를 넣습니다.
-7. 첫 배포(아래 "첫 배포")를 하고, 첫 push 뒤 GHCR 패키지 3개(`knowledgehub-backend`, `knowledgehub-frontend`, `knowledgehub-db`, 이름은 `ghcr.io/<소문자 소유자>/` 아래)를 패키지 설정에서 공개로 바꿉니다. 공개 전환은 되돌릴 수 없습니다. 공개하기 전의 첫 배포는 서버가 이미지를 받지 못해 실패하므로, 바꾼 뒤 워크플로를 다시 실행합니다.
+8. 같은 세션에서 `/opt/knowledgehub/app/.env`를 만들고 `sudo chmod 600`으로 둡니다(아래 표). `.env.example`의 값은 로컬 가상 데이터용이라 운영에 쓰지 않습니다.
+9. GitHub 저장소 Secrets에 `AWS_DEPLOY_ROLE_ARN`, `DEPLOY_INSTANCE_ID`, `DEPLOY_HOST`를 넣습니다.
+10. 첫 배포(아래 "첫 배포")를 합니다. 6단계가 끝나 게이트웨이의 443 블록이 켜져 있어야 smoke가 통과합니다. 첫 push 뒤 GHCR 패키지 3개(`knowledgehub-backend`, `knowledgehub-frontend`, `knowledgehub-db`, 이름은 `ghcr.io/<소문자 소유자>/` 아래)를 패키지 설정에서 공개로 바꿉니다. 공개 전환은 되돌릴 수 없습니다. 공개하기 전의 첫 배포는 서버가 이미지를 받지 못해 실패하므로, 바꾼 뒤 워크플로를 다시 실행합니다.
 
 ### 서버의 `.env`
 
@@ -68,7 +73,7 @@ AWS와 서버에서 하는 일은 AWS 계정을 가진 사람이 직접 합니�
 | `KH_HOST` | 공개 호스트 이름(smoke가 `https://<KH_HOST>`를 부릅니다) |
 | `KH_STATE_DIR` | 기본 `/opt/knowledgehub/state` |
 | `KH_IMAGE_PREFIX` | `ghcr.io/<소문자 소유자>/knowledgehub` |
-| `KH_EDGE_NETWORK` | 선택. 기본 `portfolio-edge`(ERP compose도 같은 이름을 씁니다). 없으면 `deploy.sh`가 만듭니다 |
+| `KH_EDGE_NETWORK` | 선택. 기본 `portfolio-edge`(ERP compose도 같은 이름을 씁니다). 없으면 `deploy.sh`가 만들고, ERP 배포와 겹쳐 만들기가 실패해도 네트워크가 있으면 성공으로 봅니다 |
 | `POSTGRES_PASSWORD` | 새로 만든 무작위 값 |
 | `DJANGO_SECRET_KEY` | 새로 만든 무작위 값(50자 이상) |
 | `DJANGO_ALLOWED_HOSTS` | `<호스트 이름>,kh-backend,127.0.0.1` (`kh-backend`는 화면 서버가 내부에서 부르는 이름, `127.0.0.1`은 컨테이너 안의 상태 확인) |
@@ -162,6 +167,8 @@ DB가 올라온 것을 확인(`docker compose ps db`)한 뒤 Deploy 워크플로
 - 둘이 한 짝입니다. 복원할 때 DB 행과 원본 파일이 같은 시점이어야 하기 때문입니다. 원본 묶음을 먼저, DB 덤프를 나중에 올리므로 DB 덤프가 있으면 한 짝이 모두 올라간 것입니다. 복원은 두 객체가 다 있는 날짜만 씁니다.
 - 7일 보관은 버킷의 수명 주기 규칙이 접두(`kh/db/`, `kh/originals/`) 단위로 합니다. 규칙은 ERP 스택 템플릿 몫입니다(KH 스크립트는 규칙을 만들지 않고 객체를 지우지 않습니다). 규칙이 없으면 백업이 계속 쌓이므로 첫 배포 전에 확인합니다.
 - 자격 증명은 인스턴스 역할이 줍니다(키를 파일에 두지 않습니다). 인스턴스 역할에 `kh/` 접두의 `PutObject`·`GetObject`와 버킷 `ListBucket` 권한이 있어야 합니다(ERP 스택 몫).
+- 버킷 이름은 ERP 스택 출력 `BackupBucketName`입니다. 인스턴스 역할에는 목록(`s3:ListBucket`), 쓰기(`s3:PutObject`), 읽기(`s3:GetObject`)만 있고 삭제 권한이 없습니다. 버킷의 버전 관리가 꺼져 있어 같은 키를 덮어쓰면 이전 객체를 되돌릴 수 없습니다. KH의 키에는 초 단위 날짜 표시(`STAMP`)가 들어 있어 보통의 실행은 덮어쓰지 않습니다(`KH_BACKUP_STAMP`로 같은 값을 주면 덮어씁니다).
+- `kh/` 아래의 모든 객체는 만든 지 7일 뒤 지워집니다. `backup.sh`는 매 실행마다 원본 문서 볼륨 전체를 한 묶음으로 올리므로(증분이 아닙니다) 가장 최근 7일의 짝은 언제나 그 자체로 온전합니다. 이전 묶음에 기대는 복원 순서가 없습니다.
 - 실패하면 0이 아닌 코드로 끝납니다. 올리기 전에 덤프가 비었는지와 tar가 읽히는지를 확인합니다.
 - 서버 출력은 공개 저장소의 Actions 로그에 남습니다. `aws`의 오류 글에 든 버킷 이름은 `lib.sh`의 `aws_masked`가 `<bucket>`으로 바꿔 내보내고(종료 코드는 그대로), 정상 경로에는 버킷 이름을 찍지 않습니다. 계정 ID는 러너의 `configure-aws-credentials`가 `mask-aws-account-id`로 로그에서 가립니다.
 
@@ -210,6 +217,32 @@ cd /opt/knowledgehub/app && sudo deploy/restore.sh latest
 
 Secrets(`AWS_DEPLOY_ROLE_ARN`, `DEPLOY_INSTANCE_ID`)가 없는 저장소에서는 정기 워크플로가 실패하지 않고 건너뜁니다. 이때 경고(`::warning`)와 실행 요약에 "건너뜀"이 남으므로 성공으로만 보이지 않습니다.
 
+## 앞단 게이트웨이와 맞춘 값
+
+80과 443은 ERP 저장소의 nginx 게이트웨이가 받고 Host로 나눠 KH로 보냅니다. 본문 한도, 읽기 시간, 요청 제한과 nginx가 직접 내는 413과 429 응답은 그 저장소의 게이트웨이 템플릿과 배포 문서(`deploy/README.md`의 "KnowledgeHub 호스트" 절)가 정본입니다. 그 값들은 아래 KH의 값에서 나왔습니다.
+
+| KH의 값 | 위치 |
+| --- | --- |
+| 파일 하나의 상한 중 가장 큰 값 25 MiB | `backend/config/limits.py`의 `UPLOAD_MAX_BYTES` |
+| 묶음 하나의 최대 파일 수 50개 | `UPLOAD_BATCH_MAX_FILES` |
+| gunicorn 시간 제한 240초 | `GUNICORN_TIMEOUT_SECONDS` |
+| 로그인과 시연 로그인의 IP당 제한 분당 10회(기본값) | `backend/config/settings.py`의 `THROTTLE_RATES` |
+| 429의 `Retry-After` 10초 | `QUERY_RETRY_AFTER_SECONDS` |
+| `FILE_TOO_LARGE`(413)와 `RATE_LIMITED`(429)의 `type`, `title`, `detail`, `recovery`, `code` 문구와 본문 필드(`type`, `title`, `status`, `detail`, `code`, `request_id`, `recovery`), 413의 `next_action: REPLACE_FILE` | `backend/config/problems.py`, `backend/library/documents/intake.py` |
+
+이 값을 바꾸면 ERP 저장소의 게이트웨이 템플릿과 배포 문서를 함께 바꿉니다. 바꾼 사람이 알 수 있도록 `backend/tests/test_edge_contract.py`가 위 값을 고정합니다. 이 시험이 실패하면 값을 되돌리거나, 시험과 게이트웨이를 함께 고칩니다. 게이트웨이 쪽 한도 숫자(본문 한도, 읽기 시간, 요청 제한)는 ERP 문서가 정본이라 이 문서에 옮겨 적지 않습니다.
+
+nginx가 내는 응답의 `request_id`는 하이픈 없는 32자 16진수여서 KH 앱이 내는 UUID 표기와 모양이 다릅니다. KH 화면은 `request_id`의 형식을 검사하지 않고 문자열이면 그대로 보여 줍니다(`frontend/src/lib/api/client.ts`의 `ApiError`).
+
+### 응답 보안 헤더
+
+| 응답 | 누가 붙이는가 |
+| --- | --- |
+| API(`/api/v1/`) | Django(`SecurityMiddleware`, `XFrameOptionsMiddleware`): `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY` |
+| 화면(그 밖의 경로, 정적 파일 포함) | Next.js(`frontend/next.config.mjs`의 `headers()`): 같은 세 헤더. `/api/v1/` 경로는 빼서 rewrites로 넘긴 API 응답에 헤더가 두 번 붙지 않습니다. KH 화면의 iframe은 `srcdoc`뿐이라 `X-Frame-Options: DENY`의 영향을 받지 않습니다 |
+| 화면의 `Strict-Transport-Security` | 게이트웨이. API의 `Strict-Transport-Security`는 Django가 붙입니다(`DJANGO_HSTS_SECONDS`) |
+| `Content-Security-Policy` | 없음(알려진 한계) |
+
 ## 시험
 
 ```sh
@@ -229,4 +262,5 @@ CI는 `deploy` job에서 `run_all.sh`와 운영 이미지 검사를, 백엔드 j
 - 배포 역할은 인스턴스에서 root로 명령을 실행할 수 있습니다. `main`에 push할 수 있는 사람이 곧 서버를 바꿀 수 있는 사람입니다.
 - 스냅샷과 백업은 같은 서버 디스크(스냅샷)와 S3(백업)에 있습니다. 서버 디스크는 DB, 원본 문서, 스냅샷, Docker 이미지가 함께 씁니다(점검의 디스크 문턱이 알립니다).
 - 첫 배포의 `first_deploy` 방식은 질의 스모크를 건너뜁니다. 시드 뒤 `deploy/first-seed.sh`의 스모크가 같은 확인을 대신합니다.
+- `Content-Security-Policy`를 어느 응답에도 붙이지 않습니다. 화면 응답의 보안 헤더는 `nosniff`, `same-origin` 레퍼러, `DENY` 프레임 정책 셋입니다.
 - 컨테이너 메모리 상한(`mem_limit`)은 걸지 않습니다. 스왑이 없어 커널 OOM killer가 ERP 프로세스를 고를 수 있고, 점검이 OOM 기록으로 알립니다.
