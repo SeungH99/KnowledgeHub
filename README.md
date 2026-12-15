@@ -459,9 +459,16 @@ docker compose exec backend python manage.py makemigrations --check --dry-run
 cd frontend
 npm ci
 npm test
+npm run test:stall
 npm run typecheck
 npm run build
 ```
+
+`npm run test:stall`은 같은 시험을 0ms 타이머를 건 직후 3ms를 태우는 setup(`frontend/vitest.stall.setup.ts`)과 함께 다시 돌립니다. 프로세스가 CPU를 잠깐 잃을 때 생기는 순서를 일부러 만들어 부하가 없는 실행에서는 가끔만 드러나는 시험 불안정을 매번 드러냅니다.
+
+- `findBy*`와 `waitFor`는 요소가 DOM에 나온 것까지만 보장합니다. `useEffect`의 결과(포커스 이동, 타이머 등록)는 그 뒤에 옵니다.
+- 그래서 effect의 결과는 `await waitFor(() => expect(document.activeElement).toBe(title))`처럼 그 조건을 기다려 확인합니다.
+- `setInterval`을 가짜로 둔 동안에는 RTL `waitFor`가 DOM이 바뀔 때만 다시 확인합니다. 시간을 돌리는 시험에만 가짜 타이머를 걸고, 조건(예: 걸린 타이머 수)은 `vi.waitFor`로 기다립니다.
 
 CI(`.github/workflows/ci.yml`)는 같은 검사를 돌립니다. 먼저 PG 이미지를 빌드하고, `docker compose up --wait` 뒤에 health ready 스모크를 확인합니다.
 
