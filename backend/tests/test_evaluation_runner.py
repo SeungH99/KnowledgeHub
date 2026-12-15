@@ -79,8 +79,19 @@ def test_a_complete_recording_runs_the_whole_gate_writes_results_and_the_first_r
     assert "Recall@5" in out
     if result.passed:
         assert baseline.exists() and json.loads(baseline.read_text(encoding="utf-8"))["record_version"] == 1
-        second, _ = gate(tmp_path, fake_recording)
-        assert second.exit_code == 0 and any(c["name"] == "previous_record" and not c["skipped"] for c in json.loads((tmp_path / "results" / "retrieval_gate.json").read_text(encoding="utf-8"))["gate"]["checks"])
+
+
+def test_a_second_gate_run_over_the_same_world_passes_against_the_record_the_first_wrote(tmp_path, fake_recording, world, monkeypatch):
+    # 가짜 임베더의 벡터는 무작위 동점이 많아 정답 청크가 상위 5위 경계에 놓일 수 있고, 세계를 새로 만들 때마다(청크 ID가 새로 정해짐) 적중이 달라질 수 있다.
+    # 이 시험은 직전 기록 비교의 동작을 보므로 같은 세계로 두 번 돈다(세계를 만드는 경로는 위 시험이 본다).
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+    baseline = tmp_path / "baseline.json"
+
+    first, _ = gate(tmp_path, fake_recording, write_record=True)
+    assert first.passed and baseline.exists()
+    second, _ = gate(tmp_path, fake_recording)
+
+    assert second.exit_code == 0 and any(c["name"] == "previous_record" and not c["skipped"] for c in json.loads((tmp_path / "results" / "retrieval_gate.json").read_text(encoding="utf-8"))["gate"]["checks"])
 
 
 def test_a_lowered_fixture_makes_the_job_fail_against_the_previous_record(tmp_path, fake_recording, data, world, monkeypatch):
