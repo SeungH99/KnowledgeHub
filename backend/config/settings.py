@@ -122,6 +122,7 @@ DEMO_SESSION_SECONDS = 24 * 60 * 60
 WRITE_LOCK_TIMEOUT = "3s"
 
 # 로그인과 시연 로그인의 IP당 요청 제한("횟수/단위", 단위는 sec, min, hour, day). 수치는 API 명세서에 OPEN-11로 남아 있어 잠정값이다.
+# 기본값 10/min을 ERP 저장소의 게이트웨이가 로그인 제한에 옮겨 쓴다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 THROTTLE_RATES = {
     "login": os.getenv("KH_LOGIN_RATE", "10/min"),
     "demo_login": os.getenv("KH_DEMO_LOGIN_RATE", "10/min"),

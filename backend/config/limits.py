@@ -7,6 +7,7 @@
 _MIB = 1024 * 1024
 
 # 업로드 파일 크기 상한(형식 키는 library/formats 레지스트리의 형식 이름과 같다).
+# 가장 큰 값(25 MiB)을 ERP 저장소의 게이트웨이가 본문 한도에 옮겨 쓴다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 UPLOAD_MAX_BYTES = {
     "pdf": 25 * _MIB,
     "docx": 10 * _MIB,
@@ -21,6 +22,7 @@ UPLOAD_MAX_BYTES = {
 # 묶음 등록 상한(OPEN-23 잠정값, 사용자 결정 2026-12-10). 가상 코퍼스와 t3.medium 실측(OPEN-24) 뒤 다시 정한다.
 # 묶음 상한은 접수 단계(POST upload-batches/)가 LIMIT_EXCEEDED로 거절한다. 사용자별 동시 색인 작업 수는 워커(이슈 6)가
 # 작업 가져오기의 WHERE에서 건다. 값은 여기서 먼저 정해 둔다(시스템 아키텍처 5.3, ERD 4절 "작업 가져오기").
+# 묶음 파일 수 상한은 ERP 저장소의 게이트웨이가 옮겨 쓴다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 UPLOAD_BATCH_MAX_FILES = 50
 UPLOAD_BATCH_MAX_BYTES = 200 * _MIB
 INDEX_JOBS_PER_USER_CONCURRENT = 2
@@ -108,6 +110,7 @@ QUERY_DEADLINE_SECONDS = (
     + GENERATION_WALL_CLOCK_SECONDS
     + 15
 )
+# ERP 저장소의 게이트웨이가 읽기 시간을 이 값에서 정한다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 GUNICORN_TIMEOUT_SECONDS = 240  # 질의 처리 마감보다 길어야 한다. graceful_timeout도 같은 값이다(재시작 때 처리 스레드 고아 방지, 아키텍처 8.1)
 GUNICORN_THREADS = 8  # 질의 하나가 스레드 2개(요청, 처리)를 쓴다. 동시 질의는 이 값의 절반 정도다. 측정 전 잠정값(OPEN-05)
 
@@ -134,6 +137,7 @@ SPEND_RESERVATION_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 이 시간이 
 # 공개 시연 상한(D8, D13, D23).
 DEMO_SESSION_GENERATION_LIMIT = 7  # 방문 세션당 생성 호출 수(2026-12-14 사용자 확인). 하루 10세션 x 7회 x p95 $0.0170 = $1.19로 일일 상한 $1.30 안이다
 DEMO_MAX_CONCURRENT_GENERATIONS = 3  # 시연 전체 동시 생성 N건(IP당 1건과 별개, 값 측정 뒤)
+# ERP 저장소의 게이트웨이가 자기 429의 Retry-After에 같은 값을 옮겨 쓴다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 QUERY_RETRY_AFTER_SECONDS = 10  # 429 GENERATION_IN_PROGRESS·APP_RATE_LIMITED의 Retry-After 헤더(초, 잠정값)
 
 # 매일 정리 명령(manage.py cleanup_daily, 시스템 아키텍처 8.1, 이슈 11). 만료 기준은 문서가 정한 값(D16·D21·확장 D26·D31·D58)과 이 이슈가 정한 잠정 값으로 나뉜다.
