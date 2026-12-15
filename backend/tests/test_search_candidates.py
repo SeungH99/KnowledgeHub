@@ -107,6 +107,11 @@ def test_per_word_chunk_counts_come_from_the_acl_source_and_never_reveal_hidden_
     assert counts == {"구매": 1, "비밀": 0, "안내": 2, "없는낱말": 0}
 
 
+def test_a_keyword_query_without_words_is_a_programming_error_not_broken_sql(org, reader):
+    with pytest.raises(ValueError):
+        hybrid.keyword_query(scope_of(org, reader), "어떻게 되나요?", [])
+
+
 # --- 벡터 갈래 ---
 
 

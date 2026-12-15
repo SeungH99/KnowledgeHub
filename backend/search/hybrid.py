@@ -57,6 +57,8 @@ def rrf_merge(keyword_ids, vector_ids, k, similarities=None):
 
 def keyword_query(scope, query, words):
     """키워드 갈래의 (SQL, 매개변수). 측정 도구(measure_search)도 이 조립기로 계획을 본다."""
+    if not words:
+        raise ValueError("keyword_query needs at least one word; skip the keyword leg when there are none")
     source, params = acl.active_chunks_from(scope)
     conditions = " OR ".join("lower(c.text) LIKE lower(%s)" for _ in words)
     matched = " + ".join("(lower(c.text) LIKE lower(%s))::int" for _ in words)

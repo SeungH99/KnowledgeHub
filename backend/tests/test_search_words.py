@@ -72,9 +72,18 @@ def test_a_verb_ending_is_stripped_from_a_hangul_word(token, stem):
 # --- 건드리지 않는 낱말 ---
 
 
-@pytest.mark.parametrize("token", ["PO", "VPN", "1234", "500만원", "A등급을", "KH03", "abc을"])
+@pytest.mark.parametrize("token", ["PO", "VPN", "1234", "500만원", "10만", "3과", "A를", "A등급을", "KH03"])
 def test_latin_digit_and_mixed_tokens_such_as_codes_are_left_alone(token):
     assert words.normalize(token) == token
+
+
+@pytest.mark.parametrize("token, head", [("VPN을", "VPN"), ("ERP에서는", "ERP"), ("PDF로", "PDF"), ("KH03을", "KH03"), ("B2B와", "B2B"), ("abc을", "abc")])
+def test_a_particle_after_a_latin_head_is_stripped(token, head):
+    assert words.normalize(token) == head
+
+
+def test_an_ending_after_a_latin_head_is_not_stripped():
+    assert words.normalize("PDF해야") == "PDF해야"
 
 
 # --- 불용어 ---
@@ -126,3 +135,25 @@ def test_a_one_syllable_word_is_dropped_when_a_longer_word_exists_but_kept_when_
 def test_a_query_made_only_of_stop_words_has_no_keywords():
     assert keywords("어떻게 되나요?") == []
     assert keywords("") == [] and keywords("?!") == []
+
+
+# --- 내용어로 읽힐 수 있는 낱말은 불용어가 아니다 ---
+
+
+def test_a_two_syllable_content_noun_is_not_dropped_because_it_starts_with_a_function_syllable():
+    assert keywords("간이 영수증 처리") == ["간이", "영수증", "처리"]
+    assert keywords("중도 해지 위약금") == ["중도", "해지", "위약금"]
+    assert keywords("내과") == ["내과"]
+    assert keywords("안과 검진") == ["안과", "검진"]
+    assert keywords("안면 인식 출입") == ["안면", "인식", "출입"]
+
+
+def test_nouns_and_adverbs_that_can_be_content_words_are_kept():
+    assert keywords("사무실 이전 절차") == ["사무실", "이전", "절차"]
+    assert keywords("이상 거래 탐지 기준") == ["이상", "거래", "탐지", "기준"]
+    assert keywords("미리 알림 설정") == ["미리", "알림", "설정"]
+
+
+def test_a_dependent_noun_with_a_particle_keeps_what_the_suffix_rule_leaves():
+    assert keywords("승인 이내에 처리") == ["승인", "이내", "처리"]
+    assert keywords("승인 안에 처리") == ["승인", "안에", "처리"]
