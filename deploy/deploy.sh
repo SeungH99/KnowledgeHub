@@ -140,10 +140,15 @@ snapshot() {
 }
 
 # 앞단 Nginx(ERP edge)와 이어지는 외부 Docker 네트워크가 없으면 만든다. 있으면 그대로 둔다. 앞단이 없어도 KH 스택은 뜬다.
+# ERP 배포와 동시에 돌면 한쪽의 create가 "already exists"로 실패한다. create가 실패해도 그 뒤 inspect가 성공하면 성공이다.
+# 둘 다 실패하면 0이 아닌 코드로 돌려주고, run_deploy가 평범하게 부르므로 set -e가 그 자리에서 멈춘다.
 ensure_edge_network() {
   local name
   name=$(edge_network)
-  docker network inspect "$name" > /dev/null 2>&1 || docker network create "$name" > /dev/null
+  docker network inspect "$name" > /dev/null 2>&1 && return 0
+  docker network create "$name" > /dev/null && return 0
+  docker network inspect "$name" > /dev/null 2>&1 || return 1
+  echo "edge 네트워크 ${name}가 이미 있다(다른 배포가 먼저 만들었다). 계속한다."
 }
 
 # 한 커밋의 코드와 이미지로 스택을 올린다. migrate 서비스가 backend와 worker보다 먼저 실행된다.
