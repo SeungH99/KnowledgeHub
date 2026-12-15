@@ -58,6 +58,8 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ap-southeast-2
+          # 이 저장소의 Actions 로그는 공개다. 서버 출력(aws 오류 등)에 계정 ID가 있어도 로그에서 가린다.
+          mask-aws-account-id: true
 
       # 서버의 스크립트는 마지막으로 배포한 커밋의 것이다. 이 워크플로를 병합한 뒤 Deploy를 한 번 실행해야 서버에 스크립트가 생긴다.
       - name: SSM으로 KH 백업 실행

@@ -110,8 +110,9 @@ jobs:
     concurrency:
       group: kh-deploy
       cancel-in-progress: false
+    # job 제한은 SSM 제한 시간(아래)에 ssm-run.sh의 추가 대기 1분과 checkout, 설정 단계의 여유를 더한 것보다 길게 둔다.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -139,15 +140,20 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ap-southeast-2
+          # 이 저장소의 Actions 로그는 공개다. 서버 출력(aws 오류 등)에 계정 ID가 있어도 로그에서 가린다.
+          mask-aws-account-id: true
 
       # deploy.sh가 스냅샷, 기동, smoke를 하고 실패하면 LAST_GOOD으로 되돌린다. 서버 출력과 결과는 ssm-run.sh가 가져온다.
+      # SSM 제한 시간 2700초는 최악 경로(실패해 되돌리는 경우)보다 길게 잡았다. 값은 deploy/tests/test_workflows.py가 코드에서 다시 세어 확인한다.
+      #   잠금 대기 600 + DB 스냅샷 120(가정) + 2회 x (이미지 받기 120(가정) + 컨테이너 정지 유예 250 + 기동 대기 180 + smoke 최대 270)
+      #   smoke 최대 270 = curl 10번 x 15초 + 질의 120초. 합계 2360초.
       - name: SSM으로 배포 실행
         env:
           FIRST_DEPLOY: ${{ inputs.first_deploy }}
         run: |
           smoke_mode=""
           if [ "$FIRST_DEPLOY" = true ]; then smoke_mode="KH_SMOKE_MODE=infra "; fi
-          deploy/ssm-run.sh "deploy $DEPLOY_SHA" 1200 \
+          deploy/ssm-run.sh "deploy $DEPLOY_SHA" 2700 \
             "cd $APP_DIR && git fetch --quiet origin && git checkout --quiet --detach $DEPLOY_SHA && ${smoke_mode}deploy/deploy.sh $DEPLOY_SHA"
 
       # 서버 밖(러너)에서 한 번 더 확인한다. 로그인과 질의 없이 ready와 화면 서버만 본다(비밀번호와 실제 호출이 필요 없다). 실패해도 자동으로 되돌리지 않는다.

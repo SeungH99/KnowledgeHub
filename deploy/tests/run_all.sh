@@ -14,6 +14,8 @@ done
 echo "=== test_check_prod_image.py"
 if command -v python3 > /dev/null 2>&1 && python3 -c 'import sys' > /dev/null 2>&1; then py=(python3); else py=(py -3); fi
 "${py[@]}" -m unittest discover -s "$here" -p "test_check_prod_image.py" || failed=$((failed + 1))
+echo "=== test_workflows.py"
+"${py[@]}" -m unittest discover -s "$here" -p "test_workflows.py" || failed=$((failed + 1))
 echo "=== test_cfn_template.py"
 "${py[@]}" -m unittest discover -s "$here" -p "test_cfn_template.py" || failed=$((failed + 1))
 
