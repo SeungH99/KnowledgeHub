@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# deploy/deploy.sh의 순서와 되돌리기를 가짜 docker, git, flock, smoke로 확인한다.
+#   bash deploy/tests/test_deploy.sh
+# 실제 컨테이너나 네트워크는 쓰지 않는다. 가짜 명령은 호출을 calls 파일에 적는다.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=deploy/tests/helpers.sh
+. "$repo/deploy/tests/helpers.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+setup() {
+  rm -rf "$work/app" "$work/bin" "$work/state" "$work/stub"
+  mkdir -p "$work/app/deploy" "$work/bin" "$work/state" "$work/stub"
+  cp "$repo/deploy/deploy.sh" "$work/app/deploy/deploy.sh" 2>/dev/null || true
+  cp "$repo/deploy/lib.sh" "$work/app/deploy/lib.sh" 2>/dev/null || true
+  # 모두 가짜 값이다. 도메인은 예약 주소(example.test)다.
+  printf 'KH_STATE_DIR=%s\nKH_HOST=kh.example.test\nKH_IMAGE_PREFIX=ghcr.io/example/knowledgehub\nDEMO_PASSWORD=fake-demo-password\n' "$work/state" > "$work/app/.env"
+  : > "$work/stub/calls"
+  # 정리 단계가 보는 이미지 목록. 현재 태그(aaa, bbb 등)와 db 트리 해시(dbtree1)가 아닌 것이 지워져야 한다.
+  cat > "$work/stub/images" <<'LIST'
+ghcr.io/example/knowledgehub-backend:old1
+ghcr.io/example/knowledgehub-frontend:old1
+ghcr.io/example/knowledgehub-db:dbtree0
+ghcr.io/example/knowledgehub-db:dbtree1
+LIST
+
+  cat > "$work/app/deploy/smoke.sh" <<'STUB'
+#!/usr/bin/env bash
+sha=$(cat "$STUB/current")
+pw=no; [ -n "${SMOKE_PASSWORD:-}" ] && pw=yes
+echo "smoke $sha ${SMOKE_MODE:-full} $1 user=${SMOKE_USERNAME:-} pw=$pw" >> "$STUB/calls"
+! grep -qx "$sha" "$STUB/smoke_fails" 2>/dev/null
+STUB
+
+  cat > "$work/bin/git" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  fetch) ;;
+  checkout) echo "${@: -1}" > "$STUB/current" ;;
+  rev-parse) echo dbtree1 ;;
+esac
+STUB
+
+  cat > "$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "compose ps") if [ -f "$STUB/db_running" ]; then echo db-container; fi ;;
+  "compose exec")
+    echo "dump for $(cat "$STUB/current" 2>/dev/null)"
+    [ ! -f "$STUB/dump_fails" ] ;;
+  "compose pull")
+    echo "pull $KH_TAG $KH_DB_TAG" >> "$STUB/calls"
+    ! grep -qx "$KH_TAG" "$STUB/pull_fails" 2>/dev/null ;;
+  "compose up")
+    echo "up $KH_TAG" >> "$STUB/calls"
+    ! grep -qx "$KH_TAG" "$STUB/up_fails" 2>/dev/null ;;
+  "network inspect") [ -f "$STUB/network_exists" ] ;;
+  "network create") echo "network-create $3" >> "$STUB/calls" ;;
+  "image ls") cat "$STUB/images" ;;
+  "image rm") echo "rm ${3#ghcr.io/example/knowledgehub-}" >> "$STUB/calls" ;;
+esac
+STUB
+  # flock은 Windows의 Git Bash에 없다. 호출 인자만 locks 파일에 적고, flock_fails 파일이 있으면 시간 초과처럼 1로 끝난다.
+  cat > "$work/bin/flock" <<'STUB'
+#!/usr/bin/env bash
+echo "flock $*" >> "$STUB/locks"
+[ ! -f "$STUB/flock_fails" ]
+STUB
+  chmod +x "$work/bin/git" "$work/bin/docker" "$work/bin/flock"
+  [ ! -f "$work/app/deploy/smoke.sh" ] || chmod +x "$work/app/deploy/smoke.sh"
+}
+
+deploy() {
+  local code=0 sha=$1
+  shift
+  env "$@" STUB="$work/stub" PATH="$work/bin:$PATH" bash "$work/app/deploy/deploy.sh" "$sha" > "$work/output" 2>&1 || code=$?
+  echo "$code"
+}
+
+calls() { tr '\n' ';' < "$work/stub/calls"; }
+last_good() { cat "$work/state/LAST_GOOD" 2>/dev/null || echo none; }
+output() { cat "$work/output"; }
+
+host=https://kh.example.test
+
+setup
+check "첫 배포: 종료 코드" "$(deploy aaa)" 0
+check "첫 배포: 네트워크 만들기 → 받기 → 기동 → smoke → 이미지 정리 순서" "$(calls)" "network-create portfolio-edge;pull aaa dbtree1;up aaa;smoke aaa full $host user= pw=yes;rm backend:old1;rm frontend:old1;rm db:dbtree0;"
+check "첫 배포: LAST_GOOD 기록" "$(last_good)" aaa
+check "첫 배포: 상태 디렉터리의 deploy.lock을 잠금" "$(cat "$work/stub/locks")" "flock -w 600 9"
+check "첫 배포: 잠금 파일이 상태 디렉터리에 있음" "$(test -f "$work/state/deploy.lock" && echo yes || echo no)" yes
+check "첫 배포: DB가 없으면 스냅샷 없음" "$(ls "$work/state/snapshots" 2>/dev/null | wc -l | tr -d ' ')" 0
+check "첫 배포: 비밀번호 값을 출력하지 않음" "$(contains "$(output)" fake-demo-password)" no
+
+touch "$work/stub/db_running" "$work/stub/network_exists"
+: > "$work/stub/calls"
+check "다음 배포: 종료 코드" "$(deploy bbb)" 0
+check "다음 배포: 이미 있는 네트워크는 다시 만들지 않음" "$(contains "$(calls)" network-create)" no
+check "다음 배포: LAST_GOOD 갱신" "$(last_good)" bbb
+check "다음 배포: 배포 전 스냅샷 1개" "$(ls "$work/state/snapshots" | grep -c -- '-before-bbb.dump$')" 1
+check "다음 배포: 스냅샷은 이전 커밋의 DB" "$(cat "$work/state/snapshots"/*-before-bbb.dump)" "dump for aaa"
+
+echo ccc > "$work/stub/smoke_fails"
+: > "$work/stub/calls"
+check "smoke 실패: 0이 아닌 종료 코드" "$(deploy ccc)" 1
+check "smoke 실패: LAST_GOOD으로 다시 기동" "$(calls)" "pull ccc dbtree1;up ccc;smoke ccc full $host user= pw=yes;pull bbb dbtree1;up bbb;smoke bbb full $host user= pw=yes;"
+check "smoke 실패: LAST_GOOD 유지" "$(last_good)" bbb
+check "smoke 실패: 코드도 LAST_GOOD으로" "$(cat "$work/stub/current")" bbb
+check "smoke 실패: 이미지를 정리하지 않음" "$(contains "$(calls)" "rm ")" no
+
+echo ddd > "$work/stub/pull_fails"
+: > "$work/stub/calls"
+check "이미지 받기 실패: 0이 아닌 종료 코드" "$(deploy ddd)" 1
+check "이미지 받기 실패: 새 커밋을 기동하지 않고 되돌림" "$(calls)" "pull ddd dbtree1;pull bbb dbtree1;up bbb;smoke bbb full $host user= pw=yes;"
+check "이미지 받기 실패: LAST_GOOD 유지" "$(last_good)" bbb
+
+echo eee > "$work/stub/up_fails"
+: > "$work/stub/calls"
+check "기동 실패: 0이 아닌 종료 코드" "$(deploy eee)" 1
+check "기동 실패: smoke 없이 LAST_GOOD으로 되돌림" "$(calls)" "pull eee dbtree1;up eee;pull bbb dbtree1;up bbb;smoke bbb full $host user= pw=yes;"
+check "기동 실패: LAST_GOOD 유지" "$(last_good)" bbb
+
+# 되돌리기도 실패하면 알리고 0이 아닌 코드로 끝난다.
+echo bbb >> "$work/stub/smoke_fails"
+: > "$work/stub/calls"
+check "되돌리기 실패: 0이 아닌 종료 코드" "$(deploy ccc)" 1
+check "되돌리기 실패: 직접 확인이 필요하다고 알림" "$(contains "$(output)" "되돌리기도 실패했다")" yes
+sed -i '/^bbb$/d' "$work/stub/smoke_fails"
+
+for n in 1 2 3 4 5 6; do touch -d "2026-01-0$n" "$work/state/snapshots/2026010${n}T000000Z-before-old$n.dump"; done
+rm -f "$work/stub/pull_fails" "$work/stub/up_fails" "$work/stub/smoke_fails"
+check "스냅샷 정리: 종료 코드" "$(deploy fff)" 0
+check "스냅샷 정리: 기본은 최근 5개만 남김" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 5
+for n in 1 2 3 4 5 6; do touch -d "2026-01-0$n" "$work/state/snapshots/2026010${n}T000000Z-before-old$n.dump"; done
+check "스냅샷 보관 개수를 KH_SNAPSHOT_KEEP으로 바꿈" "$(deploy ggg KH_SNAPSHOT_KEEP=2)" 0
+check "스냅샷 정리: KH_SNAPSHOT_KEEP=2면 2개" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 2
+
+# 첫 배포(LAST_GOOD 없음)에서 실패하면 되돌릴 곳이 없다고 분명히 알린다.
+setup
+echo aaa > "$work/stub/smoke_fails"
+check "첫 배포 실패: 0이 아닌 종료 코드" "$(deploy aaa)" 1
+check "첫 배포 실패: 되돌릴 곳이 없어 다시 기동하지 않음" "$(calls)" "network-create portfolio-edge;pull aaa dbtree1;up aaa;smoke aaa full $host user= pw=yes;"
+check "첫 배포 실패: LAST_GOOD 없음" "$(last_good)" none
+check "첫 배포 실패: 되돌릴 LAST_GOOD이 없다고 알림" "$(contains "$(output)" "되돌릴 LAST_GOOD이 없다")" yes
+
+# 첫 배포의 smoke는 기본 확인만 할 수 있다(시드 전이라 질의가 answered가 될 수 없다). 이 방식은 LAST_GOOD이 없을 때만 허용한다.
+setup
+check "첫 배포(기본 확인): 종료 코드" "$(deploy aaa KH_SMOKE_MODE=infra)" 0
+check "첫 배포(기본 확인): smoke가 infra 방식으로 실행됨" "$(contains "$(calls)" "smoke aaa infra")" yes
+check "첫 배포(기본 확인): LAST_GOOD 기록" "$(last_good)" aaa
+: > "$work/stub/calls"
+check "LAST_GOOD이 있으면 기본 확인만 하는 배포를 거부" "$(deploy bbb KH_SMOKE_MODE=infra)" 1
+check "기본 확인 거부: 아무것도 하지 않음" "$(calls)" ""
+check "기본 확인 거부: 이유를 알림" "$(contains "$(output)" "LAST_GOOD")" yes
+
+setup
+check "알 수 없는 KH_SMOKE_MODE는 거부" "$(deploy aaa KH_SMOKE_MODE=quick)" 1
+check "알 수 없는 KH_SMOKE_MODE: 아무것도 하지 않음" "$(calls)" ""
+
+# 스냅샷 실패: 배포를 시작하지 않는다.
+setup
+check "스냅샷 실패 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/dump_fails"
+: > "$work/stub/calls"
+check "스냅샷 실패: 0이 아닌 종료 코드" "$(deploy bbb)" 1
+check "스냅샷 실패: 배포를 시작하지 않음" "$(calls)" ""
+check "스냅샷 실패: 실패한 덤프 파일을 남기지 않음" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 0
+check "스냅샷 실패: LAST_GOOD 유지" "$(last_good)" aaa
+
+setup
+touch "$work/stub/flock_fails"
+check "잠금 시간 초과: 0이 아닌 종료 코드" "$(deploy aaa)" 1
+check "잠금 시간 초과: 아무것도 하지 않음" "$(calls)" ""
+check "잠금 시간 초과: LAST_GOOD 없음" "$(last_good)" none
+
+# 설정 오류는 시작하지 않는다.
+setup
+sed -i '/^KH_HOST=/d' "$work/app/.env"
+check "KH_HOST가 없으면 거부" "$(deploy aaa)" 1
+check "KH_HOST가 없으면 아무것도 하지 않음" "$(calls)" ""
+
+# 환경 변수가 .env보다 먼저다. KH_EDGE_NETWORK와 SMOKE_BASE_URL을 바꿀 수 있다.
+setup
+check "KH_EDGE_NETWORK와 SMOKE_BASE_URL을 환경 변수로 바꿈" "$(deploy aaa KH_EDGE_NETWORK=other-edge SMOKE_BASE_URL=http://127.0.0.1:3300)" 0
+check "바꾼 네트워크 이름과 기준 주소를 씀" "$(calls)" "network-create other-edge;pull aaa dbtree1;up aaa;smoke aaa full http://127.0.0.1:3300 user= pw=yes;rm backend:old1;rm frontend:old1;rm db:dbtree0;"
+
+setup
+check "smoke 계정 이름을 KH_SMOKE_USERNAME으로 바꿈" "$(deploy aaa KH_SMOKE_USERNAME=member-purchasing)" 0
+check "smoke에 계정 이름이 전달됨" "$(contains "$(calls)" "user=member-purchasing")" yes
+
+finish "deploy.sh 시험"
