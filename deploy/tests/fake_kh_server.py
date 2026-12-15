@@ -13,6 +13,7 @@
   chunk_404     인용 청크를 열 수 없다(404)
   file_404      원본 파일을 열 수 없다(404)
   no_seed       시드 질문이 없다
+  dup_keys      한 줄 JSON에 같은 키가 둘 이상 있다(조직 2개, 시드 질문 2개). 첫 값을 써야 한다
 모든 값은 가짜다. 요청 기록은 포트 파일 옆의 <포트 파일>.log에 한 줄씩 남긴다.
 """
 
@@ -82,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {"code": "AUTH_REQUIRED"})
         if path == f"/api/v1/organizations/{ORG}/seed-questions/":
             results = [] if "no_seed" in MODES else [{"id": "seed-1", "text": "발주 승인은 누가 하나요?"}]
+            if "dup_keys" in MODES:
+                results.append({"id": "seed-2", "text": "둘째 질문은 쓰지 않는다"})
             return self.send(200, {"results": results})
         if path == f"/api/v1/organizations/{ORG}/chunks/chunk-1/":
             if "chunk_404" in MODES:
@@ -116,10 +119,13 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 return self.send(403, {"code": "AUTH_REQUIRED"})
             body = {"user_id": "1", "user": {"display_name": "가상 관리자"}, "organizations": [{"id": ORG, "name": "가상조직", "role": "ADMIN", "admin_scope": None}]}
+            if "dup_keys" in MODES:
+                body["organizations"].append({"id": "org-fake-2", "name": "둘째 조직", "role": "ADMIN", "admin_scope": None})
             return self.send(200, body, headers=[("Set-Cookie", "sessionid=fake-session; Path=/; HttpOnly")])
         if path == f"/api/v1/organizations/{ORG}/queries/":
             if not self.logged_in() or self.headers.get("X-CSRFToken") != "fake-csrf":
                 return self.send(403, {"code": "CSRF_FAILED"})
+            self.record(f"QUESTION {data.get('question', '')}")
             status = "answered"
             if "evidence_only" in MODES:
                 status = "evidence_only"

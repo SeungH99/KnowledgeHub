@@ -6,7 +6,7 @@
 #   SMOKE_MODE        full(기본) 또는 infra. infra는 로그인과 질의를 건너뛴다(시드 전의 첫 배포, 바깥 러너).
 #   SMOKE_USERNAME    질의에 쓰는 계정 이름(기본 admin-all, seed_demo가 만든 가상 계정)
 #   SMOKE_PASSWORD    그 계정의 비밀번호(서버 .env의 DEMO_PASSWORD). full에서 필요하다. 출력하지 않는다.
-#   SMOKE_ERP_URL     있으면 ERP 호스트의 응답이 KH 것이 아닌지 확인한다. 없으면 건너뛴다.
+#   SMOKE_ERP_URL     있으면 ERP 호스트의 응답이 KH 것이 아닌지 확인한다. 없으면 건너뛴다. 연결하지 못하면 경고만 남기고 넘어간다.
 #   SMOKE_CACERT      자체 서명 인증서를 쓰는 로컬 시험용 CA 파일
 #   SMOKE_QUERY_TIMEOUT  질의 스트림을 기다리는 최대 초(기본 120)
 # 확인하는 것: ready(DB, 마이그레이션, 확장 vector·pg_bigm·ltree), 화면 서버, (ERP 호스트 구분), 로그인, 시드 질의 1건이 answered인지
@@ -45,7 +45,8 @@ http() {
 body() { cat "$work/body"; }
 # JSON 문자열 안에 넣을 값의 역슬래시와 따옴표를 이스케이프한다.
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-first_match() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+# 입력에서 "키": "값"의 첫 값을 돌려준다. 한 줄 JSON에 같은 키가 둘 이상이어도 첫 값이다. 없으면 빈 문자열이다.
+first_match() { { grep -o "\"$1\": *\"[^\"]*\"" || true; } | head -n 1 | sed 's/^[^:]*: *"//; s/"$//'; }
 
 # 1. ready: DB, 마이그레이션, 확장 3개. extensions 키는 KH의 응답에만 있다(다른 서비스가 대신 응답하는 것을 가린다).
 code=$(http "$base/api/v1/health/ready/")
@@ -62,10 +63,17 @@ pass "ready 200, DB 확장 vector, pg_bigm, ltree 모두 있음, 마이그레이
 pass "화면 서버 /healthz, /login 200"
 
 # 3. ERP 호스트의 응답이 KH의 것이 아니다(Host별 응답이 섞이지 않는다). 값이 주어졌을 때만 한다.
+# ERP 호스트에 연결하지 못하면 판단할 수 없으므로 경고만 남기고 넘어간다(ERP 점검 중이어도 KH 배포가 되돌려지지 않게).
+# 출력은 공개 Actions 로그에 남으므로 ERP 주소와 curl의 오류 글은 쓰지 않고 curl 종료 코드만 쓴다.
 if [ -n "$erp_url" ]; then
-  code=$(http "${erp_url%/}/api/v1/health/ready/")
-  if body | grep -q '"extensions"'; then fail "ERP 호스트가 KH의 응답을 낸다(Host별 라우팅이 섞였다)"; fi
-  pass "ERP 호스트 응답이 KH의 것이 아님(상태 $code)"
+  erp_rc=0
+  code=$(curl "${curl_args[@]}" --output "$work/body" --write-out '%{http_code}' "${erp_url%/}/api/v1/health/ready/" 2> /dev/null) || erp_rc=$?
+  if [ "$erp_rc" != 0 ]; then
+    echo "경고: ERP 호스트에 연결하지 못해 응답 구분을 확인하지 못했다(curl 종료 코드 $erp_rc). 이 확인은 건너뛴다." >&2
+  else
+    if body | grep -q '"extensions"'; then fail "ERP 호스트가 KH의 응답을 낸다(Host별 라우팅이 섞였다)"; fi
+    pass "ERP 호스트 응답이 KH의 것이 아님(상태 $code)"
+  fi
 else
   echo "건너뜀: SMOKE_ERP_URL이 없어 ERP 호스트 응답은 확인하지 않는다."
 fi

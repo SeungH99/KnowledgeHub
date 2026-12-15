@@ -75,7 +75,15 @@ check "ERP 주소가 KH 응답이 아니면 통과" "$(run_smoke "$ok_base" SMOK
 check "ERP 확인을 했다고 출력" "$(contains "$(out)" "ERP")" yes
 check "ERP 주소가 KH 응답이면 실패" "$(run_smoke "$ok_base" SMOKE_ERP_URL="$ok_base")" 1
 check "KH 주소가 KH 응답이 아니면 실패(다른 서비스가 대신 응답)" "$(run_smoke "$erp_base")" 1
-check "ERP 주소에 연결할 수 없으면 실패" "$(run_smoke "$ok_base" SMOKE_ERP_URL=http://127.0.0.1:9)" 1
+# ERP 호스트에 연결하지 못하면 판단할 수 없다. KH가 정상이면 경고만 남기고 통과한다. 출력에 ERP 주소와 curl의 오류 글을 넣지 않는다(공개 로그).
+erp_marker=erp-marker-path
+check "ERP 주소에 연결할 수 없으면 통과(경고만)" "$(run_smoke "$ok_base" SMOKE_ERP_URL=http://127.0.0.1:9/$erp_marker)" 0
+check "ERP 연결 실패: 경고를 남김" "$(contains "$(out)" "경고")" yes
+check "ERP 연결 실패: curl 종료 코드를 알림" "$(contains "$(out)" "curl 종료 코드")" yes
+check "ERP 연결 실패: 출력에 ERP 주소가 없음" "$(contains "$(out)" "$erp_marker")" no
+check "ERP 연결 실패: 뒤 단계(로그인, 질의)까지 감" "$(contains "$(out)" "시드 질의가 answered")" yes
+run_smoke "$ok_base" SMOKE_ERP_URL="$ok_base" > /dev/null
+check "ERP 주소가 KH 응답이면: 실패 줄에 ERP 주소가 없음" "$(contains "$(grep 'smoke 실패' "$work/out")" "$ok_base")" no
 
 # 실패 경로
 check "틀린 주소: 0이 아닌 종료 코드" "$(run_smoke http://127.0.0.1:9)" 1
@@ -106,6 +114,12 @@ serve chunk_404
 check "인용 청크를 열 수 없으면 실패" "$(run_smoke "$base")" 1
 serve file_404
 check "원본 파일을 열 수 없으면 실패" "$(run_smoke "$base")" 1
+# 한 줄 JSON에 같은 키가 둘 이상이면 첫 값을 쓴다(첫 조직, 첫 시드 질문).
+serve dup_keys
+check "같은 키가 둘이면 첫 값을 씀: 종료 코드" "$(run_smoke "$base")" 0
+check "같은 키가 둘이면 첫 값을 씀: 첫 조직으로 질의" "$(grep -c 'POST /api/v1/organizations/org-fake-1/queries/' "$log")" 1
+check "같은 키가 둘이면 첫 값을 씀: 첫 시드 질문으로 질의" "$(grep -c 'QUESTION 발주 승인은 누가 하나요?' "$log")" 1
+
 serve no_seed
 check "시드 질문이 없으면 실패" "$(run_smoke "$base")" 1
 check "시드 질문이 없으면 시드를 안내" "$(contains "$(out)" "시드")" yes
