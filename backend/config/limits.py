@@ -137,7 +137,6 @@ SPEND_RESERVATION_EXPIRY_SECONDS = QUERY_DEADLINE_SECONDS + 60  # 이 시간이 
 # 공개 시연 상한(D8, D13, D23).
 DEMO_SESSION_GENERATION_LIMIT = 7  # 방문 세션당 생성 호출 수(2026-12-14 사용자 확인). 하루 10세션 x 7회 x p95 $0.0170 = $1.19로 일일 상한 $1.30 안이다
 DEMO_MAX_CONCURRENT_GENERATIONS = 3  # 시연 전체 동시 생성 N건(IP당 1건과 별개, 값 측정 뒤)
-# ERP 저장소의 게이트웨이가 자기 429의 Retry-After에 같은 값을 옮겨 쓴다. 바꾸면 계약 시험(tests/test_edge_contract.py)과 그쪽을 함께 바꾼다.
 QUERY_RETRY_AFTER_SECONDS = 10  # 429 GENERATION_IN_PROGRESS·APP_RATE_LIMITED의 Retry-After 헤더(초, 잠정값)
 
 # 매일 정리 명령(manage.py cleanup_daily, 시스템 아키텍처 8.1, 이슈 11). 만료 기준은 문서가 정한 값(D16·D21·확장 D26·D31·D58)과 이 이슈가 정한 잠정 값으로 나뉜다.

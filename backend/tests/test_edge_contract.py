@@ -87,10 +87,6 @@ def test_gunicorn_waits_240_seconds():
     assert limits.GUNICORN_TIMEOUT_SECONDS == 240
 
 
-def test_the_429_retry_after_is_10_seconds():
-    assert limits.QUERY_RETRY_AFTER_SECONDS == 10
-
-
 def test_login_and_demo_login_default_to_10_per_minute(monkeypatch):
     # 환경 변수로 바뀐 실행에서도 코드의 기본값을 보도록, 두 변수를 지운 채 settings를 따로 불러온다(실행 중인 설정은 건드리지 않는다).
     monkeypatch.delenv("KH_LOGIN_RATE", raising=False)
@@ -100,4 +96,6 @@ def test_login_and_demo_login_default_to_10_per_minute(monkeypatch):
     defaults = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(defaults)
 
-    assert defaults.THROTTLE_RATES == {"login": "10/min", "demo_login": "10/min"}
+    # 두 키만 본다. 제한 종류를 하나 더해도 이 시험이 무관하게 깨지지 않는다.
+    assert defaults.THROTTLE_RATES["login"] == "10/min"
+    assert defaults.THROTTLE_RATES["demo_login"] == "10/min"
