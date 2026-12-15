@@ -10,6 +10,10 @@
 set -euo pipefail
 
 # 스크립트 전체를 함수로 감싼다. 실행 중에 git checkout이 이 파일을 바꿔도 이미 읽은 내용으로 끝까지 간다.
+# 워크플로가 잠금보다 먼저 새 커밋을 checkout해 두므로, release 전에 실패하면 작업 트리를 LAST_GOOD으로 되돌린다.
+# 되돌리지 않으면 컨테이너는 LAST_GOOD 이미지인데 정기 백업, 정리, 점검이 새 커밋의 스크립트와 compose 파일을 쓰게 된다.
+released=0
+
 main() {
   local sha=${1:?사용법: deploy/deploy.sh <커밋 SHA>}
   local app_dir
@@ -18,8 +22,24 @@ main() {
   # shellcheck source=deploy/lib.sh
   . deploy/lib.sh
 
-  local state host base_url mode keep
+  local state last_good=""
   state=$(state_dir)
+  if [ -f "$state/LAST_GOOD" ]; then last_good=$(cat "$state/LAST_GOOD"); fi
+
+  local code=0
+  run_deploy "$sha" "$state" "$last_good" || code=$?
+  if [ "$code" -ne 0 ] && [ "$released" -eq 0 ] && [ -n "$last_good" ]; then
+    echo "배포를 시작하지 못했다. 작업 트리를 LAST_GOOD($last_good)으로 되돌린다." >&2
+    git checkout --quiet --detach "$last_good" ||
+      echo "경고: 작업 트리를 되돌리지 못했다. 서버의 저장소가 배포하지 않은 커밋($sha)에 있다. 직접 확인이 필요하다." >&2
+  fi
+  return "$code"
+}
+
+run_deploy() {
+  local sha=$1 state=$2 last_good=$3
+
+  local host base_url mode keep
   host=$(setting KH_HOST)
   [ -n "$host" ] || { echo ".env에 KH_HOST를 설정하세요(공개 호스트 이름)." >&2; return 1; }
   base_url=$(setting SMOKE_BASE_URL)
@@ -40,16 +60,15 @@ main() {
   flock -w 600 9 || { echo "다른 작업(백업, 정리 등)이 deploy.lock을 10분 넘게 쥐고 있다. 배포를 시작하지 않는다." >&2; return 1; }
 
   local last_good_file=$state/LAST_GOOD
-  local last_good=""
-  if [ -f "$last_good_file" ]; then last_good=$(cat "$last_good_file"); fi
   if [ "$mode" = infra ] && [ -n "$last_good" ]; then
     echo "LAST_GOOD이 있는 서버에서는 KH_SMOKE_MODE=infra를 쓸 수 없다. 질의 스모크를 건너뛰는 배포는 첫 배포에만 허용한다." >&2
     return 1
   fi
 
-  snapshot "$sha" "$state" "$keep"
+  snapshot "$sha" "$state" "$keep" "$last_good" || return 1
   ensure_edge_network
 
+  released=1
   if release "$sha" && run_smoke "$base_url" "$mode"; then
     echo "$sha" > "$last_good_file"
     echo "배포 완료: $sha"
@@ -60,8 +79,12 @@ main() {
   fi
 
   echo "배포 실패: $sha" >&2
-  if [ -z "$last_good" ] || [ "$last_good" = "$sha" ]; then
+  if [ -z "$last_good" ]; then
     echo "되돌릴 LAST_GOOD이 없다(첫 배포다). 되돌리지 않고 스택을 그대로 둔다. 로그를 확인한 뒤 다시 배포한다." >&2
+    return 1
+  fi
+  if [ "$last_good" = "$sha" ]; then
+    echo "실패한 커밋이 LAST_GOOD과 같은 커밋이라 되돌릴 다른 커밋이 없다. 스택을 그대로 둔다. 로그를 확인한 뒤 다시 배포한다." >&2
     return 1
   fi
   echo "LAST_GOOD으로 되돌린다: $last_good" >&2
@@ -73,18 +96,30 @@ main() {
   return 1
 }
 
-# 배포 전 DB 스냅샷. DB가 아직 없는 첫 배포에서는 건너뛴다. 최근 N개(기본 5)만 남긴다.
+# 배포 전 DB 스냅샷. 최근 N개(기본 5)만 남긴다.
+# - DB 상태를 확인하지 못하면(docker compose ps 실패) 배포를 시작하지 않는다. 출력이 비었다는 이유만으로 DB가 없다고 보지 않는다.
+# - DB가 실행 중이 아니고 LAST_GOOD이 있으면 시작하지 않는다. 스냅샷 없이 마이그레이션이 돌면 안 된다.
+# - DB가 실행 중이 아니고 LAST_GOOD도 없으면(첫 배포) 스냅샷을 건너뛴다.
 snapshot() {
-  local sha=$1 state=$2 keep=$3
-  if [ -z "$(docker compose ps --quiet --status running db)" ]; then
-    echo "DB가 실행 중이 아니다. 스냅샷을 건너뛴다."
+  local sha=$1 state=$2 keep=$3 last_good=$4
+  # compose.prod.yaml이 태그 변수를 요구하므로 ps와 exec에도 값을 채운다. 이 명령들은 실행 중인 컨테이너를 볼 뿐이라 태그는 이미지에 영향을 주지 않는다.
+  local running
+  if ! running=$(KH_TAG=snapshot KH_DB_TAG=snapshot docker compose ps --quiet --status running db); then
+    echo "DB 상태를 확인하지 못했다(docker compose ps 실패). 스냅샷을 만들 수 없으므로 배포를 시작하지 않는다." >&2
+    return 1
+  fi
+  if [ -z "$running" ]; then
+    if [ -n "$last_good" ]; then
+      echo "DB가 실행 중이 아니다. 스냅샷 없이 마이그레이션하지 않는다. DB를 올린 뒤 다시 배포한다(deploy/README.md)." >&2
+      return 1
+    fi
+    echo "DB가 실행 중이 아니다(첫 배포). 스냅샷을 건너뛴다."
     return 0
   fi
   mkdir -p "$state/snapshots"
   local file
   file=$state/snapshots/$(date -u +%Y%m%dT%H%M%SZ)-before-$sha.dump
   # 임시 이름으로 받고 성공했을 때만 이름을 바꾼다. 실패한 덤프가 스냅샷 자리를 차지하지 않는다.
-  # compose.prod.yaml이 태그 변수를 요구하므로 값을 채운다. exec는 실행 중인 컨테이너에 붙을 뿐이라 태그는 이미지에 영향을 주지 않는다.
   if ! KH_TAG=snapshot KH_DB_TAG=snapshot docker compose exec -T db sh -c 'pg_dump --format=custom -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$file.partial"; then
     rm -f "$file.partial"
     echo "DB 스냅샷에 실패했다. 배포를 시작하지 않는다." >&2

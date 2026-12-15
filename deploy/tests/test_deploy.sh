@@ -38,7 +38,9 @@ STUB
 #!/usr/bin/env bash
 case "$1" in
   fetch) ;;
-  checkout) echo "${@: -1}" > "$STUB/current" ;;
+  checkout)
+    [ ! -f "$STUB/checkout_fails" ] || exit 1
+    echo "${@: -1}" > "$STUB/current" ;;
   rev-parse) echo dbtree1 ;;
 esac
 STUB
@@ -46,7 +48,12 @@ STUB
   cat > "$work/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "compose ps") if [ -f "$STUB/db_running" ]; then echo db-container; fi ;;
+  "compose ps")
+    # 실제 compose.prod.yaml처럼 태그 변수가 비어 있으면 실패한다. ps_fails 파일이 있으면 docker가 실패한 것처럼 0이 아닌 코드로 끝난다.
+    echo "ps ${KH_TAG:-} ${KH_DB_TAG:-}" >> "$STUB/psenv"
+    [ -n "${KH_TAG:-}" ] && [ -n "${KH_DB_TAG:-}" ] || exit 1
+    [ ! -f "$STUB/ps_fails" ] || exit 1
+    if [ -f "$STUB/db_running" ]; then echo db-container; fi ;;
   "compose exec")
     echo "dump for $(cat "$STUB/current" 2>/dev/null)"
     [ ! -f "$STUB/dump_fails" ] ;;
@@ -129,10 +136,12 @@ check "되돌리기 실패: 0이 아닌 종료 코드" "$(deploy ccc)" 1
 check "되돌리기 실패: 직접 확인이 필요하다고 알림" "$(contains "$(output)" "되돌리기도 실패했다")" yes
 sed -i '/^bbb$/d' "$work/stub/smoke_fails"
 
+mkdir -p "$work/state/snapshots"
 for n in 1 2 3 4 5 6; do touch -d "2026-01-0$n" "$work/state/snapshots/2026010${n}T000000Z-before-old$n.dump"; done
 rm -f "$work/stub/pull_fails" "$work/stub/up_fails" "$work/stub/smoke_fails"
 check "스냅샷 정리: 종료 코드" "$(deploy fff)" 0
 check "스냅샷 정리: 기본은 최근 5개만 남김" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 5
+mkdir -p "$work/state/snapshots"
 for n in 1 2 3 4 5 6; do touch -d "2026-01-0$n" "$work/state/snapshots/2026010${n}T000000Z-before-old$n.dump"; done
 check "스냅샷 보관 개수를 KH_SNAPSHOT_KEEP으로 바꿈" "$(deploy ggg KH_SNAPSHOT_KEEP=2)" 0
 check "스냅샷 정리: KH_SNAPSHOT_KEEP=2면 2개" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 2
@@ -144,6 +153,7 @@ check "첫 배포 실패: 0이 아닌 종료 코드" "$(deploy aaa)" 1
 check "첫 배포 실패: 되돌릴 곳이 없어 다시 기동하지 않음" "$(calls)" "network-create portfolio-edge;pull aaa dbtree1;up aaa;smoke aaa full $host user= pw=yes;"
 check "첫 배포 실패: LAST_GOOD 없음" "$(last_good)" none
 check "첫 배포 실패: 되돌릴 LAST_GOOD이 없다고 알림" "$(contains "$(output)" "되돌릴 LAST_GOOD이 없다")" yes
+check "첫 배포 실패: 첫 배포라고 알림" "$(contains "$(output)" "첫 배포다")" yes
 
 # 첫 배포의 smoke는 기본 확인만 할 수 있다(시드 전이라 질의가 answered가 될 수 없다). 이 방식은 LAST_GOOD이 없을 때만 허용한다.
 setup
@@ -168,6 +178,86 @@ check "스냅샷 실패: 0이 아닌 종료 코드" "$(deploy bbb)" 1
 check "스냅샷 실패: 배포를 시작하지 않음" "$(calls)" ""
 check "스냅샷 실패: 실패한 덤프 파일을 남기지 않음" "$(ls "$work/state/snapshots" | wc -l | tr -d ' ')" 0
 check "스냅샷 실패: LAST_GOOD 유지" "$(last_good)" aaa
+
+# 스냅샷 확인이 실패하면(docker compose ps가 0이 아닌 코드) DB가 없다고 보지 않고 배포를 시작하지 않는다.
+setup
+check "ps 실패 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/ps_fails"
+: > "$work/stub/calls"
+rm -f "$work/state/snapshots"/*.dump
+check "ps 실패: 0이 아닌 종료 코드" "$(deploy bbb)" 1
+check "ps 실패: 받기, 기동, smoke를 부르지 않음" "$(calls)" ""
+check "ps 실패: LAST_GOOD 유지" "$(last_good)" aaa
+check "ps 실패: DB 상태를 확인하지 못했다고 알림" "$(contains "$(output)" "DB 상태를 확인하지 못했다")" yes
+rm -f "$work/stub/ps_fails"
+
+# ps에도 태그 변수를 채워 부른다(필수 변수 처리에 기대지 않는다).
+setup
+rm -f "$work/stub/psenv"
+check "ps 태그 준비: 첫 배포" "$(deploy aaa)" 0
+check "ps에 KH_TAG, KH_DB_TAG를 채워 부름" "$(sort -u "$work/stub/psenv")" "ps snapshot snapshot"
+
+# LAST_GOOD이 있는데 DB가 실행 중이 아니면 스냅샷 없이 마이그레이션하지 않는다. 첫 배포(LAST_GOOD 없음)만 건너뛴다.
+setup
+check "DB 없음 준비: 첫 배포" "$(deploy aaa)" 0
+rm -f "$work/stub/db_running"
+: > "$work/stub/calls"
+check "LAST_GOOD이 있고 DB가 꺼져 있으면: 0이 아닌 종료 코드" "$(deploy bbb)" 1
+check "LAST_GOOD이 있고 DB가 꺼져 있으면: 아무것도 하지 않음" "$(calls)" ""
+check "LAST_GOOD이 있고 DB가 꺼져 있으면: LAST_GOOD 유지" "$(last_good)" aaa
+check "LAST_GOOD이 있고 DB가 꺼져 있으면: 스냅샷 없이 마이그레이션하지 않는다고 알림" "$(contains "$(output)" "스냅샷 없이 마이그레이션하지 않는다")" yes
+check "LAST_GOOD이 있고 DB가 꺼져 있으면: DB를 올린 뒤 다시 배포하라고 알림" "$(contains "$(output)" "DB를 올린 뒤 다시 배포")" yes
+
+# release 전에 실패하면 작업 트리를 LAST_GOOD으로 되돌린다(워크플로가 잠금 전에 새 커밋을 checkout해 둔다).
+setup
+check "작업 트리 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/dump_fails"
+echo bbb > "$work/stub/current"
+check "스냅샷 실패: 종료 코드" "$(deploy bbb)" 1
+check "스냅샷 실패: 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+rm -f "$work/stub/dump_fails"
+
+setup
+check "작업 트리 준비2: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/flock_fails"
+echo bbb > "$work/stub/current"
+check "잠금 시간 초과(LAST_GOOD 있음): 종료 코드" "$(deploy bbb)" 1
+check "잠금 시간 초과(LAST_GOOD 있음): 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+rm -f "$work/stub/flock_fails"
+
+setup
+check "작업 트리 준비3: 첫 배포" "$(deploy aaa)" 0
+echo bbb > "$work/stub/current"
+check "기본 확인 거부(LAST_GOOD 있음): 종료 코드" "$(deploy bbb KH_SMOKE_MODE=infra)" 1
+check "기본 확인 거부: 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+echo bbb > "$work/stub/current"
+sed -i '/^KH_HOST=/d' "$work/app/.env"
+check "KH_HOST 누락(LAST_GOOD 있음): 종료 코드" "$(deploy bbb)" 1
+check "KH_HOST 누락: 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+
+# 되돌리기가 실패해도 원래 실패를 가리지 않는다(경고만).
+setup
+check "되돌리기 실패 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/dump_fails" "$work/stub/checkout_fails"
+check "작업 트리 되돌리기 실패: 원래 종료 코드 1" "$(deploy bbb)" 1
+check "작업 트리 되돌리기 실패: 경고를 남김" "$(contains "$(output)" "작업 트리를 되돌리지 못했다")" yes
+check "작업 트리 되돌리기 실패: 원래 실패 이유도 남아 있음" "$(contains "$(output)" "DB 스냅샷에 실패했다")" yes
+
+# 첫 배포(LAST_GOOD 없음)의 이른 실패는 되돌릴 곳이 없어 작업 트리를 건드리지 않는다.
+setup
+touch "$work/stub/flock_fails"
+echo aaa > "$work/stub/current"
+check "첫 배포 잠금 시간 초과: 종료 코드" "$(deploy aaa)" 1
+check "첫 배포 잠금 시간 초과: 작업 트리를 건드리지 않음" "$(cat "$work/stub/current")" aaa
+
+# 실패한 커밋이 LAST_GOOD과 같을 때와 LAST_GOOD이 없을 때의 문구를 나눈다.
+setup
+check "같은 커밋 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running"
+echo aaa > "$work/stub/smoke_fails"
+check "LAST_GOOD과 같은 커밋 실패: 종료 코드" "$(deploy aaa)" 1
+check "LAST_GOOD과 같은 커밋 실패: 첫 배포라고 하지 않음" "$(contains "$(output)" "첫 배포다")" no
+check "LAST_GOOD과 같은 커밋 실패: 같은 커밋이라고 알림" "$(contains "$(output)" "LAST_GOOD과 같은 커밋")" yes
 
 setup
 touch "$work/stub/flock_fails"
