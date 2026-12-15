@@ -96,6 +96,17 @@ def test_query_punctuation_and_like_wildcards_are_not_patterns(org, reader):
     assert chunk_ids(result) == [exact[0].id]
 
 
+def test_per_word_chunk_counts_come_from_the_acl_source_and_never_reveal_hidden_chunks(org, reader):
+    purchasing = make_department(org, "구매팀")
+    make_indexed_document(org, text="비밀 구매 절차 비밀 구매", visibility="DEPARTMENTS", departments=[purchasing])
+    make_indexed_document(org, text="공개 구매 안내")
+    make_indexed_document(org, text="출장 정산 안내")
+
+    counts = hybrid.word_chunk_counts(scope_of(org, reader), ["구매", "비밀", "안내", "없는낱말"])
+
+    assert counts == {"구매": 1, "비밀": 0, "안내": 2, "없는낱말": 0}
+
+
 # --- 벡터 갈래 ---
 
 

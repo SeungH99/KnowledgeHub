@@ -74,6 +74,19 @@ def keyword_query(scope, query, words):
     return sql, [*params, *patterns, *patterns, query, settings.SEARCH_KEYWORD_LIMIT]
 
 
+def word_chunk_counts(scope, words):
+    """낱말마다 그 낱말이 걸리는 청크 수. 키워드 갈래와 같은 ACL 조각(`acl.active_chunks_from`) 위에서 세므로 읽을 수 없는 청크는 세지 않는다."""
+    if not words:
+        return {}
+    source, params = acl.active_chunks_from(scope)
+    patterns = [f"%{word}%" for word in words]
+    counts = ", ".join("count(*) FILTER (WHERE lower(c.text) LIKE lower(%s))" for _ in words)
+    conditions = " OR ".join("lower(c.text) LIKE lower(%s)" for _ in words)
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {counts} {source} WHERE {conditions}", [*patterns, *params, *patterns])
+        return dict(zip(words, cursor.fetchone()))
+
+
 def _keyword_rows(scope, query, words):
     sql, params = keyword_query(scope, query, words)
     with connection.cursor() as cursor:

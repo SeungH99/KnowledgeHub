@@ -150,3 +150,23 @@ def test_a_recording_of_the_uncalibrated_fake_embedder_has_no_tau(tmp_path, fake
     gate(tmp_path, fake_recording)
 
     assert _config_tau(tmp_path) is None
+
+
+def test_the_keyword_diagnosis_option_writes_the_per_question_table_next_to_the_gate_result(tmp_path, fake_recording, world, monkeypatch):
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+
+    result, out = gate(tmp_path, fake_recording, diagnose_keywords=True)
+
+    assert result.evaluated is True
+    rows = json.loads((tmp_path / "results" / "keyword_diagnosis.json").read_text(encoding="utf-8"))
+    assert [row["id"] for row in rows][:2] == ["A01", "A02"] and len(rows) == 20
+    assert "| A01 |" in (tmp_path / "results" / "keyword_diagnosis.md").read_text(encoding="utf-8")
+    assert "| A01 |" in out
+
+
+def test_without_the_option_no_diagnosis_file_is_written(tmp_path, fake_recording, world, monkeypatch):
+    monkeypatch.setattr("evaluation.world.build_world", lambda embedder, **options: world)
+
+    gate(tmp_path, fake_recording)
+
+    assert not (tmp_path / "results" / "keyword_diagnosis.json").exists()
