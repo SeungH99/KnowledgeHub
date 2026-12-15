@@ -64,7 +64,9 @@ case "$1 $2" in
     echo "up $KH_TAG" >> "$STUB/calls"
     ! grep -qx "$KH_TAG" "$STUB/up_fails" 2>/dev/null ;;
   "network inspect") [ -f "$STUB/network_exists" ] ;;
-  "network create") echo "network-create $3" >> "$STUB/calls" ;;
+  "network create")
+    echo "network-create $3" >> "$STUB/calls"
+    [ ! -f "$STUB/network_create_fails" ] ;;
   "image ls") cat "$STUB/images" ;;
   "image rm") echo "rm ${3#ghcr.io/example/knowledgehub-}" >> "$STUB/calls" ;;
 esac
@@ -249,6 +251,43 @@ touch "$work/stub/flock_fails"
 echo aaa > "$work/stub/current"
 check "첫 배포 잠금 시간 초과: 종료 코드" "$(deploy aaa)" 1
 check "첫 배포 잠금 시간 초과: 작업 트리를 건드리지 않음" "$(cat "$work/stub/current")" aaa
+
+# run_deploy와 그 안의 함수에서도 set -e가 살아 있다: 문장 하나가 실패하면 그 자리에서 멈추고 0이 아닌 코드로 끝난다.
+setup
+check "네트워크 실패 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running" "$work/stub/network_create_fails"
+rm -f "$work/stub/network_exists"
+: > "$work/stub/calls"
+echo bbb > "$work/stub/current"
+check "네트워크 만들기 실패: 0이 아닌 종료 코드" "$(deploy bbb)" 1
+check "네트워크 만들기 실패: 받기, 기동, smoke를 부르지 않음" "$(calls)" "network-create portfolio-edge;"
+check "네트워크 만들기 실패: LAST_GOOD 유지" "$(last_good)" aaa
+check "네트워크 만들기 실패: 배포 완료라고 하지 않음" "$(contains "$(output)" "배포 완료")" no
+check "네트워크 만들기 실패: 작업 트리를 LAST_GOOD으로 되돌림" "$(cat "$work/stub/current")" aaa
+
+# 스냅샷 파일 이름 바꾸기(mv)가 실패하면 .dump 없이 배포를 진행하지 않는다. 스냅샷 디렉터리를 쓸 수 없게 만들어 흉내 낸다.
+setup
+check "mv 실패 준비: 첫 배포" "$(deploy aaa)" 0
+touch "$work/stub/db_running"
+mkdir -p "$work/state/snapshots"
+# 이전 스냅샷이 하나 있어야 마지막 ls가 성공해, mv 실패가 뒤 문장의 실패에 가려지지 않는다.
+touch "$work/state/snapshots/20260101T000000Z-before-old.dump"
+cat > "$work/bin/mv" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+chmod +x "$work/bin/mv"
+: > "$work/stub/calls"
+check "스냅샷 이름 바꾸기 실패: 0이 아닌 종료 코드" "$(deploy bbb)" 1
+check "스냅샷 이름 바꾸기 실패: 받기, 기동, smoke를 부르지 않음" "$(calls)" ""
+check "스냅샷 이름 바꾸기 실패: LAST_GOOD 유지" "$(last_good)" aaa
+rm -f "$work/bin/mv"
+
+# LAST_GOOD을 쓰지 못하면 배포 완료가 아니다. LAST_GOOD 자리를 디렉터리로 만들어 쓰기 실패를 흉내 낸다.
+setup
+mkdir "$work/state/LAST_GOOD"
+check "LAST_GOOD 쓰기 실패: 0이 아닌 종료 코드" "$(deploy aaa)" 1
+check "LAST_GOOD 쓰기 실패: 배포 완료라고 하지 않음" "$(contains "$(output)" "배포 완료")" no
 
 # 실패한 커밋이 LAST_GOOD과 같을 때와 LAST_GOOD이 없을 때의 문구를 나눈다.
 setup

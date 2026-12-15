@@ -10,9 +10,22 @@
 set -euo pipefail
 
 # 스크립트 전체를 함수로 감싼다. 실행 중에 git checkout이 이 파일을 바꿔도 이미 읽은 내용으로 끝까지 간다.
-# 워크플로가 잠금보다 먼저 새 커밋을 checkout해 두므로, release 전에 실패하면 작업 트리를 LAST_GOOD으로 되돌린다.
+# run_deploy와 그 안의 함수는 평범하게 부른다(|| 나 if 조건 안에서 부르지 않는다). 그래야 set -e가 살아 있어 문장 하나가 실패하면 그 자리에서 멈춘다.
+# 워크플로가 잠금보다 먼저 새 커밋을 checkout해 두므로, release 전에 실패하면 EXIT 트랩이 작업 트리를 LAST_GOOD으로 되돌린다.
 # 되돌리지 않으면 컨테이너는 LAST_GOOD 이미지인데 정기 백업, 정리, 점검이 새 커밋의 스크립트와 compose 파일을 쓰게 된다.
 released=0
+rollback_sha=""
+
+# EXIT 트랩: 종료 코드가 0이 아니고 release 전이고 LAST_GOOD이 있으면 작업 트리를 되돌린다. 원래 종료 코드를 그대로 지키고 되돌리기 실패는 경고만 한다.
+restore_worktree() {
+  local code=$?
+  if [ "$code" -ne 0 ] && [ "$released" -eq 0 ] && [ -n "$rollback_sha" ]; then
+    echo "배포를 시작하지 못했다. 작업 트리를 LAST_GOOD($rollback_sha)으로 되돌린다." >&2
+    git checkout --quiet --detach "$rollback_sha" ||
+      echo "경고: 작업 트리를 되돌리지 못했다. 서버의 저장소가 배포하지 않은 커밋일 수 있다. 직접 확인이 필요하다." >&2
+  fi
+  exit "$code"
+}
 
 main() {
   local sha=${1:?사용법: deploy/deploy.sh <커밋 SHA>}
@@ -25,15 +38,10 @@ main() {
   local state last_good=""
   state=$(state_dir)
   if [ -f "$state/LAST_GOOD" ]; then last_good=$(cat "$state/LAST_GOOD"); fi
+  rollback_sha=$last_good
+  trap restore_worktree EXIT
 
-  local code=0
-  run_deploy "$sha" "$state" "$last_good" || code=$?
-  if [ "$code" -ne 0 ] && [ "$released" -eq 0 ] && [ -n "$last_good" ]; then
-    echo "배포를 시작하지 못했다. 작업 트리를 LAST_GOOD($last_good)으로 되돌린다." >&2
-    git checkout --quiet --detach "$last_good" ||
-      echo "경고: 작업 트리를 되돌리지 못했다. 서버의 저장소가 배포하지 않은 커밋($sha)에 있다. 직접 확인이 필요하다." >&2
-  fi
-  return "$code"
+  run_deploy "$sha" "$state" "$last_good"
 }
 
 run_deploy() {
@@ -65,7 +73,7 @@ run_deploy() {
     return 1
   fi
 
-  snapshot "$sha" "$state" "$keep" "$last_good" || return 1
+  snapshot "$sha" "$state" "$keep" "$last_good"
   ensure_edge_network
 
   released=1
