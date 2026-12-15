@@ -7,6 +7,9 @@
 //
 // 정당한 순서인 이유: 0ms 타이머와 setImmediate 사이에는 실행 순서 보장이 없다. 평소에 effect가 먼저 도는 것은 우연한
 // 시간 차이일 뿐이어서, 이 순서에서 깨지는 시험은 부하 없는 실행에서도 가끔 깨진다.
+//
+// 한계: vi.useFakeTimers로 setTimeout까지 가짜로 바꾼 시험에서는 이 지연이 걸리지 않는다(가짜 타이머가 전역 setTimeout을
+// 바꿔 놓는 동안에는 아래 래퍼를 거치지 않는다). 그런 시험은 이 실행으로 확인되지 않는다.
 const realSetTimeout = globalThis.setTimeout;
 
 function burn(ms: number) {

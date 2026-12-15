@@ -25,7 +25,8 @@ function LateFocus() {
 
 describe("the stall run", () => {
   it("lets findBy return before the effect moves the focus, and waitFor on the condition sees the focus", async () => {
-    const runs = 20;
+    // 이 순서는 시간에 기대지 않는다(commit 뒤 스케줄러는 항상 양보하고, 3ms를 태운 0ms 타이머는 다음 순환에서 먼저 돈다). 반복을 늘려도 더 강해지지 않아 5번으로 둔다.
+    const runs = 5;
     let focusedRightAfterFind = 0;
     for (let run = 0; run < runs; run += 1) {
       const view = render(<LateFocus />);
