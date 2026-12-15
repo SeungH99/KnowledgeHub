@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# 시험용 가짜 aws 명령. 실제 AWS에 요청하지 않는다. S3를 FAKE_S3_DIR 아래 폴더로 흉내 낸다.
+#   FAKE_S3_DIR   버킷 폴더들이 들어 있는 곳(s3://버킷/키 -> $FAKE_S3_DIR/버킷/키)
+#   FAKE_AWS_LOG  호출을 한 줄씩 적는 파일(없으면 적지 않는다)
+#   FAKE_AWS_FAIL 공백으로 구분한 실패 조건. up:<부분 문자열>이면 그 키로의 업로드가, down:<부분 문자열>이면 그 키의 내려받기가, ls면 목록이 실패한다.
+# 지원하는 명령: aws s3 cp <원본> <대상>, aws s3 ls s3://버킷/접두사/
+# 그 밖의 명령(특히 rm, sync, delete)은 실패로 끝나고 "unsupported"를 기록한다. KH 스크립트는 S3 객체를 지우지 않아야 한다.
+set -u
+log() { [ -z "${FAKE_AWS_LOG:-}" ] || echo "$*" >> "$FAKE_AWS_LOG"; }
+fails() {
+  local entry
+  for entry in ${FAKE_AWS_FAIL:-}; do
+    case "$entry" in "$1"*) [[ "$2" == *"${entry#"$1"}"* ]] && return 0 ;; esac
+  done
+  return 1
+}
+path_of() { echo "$FAKE_S3_DIR/${1#s3://}"; }
+
+log "aws $* region=${AWS_DEFAULT_REGION:-unset}"
+# --로 시작하는 옵션은 무시한다(--only-show-errors 등).
+args=()
+for arg in "$@"; do case "$arg" in --*) ;; *) args+=("$arg") ;; esac; done
+set -- "${args[@]}"
+if [ "${1:-}" = s3 ] && [ "${2:-}" = cp ]; then
+  src=$3 dst=$4
+  case "$dst" in
+    s3://*)
+      if fails "up:" "$dst"; then echo "upload failed: $dst" >&2; exit 1; fi
+      mkdir -p "$(dirname "$(path_of "$dst")")"
+      cp "$src" "$(path_of "$dst")" ;;
+    *)
+      if fails "down:" "$src"; then echo "download failed: $src" >&2; exit 1; fi
+      [ -f "$(path_of "$src")" ] || { echo "download failed: not found $src" >&2; exit 1; }
+      cp "$(path_of "$src")" "$dst" ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = s3 ] && [ "${2:-}" = ls ]; then
+  if fails "ls" "ls"; then echo "list failed" >&2; exit 1; fi
+  dir=$(path_of "$3")
+  [ -d "$dir" ] || exit 0
+  for file in "$dir"*; do
+    [ -f "$file" ] || continue
+    stamp=${FAKE_AWS_LS_TIME:-$(date -u -r "$file" '+%Y-%m-%d %H:%M:%S')}
+    printf '%s %10d %s\n' "$stamp" "$(wc -c < "$file")" "$(basename "$file")"
+  done
+  exit 0
+fi
+log "unsupported"
+echo "fake aws: unsupported command: $*" >&2
+exit 2
