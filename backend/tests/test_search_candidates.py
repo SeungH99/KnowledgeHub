@@ -199,6 +199,27 @@ def test_a_blank_query_returns_nothing_and_never_calls_the_embedder(org, reader)
         assert chunk_ids(found(org, reader, blank, embedder=Boom())) == []
 
 
+def test_a_query_of_only_stop_words_still_runs_the_vector_leg_and_skips_the_keyword_leg(org, reader):
+    _, _, _, chunks = make_indexed_document(org, text="전혀 다른 본문")
+    ChunkEmbedding.objects.filter(chunk=chunks[0]).update(embedding=FakeEmbedder().embed_query("어떻게 되나요?"))
+
+    result = found(org, reader, "어떻게 되나요?")
+
+    assert hybrid.keywords("어떻게 되나요?") == []
+    assert chunk_ids(result) == [chunks[0].id]
+    assert (result.candidates[0].keyword_rank, result.candidates[0].vector_rank) == (None, 1)
+    assert result.keyword_hits == 0 and result.top_similarity == pytest.approx(1.0)
+
+
+def test_particle_stripped_keywords_find_chunks_that_carry_another_particle(org, reader):
+    _, _, _, chunks = make_indexed_document(org, text="회의실은 그룹웨어에서 예약한다.")
+    make_indexed_document(org, text="출장비 정산 안내")
+
+    result = found(org, reader, "회의실을 예약해 놓으면?", embedder=NoVectors())
+
+    assert chunk_ids(result) == [chunks[0].id]
+
+
 def test_an_embedding_failure_is_a_503_search_unavailable(org, reader):
     make_indexed_document(org)
 
