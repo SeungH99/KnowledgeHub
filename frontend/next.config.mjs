@@ -12,6 +12,21 @@ const nextConfig = {
   skipTrailingSlashRedirect: true,
   // rewrites가 넘기는 요청 본문은 기본 10MB까지만 읽는다(넘으면 뒤가 잘려 올리기가 끝나지 않는다). 가장 큰 형식 상한이 25 MiB(PDF, PPTX, CSV)이므로 multipart 여유를 더해 30mb로 올린다.
   experimental: { proxyClientMaxBodySize: "30mb" },
+  // 화면 응답(페이지와 정적 파일)의 보안 헤더. /api/v1/은 Django가 같은 헤더를 이미 붙이므로 뺀다(rewrites로 넘긴 응답에 두 번 붙지 않게).
+  // KH 화면의 iframe은 srcdoc뿐이라(html-viewer, preview-frame) X-Frame-Options: DENY의 영향을 받지 않는다.
+  // Strict-Transport-Security는 화면 응답에서 앞단(게이트웨이)이 붙이고, Content-Security-Policy는 아직 없다.
+  async headers() {
+    return [
+      {
+        source: "/((?!api/v1/).*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       { source: "/api/v1/:path*/", destination: `${backend}/api/v1/:path*/` },
