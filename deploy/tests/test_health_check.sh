@@ -112,11 +112,35 @@ check "KH_BACKUP_MAX_AGE_HOURS=12면 25시간 전은 실패" "$(check_health FAK
 rm "$work/s3/$bucket/kh/originals/"*
 check "원본 묶음 접두가 비어 있으면 실패(DB 덤프만 있어도)" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
 check "원본 묶음 접두 문제: kh/originals를 알림" "$(contains "$(output)" "kh/originals")" yes
+check "원본 묶음 접두가 비어 있음: 백업이 하나도 없다고 알림" "$(contains "$(output)" "백업이 하나도 없다")" yes
+check "원본 묶음 접두가 비어 있음: 목록 조회 오류로 보고하지 않음" "$(contains "$(output)" "읽지 못했다")" no
+check "원본 묶음 접두가 비어 있음: kh/db는 통과로 보고" "$(contains "$(output)" "점검 통과: 백업 kh/db")" yes
 setup
 rm "$work/s3/$bucket/kh/db/"*
 check "DB 덤프 접두가 비어 있으면 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "DB 덤프 접두가 비어 있음: kh/db를 알림" "$(contains "$(output)" "kh/db")" yes
+check "DB 덤프 접두가 비어 있음: 백업이 하나도 없다고 알림" "$(contains "$(output)" "백업이 하나도 없다")" yes
+check "DB 덤프 접두가 비어 있음: 목록 조회 오류로 보고하지 않음" "$(contains "$(output)" "읽지 못했다")" no
+check "DB 덤프 접두가 비어 있음: kh/originals는 통과로 보고" "$(contains "$(output)" "점검 통과: 백업 kh/originals")" yes
+setup
+rm -rf "$work/s3/$bucket/kh"
+check "버킷 폴더가 아예 없음: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "버킷 폴더가 아예 없음: kh/db가 하나도 없다고 알림" "$(contains "$(output)" "백업이 하나도 없다(s3://버킷/kh/db/)")" yes
+check "버킷 폴더가 아예 없음: kh/originals가 하나도 없다고 알림" "$(contains "$(output)" "백업이 하나도 없다(s3://버킷/kh/originals/)")" yes
+check "버킷 폴더가 아예 없음: 목록 조회 오류로 보고하지 않음" "$(contains "$(output)" "읽지 못했다")" no
 setup
 check "S3 목록 조회 실패: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls)" 1
+check "S3 목록 조회 실패: 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다")" yes
+check "S3 목록 조회 실패: aws 종료 코드를 알림" "$(contains "$(output)" "aws 종료 코드 254")" yes
+check "S3 목록 조회 실패: aws 오류 글의 버킷 이름은 <bucket>" "$(contains "$(output)" "<bucket>")" yes
+check "S3 목록 조회 실패: 진짜 버킷 이름이 출력에 없음" "$(contains "$(output)" "$bucket")" no
+check "S3 목록 조회 실패: 백업이 없다고 잘못 알리지 않음" "$(contains "$(output)" "하나도 없다")" no
+# 가짜 aws가 실제 aws s3 ls처럼 빈 접두에서 1로 끝난다(실제 CLI는 첫 쪽에 결과가 없으면 1로 끝난다. awscli/customizations/s3/subcommands.py의 ListCommand).
+setup
+rm "$work/s3/$bucket/kh/db/"*
+fake_ls_code=0
+FAKE_S3_DIR="$work/s3" "$work/bin/aws" s3 ls "s3://$bucket/kh/db/" > /dev/null 2>&1 || fake_ls_code=$?
+check "가짜 aws: 빈 접두의 s3 ls는 1로 끝남" "$fake_ls_code" 1
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
 check "버킷 이름이 없으면 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
