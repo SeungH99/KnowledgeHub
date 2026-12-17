@@ -2,7 +2,7 @@
 # 백업 한 짝(DB 덤프와 원본 문서 묶음)을 받아 임시 DB와 임시 폴더에 복원하고 확인한 뒤 모두 지운다. 복원 연습용이다. 운영 DB와 운영 볼륨을 덮어쓰지 않는다.
 #   deploy/restore.sh <날짜|latest>         날짜는 YYYY-MM-DD 또는 YYYYMMDD. latest는 두 객체가 다 있는 가장 최근 짝.
 # 하는 일:
-#   1. s3://<버킷>/kh/db/ 와 kh/originals/ 에서 같은 날짜 표시(STAMP)를 가진 짝을 고른다. 한쪽만 있는 날짜는 쓰지 않는다.
+#   1. s3://<버킷>/kh/db/ 와 kh/originals/ 에서 같은 날짜 표시(STAMP)를 가진 짝을 고른다. 한쪽만 있는 날짜는 쓰지 않는다. 목록을 읽지 못하면(aws 실패) "백업 목록을 읽지 못했다(..., aws 종료 코드 N)"로 끝나고, 목록이 비었거나 짝이 없으면 "복원할 짝이 없다"로 끝난다.
 #   2. 둘을 내려받는다(S3 객체는 지우지 않는다).
 #   3. DB 컨테이너에 임시 DB(kh_restore_<STAMP>)를 만들어 pg_restore하고 확인한다: 확장 3개(vector, pg_bigm, ltree), 주요 테이블 행 수, 조직 행 있음.
 #   4. 원본 묶음을 작업 폴더에 풀어 파일 수를 세고 DB의 문서 버전이 가리키는 파일이 모두 있는지 확인한다.
@@ -41,10 +41,15 @@ main() {
   use_last_good || return 1
 
   # 1. 짝 고르기. 이름 끝의 STAMP가 같고 두 접두에 모두 있는 것 중 가장 최근.
-  local db_names originals_names stamp="" candidate pattern='[0-9]{8}'
+  local db_listing originals_listing db_names originals_names stamp="" candidate pattern='[0-9]{8}' code=0
   [ -z "$day" ] || pattern=$day
-  db_names=$(TZ=UTC aws_masked s3 ls "s3://$bucket/kh/db/" | awk '{print $NF}' | grep -E "^knowledgehub-db-${pattern}T[0-9]{6}Z\.dump$" | sort -r || true)
-  originals_names=$(TZ=UTC aws_masked s3 ls "s3://$bucket/kh/originals/" | awk '{print $NF}' || true)
+  # s3_list(lib.sh)는 접두가 비면 0과 빈 출력이고, aws가 실패하면 그 종료 코드를 돌려준다. 실패를 "복원할 짝이 없다"로 덮지 않는다.
+  db_listing=$(s3_list "s3://$bucket/kh/db/") || code=$?
+  if [ "$code" -ne 0 ]; then echo "백업 목록을 읽지 못했다(s3://버킷/kh/db/, aws 종료 코드 $code)." >&2; return 1; fi
+  originals_listing=$(s3_list "s3://$bucket/kh/originals/") || code=$?
+  if [ "$code" -ne 0 ]; then echo "백업 목록을 읽지 못했다(s3://버킷/kh/originals/, aws 종료 코드 $code)." >&2; return 1; fi
+  db_names=$(printf '%s\n' "$db_listing" | awk '{print $NF}' | grep -E "^knowledgehub-db-${pattern}T[0-9]{6}Z\.dump$" | sort -r || true)
+  originals_names=$(printf '%s\n' "$originals_listing" | awk '{print $NF}')
   for candidate in $db_names; do
     candidate=${candidate#knowledgehub-db-}
     candidate=${candidate%.dump}

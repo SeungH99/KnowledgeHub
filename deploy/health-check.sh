@@ -5,7 +5,7 @@
 #   1. 디스크 사용률이 문턱(KH_DISK_WARN_PERCENT, 기본 80) 미만이다. 대상 경로는 KH_DISK_PATH(기본 /). DB와 원본 문서가 같은 디스크다.
 #   2. 최근 KH_OOM_WINDOW_HOURS(기본 26)시간 안에 커널 OOM 기록이 없다. 스왑과 mem_limit이 없어 OOM killer가 ERP 프로세스를 고를 수 있다(시스템 아키텍처 8.2).
 #   3. KH 컨테이너 db, backend, worker, frontend가 실행 중이고 healthy다.
-#   4. S3의 kh/db/ 와 kh/originals/ 각각 가장 최근 객체가 KH_BACKUP_MAX_AGE_HOURS(기본 26)시간 안이다(매일 1회 백업이므로 하루에 지연 여유 2시간). 접두에 객체가 없으면 "백업이 하나도 없다", aws가 실패하면 "백업 목록을 읽지 못했다"(aws 종료 코드와 오류 글이 함께 나온다)로 구분해 보고한다.
+#   4. S3의 kh/db/ 와 kh/originals/ 각각 가장 최근 객체가 KH_BACKUP_MAX_AGE_HOURS(기본 26)시간 안이다(매일 1회 백업이므로 하루에 지연 여유 2시간). 접두에 객체가 없으면 "백업이 하나도 없다", aws가 실패하면 "백업 목록을 읽지 못했다"(aws 종료 코드와 오류 글이 함께 나온다. 종료 코드 73은 임시 파일을 만들지 못해 aws를 실행하지 못한 경우다)로 구분해 보고한다.
 # 설정: KH_BACKUP_BUCKET(필수), KH_AWS_REGION(기본 ap-southeast-2), KH_STATE_DIR.
 set -uo pipefail
 
@@ -104,13 +104,9 @@ check_backups() {
   now=$(date -u +%s)
   for prefix in kh/db kh/originals; do
     local listing code=0
-    # aws_masked는 오류 글의 버킷 이름을 <bucket>으로 바꿔 내보낸다(서버 출력은 공개 Actions 로그에 남는다).
-    listing=$(
-      export TZ=UTC
-      aws_masked s3 ls "s3://$bucket/$prefix/"
-    ) || code=$?
-    # aws s3 ls는 첫 쪽에 결과가 없으면(접두가 비었거나 없으면) 오류 없이 1로 끝난다(awscli의 ListCommand). 그래서 1은 "객체 없음"으로 읽는다. 권한 오류나 이름 오류 같은 실패는 1이 아닌 코드(v2는 252~255, v1은 255)다.
-    if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+    # s3_list는 lib.sh의 함수다. 접두가 비면 0과 빈 출력, 실패하면 aws의 종료 코드다. 오류 글의 버킷 이름과 호출 주체 ARN은 aws_masked가 가린다(서버 출력은 공개 Actions 로그에 남는다).
+    listing=$(s3_list "s3://$bucket/$prefix/") || code=$?
+    if [ "$code" -ne 0 ]; then
       problem "백업 목록을 읽지 못했다(s3://버킷/$prefix/, aws 종료 코드 $code)."
       continue
     fi

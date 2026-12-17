@@ -52,6 +52,16 @@ aws_masked() {
   return "$code"
 }
 
+# s3://버킷/접두/ 아래의 목록을 표준 출력으로 낸다(aws s3 ls와 같은 줄 형식, TZ=UTC). 인수는 주소 하나다.
+# aws s3 ls는 첫 쪽에 결과가 없으면(접두가 비었거나 없으면) 오류 글 없이 1로 끝난다(awscli/customizations/s3/subcommands.py의 ListCommand: 첫 쪽이 비면 1을 돌려준다). 그래서 1은 "결과 없음"으로 읽어 0으로 끝내고 출력은 비운다.
+# 권한 오류나 이름 오류 같은 실패는 1이 아닌 코드(v2는 252~255, v1은 255)다. 그 밖의 0이 아닌 코드는 그대로 돌려준다(aws_masked의 73 포함).
+s3_list() {
+  local code=0
+  TZ=UTC aws_masked s3 ls "$1" || code=$?
+  if [ "$code" -eq 1 ]; then return 0; fi
+  return "$code"
+}
+
 # 한 커밋의 이미지 태그를 정한다. compose.prod.yaml이 KH_TAG(커밋 SHA)와 KH_DB_TAG(그 커밋의 db/ 디렉터리 트리 해시)를 요구한다.
 use_release() {
   local sha=$1
