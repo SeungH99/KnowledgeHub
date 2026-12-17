@@ -205,6 +205,14 @@ check "쉼표가 든 세션 이름: 가린 꼴이 남음" "$(contains "$(output)
 setup
 check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=request ${fake_account} failed" > /dev/null
 check "ARN이 아닌 12자리 숫자: 그대로 남음" "$(contains "$(output)" "request ${fake_account} failed")" yes
+# 세 꼴 밖의 ARN도 계정 ID 자리만 가리고 리소스 부분은 남긴다. 계정 ID 자리가 빈 ARN(S3)은 그대로 남는다.
+setup
+check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=key arn:aws:kms:ap-southeast-2:${fake_account}:key/kh-fake-key-id root arn:aws:iam::${fake_account}:root fed arn:aws:sts::${fake_account}:federated-user/kh-fake-fed-user s3 arn:aws:s3:::kh-other-fake-bucket end" > /dev/null
+check "그 밖의 ARN: 출력에 계정 ID가 없음" "$(contains "$(output)" "$fake_account")" no
+check "KMS 키 ARN: 리전과 리소스 종류가 남고 계정 ID만 가려짐" "$(contains "$(output)" "arn:aws:kms:ap-southeast-2:<account>:key/kh-fake-key-id")" yes
+check "iam root ARN: 계정 ID만 가려짐" "$(contains "$(output)" "arn:aws:iam::<account>:root")" yes
+check "sts federated-user ARN: 계정 ID만 가려짐" "$(contains "$(output)" "arn:aws:sts::<account>:federated-user/kh-fake-fed-user")" yes
+check "계정 ID 자리가 빈 ARN(S3): 그대로 남음" "$(contains "$(output)" "arn:aws:s3:::kh-other-fake-bucket end")" yes
 
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"

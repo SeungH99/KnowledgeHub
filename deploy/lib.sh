@@ -28,7 +28,8 @@ edge_network() {
 # aws를 실행하되 오류 출력(stderr)에서 공개 로그에 남기면 안 되는 값을 가려 내보낸다. 서버 출력은 공개 저장소의 Actions 로그에 그대로 남는다.
 # 가리는 것: 버킷 이름은 <bucket>으로(정규식이 아니라 글자 그대로 바꾼다. 이름에 .이 올 수 있다), 호출 주체 ARN의 계정 ID, 역할 이름, 사용자 이름, 세션 이름은 <account>, <role>, <user>, <session>으로.
 #   arn:<파티션>:sts::<12자리>:assumed-role/<역할>/<세션>, arn:<파티션>:iam::<12자리>:role/<경로와 이름>, arn:<파티션>:iam::<12자리>:user/<경로와 이름>
-# ARN은 공백이나 따옴표(" ')에서 끝난다. 이름에 쉼표가 올 수 있어 쉼표에서 끊지 않는다. 파티션(aws, aws-cn, aws-us-gov)은 그대로 둔다. ARN이 아닌 12자리 숫자는 건드리지 않는다.
+# ARN은 공백이나 따옴표(" ')에서 끝난다. 이름에 쉼표가 올 수 있어 쉼표에서 끊지 않는다. 그래서 ARN 바로 뒤에 붙은 문장부호(. ) , ;)는 이름의 일부로 보고 함께 가려진다. 파티션(aws, aws-cn, aws-us-gov)은 그대로 둔다. ARN이 아닌 12자리 숫자는 건드리지 않는다.
+# 그 밖의 ARN(KMS 키, iam root, sts federated-user 등)은 계정 ID 자리의 12자리만 <account>로 가리고 리소스 부분은 남긴다. 계정 ID 자리가 빈 ARN(arn:aws:s3:::이름)은 건드리지 않는다.
 # aws의 종료 코드와 표준 출력은 그대로 지킨다. aws 오류 글에는 s3://<버킷>/<키>와 호출 주체 ARN이 들어 있어서 aws를 직접 부르지 않고 이 함수로 부른다.
 # 임시 파일을 만들지 못하면 aws를 실행하지 않고 73으로 끝난다. 73은 0(성공), 1(aws s3 ls의 객체 없음), aws가 쓰는 코드(2, 130, 252~255)와 겹치지 않는다(sysexits의 EX_CANTCREAT).
 aws_masked() {
@@ -47,7 +48,8 @@ aws_masked() {
   } | sed -E \
     -e "s#(arn:[A-Za-z0-9-]+:sts::)[0-9]{12}(:assumed-role/)[^[:space:]\"'/]+/[^[:space:]\"']+#\1<account>\2<role>/<session>#g" \
     -e "s#(arn:[A-Za-z0-9-]+:iam::)[0-9]{12}(:role/)[^[:space:]\"']+#\1<account>\2<role>#g" \
-    -e "s#(arn:[A-Za-z0-9-]+:iam::)[0-9]{12}(:user/)[^[:space:]\"']+#\1<account>\2<user>#g" >&2
+    -e "s#(arn:[A-Za-z0-9-]+:iam::)[0-9]{12}(:user/)[^[:space:]\"']+#\1<account>\2<user>#g" \
+    -e "s#(arn:[A-Za-z0-9-]+:[A-Za-z0-9-]+:[A-Za-z0-9-]*:)[0-9]{12}:#\1<account>:#g" >&2
   rm -f "$errfile"
   return "$code"
 }

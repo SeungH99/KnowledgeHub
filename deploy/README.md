@@ -169,7 +169,7 @@ DB가 올라온 것을 확인(`docker compose ps db`)한 뒤 Deploy 워크플로
 - 자격 증명은 인스턴스 역할이 줍니다(키를 파일에 두지 않습니다). 역할은 ERP 스택 몫이고, 버킷 이름은 ERP 스택 출력 `BackupBucketName`입니다. 역할의 쓰기(`s3:PutObject`)와 읽기(`s3:GetObject`)는 버킷 전체(`<버킷 ARN>/*`)에 걸려 있고 목록(`s3:ListBucket`)은 버킷에 걸려 있으며, 삭제 권한은 없습니다. 권한이 `kh/` 접두로 좁혀져 있지 않아 같은 버킷의 다른 접두(ERP의 백업)도 이 역할로 읽고 쓸 수 있습니다. KH 스크립트는 `kh/` 접두만 씁니다. 버킷의 버전 관리가 꺼져 있어 같은 키를 덮어쓰면 이전 객체를 되돌릴 수 없습니다. KH의 키에는 초 단위 날짜 표시(`STAMP`)가 들어 있어 보통의 실행은 덮어쓰지 않습니다(`KH_BACKUP_STAMP`로 같은 값을 주면 덮어씁니다).
 - `backup.sh`는 매 실행마다 원본 문서 볼륨 전체를 한 묶음으로 올리므로(증분이 아닙니다) 가장 최근 7일의 짝은 언제나 그 자체로 온전합니다. 이전 묶음에 기대는 복원 순서가 없습니다.
 - 실패하면 0이 아닌 코드로 끝납니다. 올리기 전에 덤프가 비었는지와 tar가 읽히는지를 확인합니다.
-- 서버 출력은 공개 저장소의 Actions 로그에 남습니다. `aws`의 오류 글에 든 버킷 이름은 `lib.sh`의 `aws_masked`가 `<bucket>`으로 바꿔 내보내고(종료 코드는 그대로), 호출 주체 ARN(`assumed-role`, `role`, `user` 꼴)의 계정 ID, 역할(사용자) 이름, 세션 이름도 `<account>`, `<role>`, `<user>`, `<session>`으로 가립니다. 정상 경로에는 버킷 이름을 찍지 않습니다. 계정 ID는 러너의 `configure-aws-credentials`가 `mask-aws-account-id`로 로그에서 가립니다.
+- 서버 출력은 공개 저장소의 Actions 로그에 남습니다. `aws`의 오류 글에 든 버킷 이름은 `lib.sh`의 `aws_masked`가 `<bucket>`으로 바꿔 내보내고(종료 코드는 그대로), 호출 주체 ARN(`assumed-role`, `role`, `user` 꼴)의 계정 ID, 역할(사용자) 이름, 세션 이름도 `<account>`, `<role>`, `<user>`, `<session>`으로 가립니다(그 밖의 ARN은 계정 ID만 `<account>`로 가리고 리소스 부분은 남깁니다). 정상 경로에는 버킷 이름을 찍지 않습니다. 계정 ID는 러너의 `configure-aws-credentials`가 `mask-aws-account-id`로 로그에서 가립니다.
 - `health-check.sh`는 `kh/db/`와 `kh/originals/`를 따로 보고, 객체가 없으면 "백업이 하나도 없다"(Backup을 먼저 실행), `aws`가 실패하면 "백업 목록을 읽지 못했다"(`aws`의 오류 글이 바로 위에 나오고, 종료 코드는 그 문제 줄 안에 있습니다)로 보고합니다. 자세한 뜻은 아래 "정기 워크플로"에 있습니다.
 
 ### 복원 연습
