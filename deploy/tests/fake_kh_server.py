@@ -14,6 +14,10 @@
   file_404      원본 파일을 열 수 없다(404)
   no_seed       시드 질문이 없다
   dup_keys      한 줄 JSON에 같은 키가 둘 이상 있다(조직 2개, 시드 질문 2개). 첫 값을 써야 한다
+  seeds=<N>     시드 질문이 N개다(질문 글은 "시드 질문 글 <순번>"이고 첫 질문은 기본 글이다)
+  seq=<결과>+<결과>...  질문 순서별 질의 결과다. 결과는 <status>/<reason> 꼴이고 answered는 reason이 ok다.
+                answered_nocite는 인용이 빈 answered다. 순서가 모자라면 마지막 결과를 되풀이한다.
+                예: seeds=3,seq=evidence_only/CITATION_CHECK_FAILED+answered
 모든 값은 가짜다. 요청 기록은 포트 파일 옆의 <포트 파일>.log에 한 줄씩 남긴다.
 """
 
@@ -25,6 +29,44 @@ PORT_FILE = sys.argv[1]
 MODES = set(sys.argv[2].split(","))
 PASSWORD = "fake-demo-password"
 ORG = "org-fake-1"
+FIRST_QUESTION = "발주 승인은 누가 하나요?"
+
+
+def mode_value(prefix):
+    for mode in MODES:
+        if mode.startswith(prefix + "="):
+            return mode.split("=", 1)[1]
+    return None
+
+
+def seed_texts():
+    if "no_seed" in MODES:
+        return []
+    count = int(mode_value("seeds") or 1)
+    texts = [FIRST_QUESTION] + [f"시드 질문 글 {number}" for number in range(2, count + 1)]
+    if "dup_keys" in MODES:
+        texts.append("둘째 질문은 쓰지 않는다")
+    return texts
+
+
+def result_for(question):
+    """질문 글에 해당하는 순번의 결과(status, reason, 인용 유무)를 돌려준다. seq가 없으면 방식 이름으로 정한다."""
+    sequence = mode_value("seq")
+    if sequence:
+        items = sequence.split("+")
+        texts = seed_texts()
+        index = texts.index(question) if question in texts else 0
+        item = items[min(index, len(items) - 1)]
+        if item == "answered_nocite":
+            return "answered", "ok", False
+        status, _, reason = item.partition("/")
+        return status, reason or ("ok" if status == "answered" else "fake"), status == "answered"
+    status = "answered"
+    if "evidence_only" in MODES:
+        status = "evidence_only"
+    if "withheld" in MODES:
+        status = "withheld"
+    return status, "fake", "no_citation" not in MODES
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,9 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.logged_in():
             return self.send(401, {"code": "AUTH_REQUIRED"})
         if path == f"/api/v1/organizations/{ORG}/seed-questions/":
-            results = [] if "no_seed" in MODES else [{"id": "seed-1", "text": "발주 승인은 누가 하나요?"}]
-            if "dup_keys" in MODES:
-                results.append({"id": "seed-2", "text": "둘째 질문은 쓰지 않는다"})
+            results = [{"id": f"seed-{number}", "text": text} for number, text in enumerate(seed_texts(), start=1)]
             return self.send(200, {"results": results})
         if path == f"/api/v1/organizations/{ORG}/chunks/chunk-1/":
             if "chunk_404" in MODES:
@@ -126,13 +166,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.logged_in() or self.headers.get("X-CSRFToken") != "fake-csrf":
                 return self.send(403, {"code": "CSRF_FAILED"})
             self.record(f"QUESTION {data.get('question', '')}")
-            status = "answered"
-            if "evidence_only" in MODES:
-                status = "evidence_only"
-            if "withheld" in MODES:
-                status = "withheld"
-            citations = [] if "no_citation" in MODES else [{"id": "cit-1", "chunk_id": "chunk-1", "location_label": "1쪽"}]
-            result = {"status": status, "reason": "fake", "answer": "가짜 답변", "citations": citations, "evidence": []}
+            status, reason, cited = result_for(data.get("question", ""))
+            citations = [{"id": "cit-1", "chunk_id": "chunk-1", "location_label": "1쪽"}] if cited else []
+            result = {"status": status, "reason": reason, "answer": "가짜 답변", "citations": citations, "evidence": []}
             events = [("turn", {"turn_id": "t1"}), ("stage", {"stage": "search"}), ("stage", {"stage": "verify"}), ("stage", {"stage": "answer"}), ("result", result)]
             text = "".join(f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n" for name, payload in events)
             return self.send(200, text, "text/event-stream; charset=utf-8")

@@ -47,11 +47,13 @@ class DeployTimeoutTest(unittest.TestCase):
         wait = number(r"--wait-timeout (\d+)", deploy, "기동 대기")
         grace = number(r"stop_grace_period:\s*(\d+)s", compose, "정지 유예")
         curl_max = number(r"--max-time (\d+)\)", smoke, "curl 한 번의 최대 시간")
-        query = number(r"query_timeout=\$\{SMOKE_QUERY_TIMEOUT:-(\d+)\}", smoke, "질의 대기")
-        # smoke의 curl 호출 수: http 함수 호출과 ERP 확인의 curl 한 번. 호출을 더하면 이 시험이 실패해 값을 다시 세게 한다.
+        query = number(r"query_timeout=\$\{SMOKE_QUERY_TIMEOUT:-(\d+)\}", smoke, "질문 하나의 질의 대기")
+        questions = number(r"max_questions=\$\{SMOKE_MAX_QUESTIONS:-(\d+)\}", smoke, "시드 질문 최대 수")
+        # smoke의 curl 호출 수: http 함수 호출과 ERP 확인의 curl 한 번. 질의 curl은 시드 질문마다 한 번이라 따로 센다.
+        # 호출을 더하면 이 시험이 실패해 값을 다시 세게 한다.
         calls = len(re.findall(r'\bhttp (?:"|--)', smoke)) + 1
         self.assertEqual(calls, 10, "smoke.sh의 curl 호출 수가 바뀌었다. 최악 경로를 다시 센다")
-        smoke_worst = calls * curl_max + query
+        smoke_worst = calls * curl_max + questions * query
         pull = 120  # 이미지 받기. 코드에 제한이 없어 가정한 값이다.
         snapshot = 120  # 배포 전 DB 덤프. 코드에 제한이 없어 가정한 값이다.
         return lock + snapshot + 2 * (pull + grace + wait + smoke_worst)
