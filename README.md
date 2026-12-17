@@ -219,7 +219,7 @@ docker compose exec -T backend python manage.py seed_questions                  
 docker compose exec -T backend python manage.py smoke_query                           # 문서 하나를 올려 색인되면 질문하고 SSE를 result까지 읽는다
 ```
 
-`smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 배포 스모크(아키텍처 8.1 "시드 질의 1건")도 이 명령이고, 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 정리 명령은 `manage.py cleanup_daily`입니다(아래 "매일 정리", 질의 몫인 만료된 진행 중 표시와 고아 지출 예약은 그 첫째·넷째 단계). 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
+`smoke_query`는 기대한 `status`(기본 `answered`)와 인용 위치가 없으면 0이 아닌 코드로 끝납니다. 올린 스모크 문서는 ORG 공개라 방문자에게 보이고 검색을 오염시키므로 실행 전에 앞선 중단된 실행의 스모크 문서를 지우고, 끝나면(실패해도) 지웁니다(소프트 삭제). 이미 있는 코퍼스에 묻기만 하려면 `--skip-upload`(아무것도 올리거나 지우지 않음)입니다. 공급자 4xx 설정 오류는 `evidence_only`로 떨어져 여기서 잡힙니다. 서버 배포의 스모크는 이 명령이 아니라 `deploy/smoke.sh`입니다(아키텍처 8.1, 시드 질문을 차례로 물음). 정리 명령은 `manage.py cleanup_daily`입니다(아래 "매일 정리", 질의 몫인 만료된 진행 중 표시와 고아 지출 예약은 그 첫째·넷째 단계). 실제 키로 평가할 때는 `.env`에 `ANTHROPIC_API_KEY`를 넣고 `KH_GENERATION_BACKEND`를 비워 둡니다(이 이슈에서는 실제 API를 한 번도 부르지 않았습니다).
 
 시험(이 이슈에서 282개 더함, 모두 네트워크 없음): `tests/test_generation_fake.py`·`test_generation_anthropic.py`(httpx2 MockTransport로 SDK 전체 경로: 요청 모양, 429·시간 초과·4xx·5xx 분류, `stop_reason`, 인용 해석, `retry-after` 상한, 로그에 질문 없음)·`test_generation_backend.py`, `test_answers_models.py`(복합 FK, 부분 유일 제약), `test_answers_verify.py`(인용 대조), `test_answers_spend.py`(예약, 정산, 회수, 상한 동시성, 정산과 회수의 경합), `test_answers_inprogress.py`(429 순서, advisory lock 동시성), `test_answers_pipeline.py`·`test_answers_pipeline_followup.py`(결과 상태 표, 후속 질문, 철회된 저장 청크 응답 동일성, 응답 커밋 재판정, 폴더 범위 응답 동일), `test_query_api.py`(SSE 이벤트 순서, 스트림 전 problem+json, 끊김, 생성 중 삭제·철회, 상한 뒤 송신 0회, DB 연결 수 불변, 폴더 범위 응답 바이트 동일, 시연 방문), `test_query_stream.py`, `test_query_limits.py`(값 사이 관계, Dockerfile CMD), `test_smoke_query.py`(실제 HTTP 서버에 대한 스모크 명령), `test_conversation_turn_lifecycle.py`. 동시성·경합 시험은 코드를 잠시 망가뜨려(`DailySpend` 잠금 제거, 정산의 이중 해제, 시연 advisory lock 제거, 큐 상한, `retry-after` 훅 제거, 연결 반납 제거, 재판정 폐기 제거) 실패하는 것을 확인했습니다.
 
@@ -432,7 +432,7 @@ docker compose cp backend:/app/evaluation/results/. backend/evaluation/results/
 
 ### 배포
 
-서버 한 대(SmartFlow ERP와 같은 EC2)에 Docker Compose로 올립니다. `compose.yaml` 위에 `compose.prod.yaml`을 겹치면 GHCR 이미지(태그 필수), 호스트 포트 없음, 외부 Docker 네트워크 `portfolio-edge`(별칭 `kh-backend`, `kh-frontend`, DB와 워커는 붙이지 않음), 재시작 정책, 운영 값이 적용됩니다. 배포는 GitHub Actions의 Deploy 워크플로를 수동으로 실행해 시작합니다(main push로는 배포하지 않습니다). 이미지는 Actions가 빌드해 GHCR에 올리고 SSM Run Command가 서버에서 `deploy/deploy.sh`를 실행합니다. 배포 전 DB 스냅샷, smoke(실제 질의 1건이 `answered`), 실패 시 직전 이미지로 되돌리기, 매일 백업(DB 덤프와 원본 문서 묶음, S3, 7일), 매일 정리와 점검 워크플로, 복원 연습, 처음 한 번 하는 AWS와 서버 준비는 [deploy/README.md](deploy/README.md)에 있습니다. 호스트 이름, 인스턴스 ID, 역할 ARN, 버킷 이름은 저장소에 적지 않고 GitHub Secrets와 서버 `.env`에 둡니다.
+서버 한 대(SmartFlow ERP와 같은 EC2)에 Docker Compose로 올립니다. `compose.yaml` 위에 `compose.prod.yaml`을 겹치면 GHCR 이미지(태그 필수), 호스트 포트 없음, 외부 Docker 네트워크 `portfolio-edge`(별칭 `kh-backend`, `kh-frontend`, DB와 워커는 붙이지 않음), 재시작 정책, 운영 값이 적용됩니다. 배포는 GitHub Actions의 Deploy 워크플로를 수동으로 실행해 시작합니다(main push로는 배포하지 않습니다). 이미지는 Actions가 빌드해 GHCR에 올리고 SSM Run Command가 서버에서 `deploy/deploy.sh`를 실행합니다. 배포 전 DB 스냅샷, smoke(시드 질문을 차례로 물어 하나가 `answered`), 실패 시 직전 이미지로 되돌리기, 매일 백업(DB 덤프와 원본 문서 묶음, S3, 7일), 매일 정리와 점검 워크플로, 복원 연습, 처음 한 번 하는 AWS와 서버 준비는 [deploy/README.md](deploy/README.md)에 있습니다. 호스트 이름, 인스턴스 ID, 역할 ARN, 버킷 이름은 저장소에 적지 않고 GitHub Secrets와 서버 `.env`에 둡니다.
 
 ### 포트
 
@@ -484,7 +484,7 @@ bash deploy/tests/test_backup_restore_stack.sh  # 떠 있는 스택(seed_demo �
 | `test_compose_prod.sh` | 필수 변수 누락 시 config 실패, 호스트 포트·`mem_limit`·bind mount 없음, edge 네트워크는 backend와 frontend만, 별칭, 재시작 정책, 정지 유예 시간 |
 | `test_check_prod_image.py`, `check_prod_image.py` | 운영 이미지에 INSTALLED_APPS의 앱 COPY 누락이 없는지, 비루트, pytest·시험 코드 없음, 배포가 쓰는 관리 명령 |
 | `test_deploy.sh` | 잠금, 스냅샷, 순서, smoke 실패 시 되돌리기, 첫 배포 실패, 이미지 정리 |
-| `test_smoke.sh` | 가짜 서버로 성공과 실패 경로(KH가 아닌 응답, 로그인 실패, 근거만 있는 응답, 인용 404, 원본 404) |
+| `test_smoke.sh` | 가짜 서버로 성공과 실패 경로(KH가 아닌 응답, 로그인 실패, 근거만 있는 응답, 인용 404, 원본 404, 시드 질문을 차례로 묻는 경로와 사유별 안내) |
 | `test_backup.sh`, `test_restore.sh` | 날짜 표시가 같은 덤프와 묶음 한 짝, S3 삭제 없음, 실패 경로, 임시 DB 복원과 정리 |
 | `test_health_check.sh`, `test_ssm_run.sh`, `test_ops_scripts.sh` | 점검 문턱, SSM 실행기, 정리와 첫 시드 스크립트 |
 | `test_cfn_template.py` | CloudFormation 템플릿 구조(역할 하나, aud와 sub 정확 비교)와 저장소에 실제 값이 없는지 |

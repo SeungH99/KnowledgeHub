@@ -10,7 +10,7 @@
 | --- | --- |
 | `compose.prod.yaml` | 운영 오버라이드: GHCR 이미지(태그 필수), 호스트 포트 없음, edge 네트워크 별칭 `kh-backend`·`kh-frontend`, 재시작 정책, 운영 값. `mem_limit`은 걸지 않습니다 |
 | `deploy/deploy.sh` | 한 커밋 배포: `deploy.lock` 잠금 → DB 스냅샷 → edge 네트워크 확인 → 이미지 받기 → migrate와 기동 → smoke → `LAST_GOOD` 기록 → 이전 KH 이미지 정리. 실패하면 되돌리기 |
-| `deploy/smoke.sh` | 배포된 스택을 바깥에서 확인: ready(확장 3개), 화면 서버, ERP 호스트 구분, 로그인, 시드 질의 `answered`, 인용 위치와 원본 파일 열람 |
+| `deploy/smoke.sh` | 배포된 스택을 바깥에서 확인: ready(확장 3개), 화면 서버, ERP 호스트 구분, 로그인, 시드 질문을 차례로(최대 3개) 물어 하나가 `answered`, 인용 위치와 원본 파일 열람 |
 | `deploy/first-seed.sh` | 첫 배포 뒤 한 번 하는 시드(`seed_demo`, `seed_questions`, `seed_corpus`)와 질의 스모크. 배포마다 돌지 않습니다 |
 | `deploy/backup.sh`, `deploy/restore.sh` | S3 백업(DB 덤프 + 원본 문서 묶음)과 임시 DB 복원 연습 |
 | `deploy/cleanup-daily.sh` | `manage.py cleanup_daily`를 `deploy.lock` 아래에서 실행 |
@@ -102,14 +102,14 @@ sudo bash -c '. deploy/lib.sh && use_last_good && docker compose ps'
 ### 첫 배포
 
 1. Actions에서 Deploy를 `main`으로 수동 실행하고 `first_deploy`를 켭니다. `LAST_GOOD`이 아직 없고 시드 전이라 질의 스모크가 `answered`일 수 없으므로, 이 한 번만 기본 확인(ready, 화면 서버)만 합니다. `LAST_GOOD`이 있는 서버에서는 이 방식을 거부합니다.
-2. 서버에서 시드를 실행합니다. 이 단계는 **실제 Voyage 임베딩 호출**(시드 코퍼스 86건 색인)과 **실제 Anthropic 호출 1건**(질의 스모크)을 합니다. `--yes`가 있어야 실행합니다.
+2. 서버에서 시드를 실행합니다. 이 단계는 **실제 Voyage 임베딩 호출**(시드 코퍼스 86건 색인)과 **실제 Anthropic 호출 1건에서 최대 3건**(질의 스모크)을 합니다. `--yes`가 있어야 실행합니다.
 
    ```sh
    cd /opt/knowledgehub/app && sudo deploy/first-seed.sh --yes
    ```
 
    두 번 돌려도 같습니다(이미 있는 행과 문서는 바꾸지 않습니다).
-3. 이후 배포는 `first_deploy` 없이 실행합니다. 매 배포의 smoke가 실제 Anthropic 호출 1건을 합니다.
+3. 이후 배포는 `first_deploy` 없이 실행합니다. 매 배포의 smoke가 실제 Anthropic 호출을 1건에서 최대 3건 합니다(되돌리면 그 smoke가 한 번 더 돌아 최대 6건). 되돌린 뒤의 smoke는 되돌린 커밋의 `deploy/smoke.sh`로 돕니다(`deploy.sh`의 `release`가 그 커밋을 체크아웃합니다). 이 호출은 앱의 일일 생성 한도에 함께 잡힙니다.
 
 ## 배포와 되돌리기
 
@@ -131,6 +131,7 @@ cd /opt/knowledgehub/app && git fetch --quiet origin && git checkout --quiet --d
 - 스냅샷 없이는 마이그레이션이 돌지 않습니다. 스냅샷을 만들지 못하거나(`pg_dump` 실패) DB 상태를 확인하지 못하면(`docker compose ps` 실패) 배포를 시작하지 않고 0이 아닌 코드로 끝납니다. 이전 배포(`LAST_GOOD`)가 있는데 DB가 실행 중이 아니어도 시작하지 않습니다. 이때는 아래 "DB가 꺼져 있을 때"로 DB를 올린 뒤 다시 배포합니다. `LAST_GOOD`이 없는 첫 배포만 DB가 없어서 스냅샷을 건너뜁니다.
 - 시작하기 전에 실패하면(잠금 시간 초과, 스냅샷 실패, 설정 누락, 첫 배포 전용 방식 거부) 컨테이너는 그대로이므로 서버의 작업 트리도 `LAST_GOOD` 커밋으로 되돌립니다. 워크플로가 새 커밋을 먼저 checkout하기 때문에, 되돌리지 않으면 정기 백업, 정리, 점검이 새 커밋의 스크립트와 compose 파일을 쓰게 됩니다. 되돌리기가 실패하면 경고만 남기고 원래 실패로 끝납니다. 시작 전과 배포 중의 모든 단계(스냅샷 파일 이름 바꾸기, `LAST_GOOD` 쓰기 등)는 하나라도 실패하면 그 자리에서 멈추고 0이 아닌 코드로 끝납니다. 네트워크 만들기는 만들지도 못하고 없기도 할 때만 멈춥니다(ERP 배포가 먼저 만들어 만들기만 실패하고 네트워크가 있으면 한 줄을 남기고 계속합니다). 실패한 단계가 있는데 "배포 완료"로 끝나는 일은 없습니다.
 - 이미지 받기, 기동, smoke 중 하나라도 실패하면 `LAST_GOOD` 커밋의 코드와 이미지로 다시 올리고 0이 아닌 코드로 끝납니다.
+- smoke의 질의는 시드 질문을 목록 순서대로 최대 `SMOKE_MAX_QUESTIONS`개(기본 3, 질문마다 새 대화, 질문 하나의 대기는 `SMOKE_QUERY_TIMEOUT` 기본 120초이며 서버의 생성 최악 시간 100초(요청 45초 x 2회 + 재시도 대기 상한 10초)보다 길어야 합니다) 묻고, `answered`이고 인용이 있는 첫 답에서 멈춥니다. 공급자 호출이 성공한 뒤 답이 인용 대조를 통과하지 못한 두 결과(`evidence_only`와 `CITATION_CHECK_FAILED`, `withheld`와 `NO_VERIFIED_CITATION`)만 경고를 남기고 다음 질문으로 넘어갑니다. 그 밖의 결과는 바로 실패하고 사유에 맞는 안내를 출력합니다. 안내는 공급자의 일시적인 오류(`PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `PROVIDER_ERROR`)면 잠시 뒤 다시 배포하라는 것, 답을 쓸 수 없는 경우(`PROVIDER_REFUSED`, `PROVIDER_TRUNCATED`, `PROVIDER_EMPTY`)면 시드 질문과 생성 설정을 확인하라는 것, 그 밖의 공급자 사유와 `GENERATION_DISABLED`면 공급자 설정(키, 모델)을 확인하라는 것이고, 생성 한도와 근거 없음에는 각각 한도 설정과 시드 코퍼스를 확인하라는 안내가 붙습니다. 물은 질문이 모두 넘어가는 결과로 끝나면 "시드 질문 N개가 모두 answered가 아니다" 줄로 실패하며, 이는 키와 모델 설정 문제가 아니라 답이 인용 대조를 통과하지 못했다는 뜻입니다.
 - 첫 배포(`LAST_GOOD` 없음)가 실패하면 되돌릴 것이 없다고 알리고 스택을 그대로 둡니다. 실패한 커밋이 `LAST_GOOD`과 같은 커밋일 때도 되돌릴 다른 커밋이 없어 스택을 그대로 둡니다. 로그를 확인한 뒤 다시 배포합니다.
 - **DB는 되돌리지 않습니다.** 그래서 마이그레이션은 직전 배포의 코드와 호환돼야 합니다. migrate가 끝난 뒤 옛 backend가 내려가기 전까지 옛 코드가 새 스키마를 만나기도 합니다. 컬럼 삭제, 이름 변경, NOT NULL 추가는 두 번의 배포로 나눕니다(먼저 코드가 새 구조를 쓰게 하고, 다음 배포에서 옛 구조를 지웁니다).
 - 스냅샷은 `/opt/knowledgehub/state/snapshots/`의 `pg_dump --format=custom` 파일입니다. 스냅샷으로 되돌리는 일은 아래 "수동 최후 수단"입니다.
@@ -151,7 +152,7 @@ DB가 올라온 것을 확인(`docker compose ps db`)한 뒤 Deploy 워크플로
 
 ### 제한 시간
 
-워크플로의 서버 명령 제한은 2700초(job 제한 60분)입니다. 실패해 `LAST_GOOD`으로 되돌리는 최악 경로는 잠금 대기 600초 + 스냅샷 120초(가정) + 2회 x (이미지 받기 120초(가정) + 컨테이너 정지 유예 250초 + 기동 대기 180초 + smoke 최대 270초) = 2360초입니다. 이 계산은 `deploy/tests/test_workflows.py`가 코드에서 다시 세어 제한 시간이 더 긴지 확인합니다.
+워크플로의 서버 명령 제한은 3000초(job 제한 60분)입니다. 실패해 `LAST_GOOD`으로 되돌리는 최악 경로는 잠금 대기 600초 + 스냅샷 120초(가정) + 2회 x (이미지 받기 120초(가정) + 컨테이너 정지 유예 250초 + 기동 대기 180초 + smoke 최대 510초) = 2840초입니다. smoke 최대는 (curl 호출 10회 x 15초) + (시드 질문 최대 3개 x 질문당 120초)입니다. 이 계산은 `deploy/tests/test_workflows.py`가 코드에서 다시 세어 제한 시간이 더 긴지 확인합니다.
 
 ## 백업과 복원
 
@@ -260,7 +261,7 @@ CI는 `deploy` job에서 `run_all.sh`와 운영 이미지 검사를, 백엔드 j
 
 - 서버와 AWS가 있어야만 확인되는 것은 저장소의 시험으로는 확인하지 못했습니다: 실제 S3 업로드와 내려받기, 수명 주기 만료, SSM 실행과 OIDC 역할 맡기, 서버에서의 `docker compose` 운영 기동과 재부팅 뒤 자동 기동, 실제 GHCR push와 공개 전환, edge를 거친 smoke(Host별 응답), 실제 Anthropic과 Voyage 호출, 서버의 `journalctl`과 디스크 값, CloudFormation 템플릿의 실제 생성. 첫 배포에서 처음 확인됩니다.
 - 정기 워크플로가 실행하는 스크립트는 서버에 체크아웃된 마지막 배포 커밋의 것입니다. 이 워크플로를 처음 병합한 뒤 Deploy를 한 번 실행해야 서버에 스크립트가 생깁니다. 그 전에는 정기 워크플로가 "스크립트가 서버에 없다"며 실패합니다(Secrets가 있는 경우).
-- smoke는 로그인 뒤 세션 쿠키 속성을 확인하지 않고, 질의 계정은 `admin-all`(관리자)입니다. 질의마다 실제 Anthropic 호출이 1건 생깁니다.
+- smoke는 로그인 뒤 세션 쿠키 속성을 확인하지 않고, 질의 계정은 `admin-all`(관리자)입니다. 시드 질문 하나를 물을 때마다 실제 Anthropic 호출이 1건 생기며, 질의 스모크는 1건에서 최대 3건(되돌리면 최대 6건)이고 앱의 일일 생성 한도에 함께 잡힙니다.
 - 공개 저장소는 60일 동안 저장소 활동이 없으면 GitHub이 정기 실행을 끕니다.
 - 배포 역할은 인스턴스에서 root로 명령을 실행할 수 있습니다. `main`에 push할 수 있는 사람이 곧 서버를 바꿀 수 있는 사람입니다.
 - 스냅샷과 백업은 같은 서버 디스크(스냅샷)와 S3(백업)에 있습니다. 서버 디스크는 DB, 원본 문서, 스냅샷, Docker 이미지가 함께 씁니다(점검의 디스크 문턱이 알립니다).

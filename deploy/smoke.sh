@@ -8,10 +8,16 @@
 #   SMOKE_PASSWORD    그 계정의 비밀번호(서버 .env의 DEMO_PASSWORD). full에서 필요하다. 출력하지 않는다.
 #   SMOKE_ERP_URL     있으면 ERP 호스트의 응답이 KH 것이 아닌지 확인한다. 없으면 건너뛴다. 연결하지 못하면 경고만 남기고 넘어간다.
 #   SMOKE_CACERT      자체 서명 인증서를 쓰는 로컬 시험용 CA 파일
-#   SMOKE_QUERY_TIMEOUT  질의 스트림을 기다리는 최대 초(기본 120)
-# 확인하는 것: ready(DB, 마이그레이션, 확장 vector·pg_bigm·ltree), 화면 서버, (ERP 호스트 구분), 로그인, 시드 질의 1건이 answered인지
-# (공급자 4xx 설정 오류는 evidence_only로 떨어져 여기서 잡힌다), 그 인용의 원문 위치와 원본 파일 열람.
-# 질의는 실제 생성 공급자를 부른다(서버 .env에 키가 있으면 Anthropic 1건). 서버에서만 이 방식으로 돌린다.
+#   SMOKE_QUERY_TIMEOUT  질문 하나의 질의 스트림을 기다리는 최대 초(기본 120, 서버의 생성 최악 시간 100초보다 길어야 한다)
+#   SMOKE_MAX_QUESTIONS  시드 질문을 목록 순서대로 묻는 최대 개수(기본 3, 1 이상의 정수)
+# 확인하는 것: ready(DB, 마이그레이션, 확장 vector·pg_bigm·ltree), 화면 서버, (ERP 호스트 구분), 로그인, 시드 질문을 차례로 물어 하나가 answered인지,
+# 그 인용의 원문 위치와 원본 파일 열람.
+#   질문마다 새 대화다. answered이고 인용이 있으면 더 묻지 않는다. 공급자 호출은 성공했으나 답이 인용 대조를 통과하지 못한 두 결과
+#   (evidence_only와 CITATION_CHECK_FAILED, withheld와 NO_VERIFIED_CITATION)는 경고만 남기고 다음 질문을 묻는다.
+#   그 밖의 결과(공급자 오류, 키 누락, 한도, 근거 없음 등)는 바로 실패하고, 사유에 맞춰 안내한다: 공급자의 일시적인 오류(PROVIDER_RATE_LIMITED,
+#   PROVIDER_TIMEOUT, PROVIDER_ERROR)는 다시 배포하라고, 답을 쓸 수 없는 경우(PROVIDER_REFUSED, PROVIDER_TRUNCATED, PROVIDER_EMPTY)는 시드 질문과
+#   생성 설정을, 그 밖의 공급자 사유와 GENERATION_DISABLED는 공급자 설정(키, 모델)을 확인하라고 한다. 물은 질문이 모두 넘어가는 결과로 끝나도 실패한다.
+# 질의는 실제 생성 공급자를 부른다(서버 .env에 키가 있으면 Anthropic 1건에서 SMOKE_MAX_QUESTIONS건까지). 서버에서만 이 방식으로 돌린다.
 # smoke_query 관리 명령은 쓰지 않는다. 그 명령은 컨테이너 안에서 http로 부르며 Origin을 보내지 않아 보안 쿠키(Secure)와 HTTPS CSRF 검사를 지나지 못한다.
 set -euo pipefail
 
@@ -22,11 +28,14 @@ mode=${SMOKE_MODE:-full}
 username=${SMOKE_USERNAME:-admin-all}
 erp_url=${SMOKE_ERP_URL:-}
 query_timeout=${SMOKE_QUERY_TIMEOUT:-120}
+max_questions=${SMOKE_MAX_QUESTIONS:-3}
 origin=$(echo "$base" | sed -E 's#^(https?://[^/]+).*#\1#')
 
 fail() { echo "smoke 실패: $*" >&2; exit 1; }
 pass() { echo "통과: $*"; }
 case "$mode" in full | infra) ;; *) fail "SMOKE_MODE는 full 또는 infra여야 한다: $mode" ;; esac
+case "$max_questions" in '' | *[!0-9]*) fail "SMOKE_MAX_QUESTIONS는 1 이상의 정수여야 한다: $max_questions" ;; esac
+[ "$max_questions" -ge 1 ] || fail "SMOKE_MAX_QUESTIONS는 1 이상의 정수여야 한다: $max_questions"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -100,27 +109,60 @@ pass "로그인 $username"
 http "$base/api/v1/auth/csrf/" > /dev/null
 token=$(body | first_match csrf_token)
 
-# 5. 시드 질문 하나로 질의한다. 결과가 answered가 아니면 실패한다. 공급자 4xx 설정 오류와 키 누락은 evidence_only로 떨어진다.
+# 5. 시드 질문을 목록 순서대로 최대 SMOKE_MAX_QUESTIONS개까지 묻는다. answered이고 인용이 있으면 통과한다.
+# 공급자 호출은 성공했지만 답이 인용 대조를 통과하지 못한 두 결과(evidence_only/CITATION_CHECK_FAILED, withheld/NO_VERIFIED_CITATION)만
+# 경고를 남기고 다음 질문으로 넘어간다. 그 밖의 결과는 바로 실패한다(공급자 4xx 설정 오류와 키 누락은 evidence_only로 떨어진다).
+# 질문마다 새 대화다(요청 본문은 질문뿐이다). 출력은 공개 로그에 남으므로 질문 글은 쓰지 않고 몇 번째인지만 쓴다.
 api=$base/api/v1/organizations/$org
 code=$(http "$api/seed-questions/")
 [ "$code" = 200 ] || fail "시드 질문 목록이 200이 아니다: $code"
-question=$(body | first_match text)
-[ -n "$question" ] || fail "시드 질문이 없다. seed_questions와 시드 코퍼스가 필요하다(deploy/first-seed.sh)."
-printf '{"question": "%s"}' "$(json_escape "$question")" > "$work/query.json"
-code=$(curl "${curl_args[@]}" --max-time "$query_timeout" --no-buffer --output "$work/sse" --write-out '%{http_code}' \
-  --cookie "$jar" --cookie-jar "$jar" --request POST --header "Origin: $origin" --header "Accept: text/event-stream" \
-  --header "Content-Type: application/json" --header "X-CSRFToken: $token" --data "@$work/query.json" "$api/queries/" 2> "$work/curl-error") ||
-  fail "질의 요청이 끝나지 않았다: $(tr '\n' ' ' < "$work/curl-error")"
-[ "$code" = 200 ] || fail "질의가 200이 아니다: $code $(head -c 300 "$work/sse")"
-result=$(awk '/^event: result/ { getline; print; exit }' "$work/sse")
-if [ -z "$result" ]; then
-  fail "질의 스트림에 result 이벤트가 없다: $(grep -A1 '^event: error' "$work/sse" | tr '\n' ' ' | head -c 300)"
-fi
-status=$(echo "$result" | grep -o '"status": *"[a-z_]*"' | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')
-[ "$status" = answered ] || fail "질의 결과가 answered가 아니다: $status ($(echo "$result" | first_match reason)). 생성 공급자 설정(키, 모델)을 확인한다."
-chunk=$(echo "$result" | sed 's/.*"citations": *\[//' | first_match chunk_id)
-[ -n "$chunk" ] || fail "answered인데 인용이 없다"
-pass "시드 질의가 answered, 인용 있음"
+{ body | grep -o '"text": *"[^"]*"' || true; } | head -n "$max_questions" | sed 's/^[^:]*: *"//; s/"$//' > "$work/questions"
+total=$(wc -l < "$work/questions" | tr -d ' ')
+[ "$total" -ge 1 ] || fail "시드 질문이 없다. seed_questions와 시드 코퍼스가 필요하다(deploy/first-seed.sh)."
+chunk=
+last=
+k=0
+while [ "$k" -lt "$total" ]; do
+  k=$((k + 1))
+  printf '{"question": "%s"}' "$(json_escape "$(sed -n "${k}p" "$work/questions")")" > "$work/query.json"
+  code=$(curl "${curl_args[@]}" --max-time "$query_timeout" --no-buffer --output "$work/sse" --write-out '%{http_code}' \
+    --cookie "$jar" --cookie-jar "$jar" --request POST --header "Origin: $origin" --header "Accept: text/event-stream" \
+    --header "Content-Type: application/json" --header "X-CSRFToken: $token" --data "@$work/query.json" "$api/queries/" 2> "$work/curl-error") ||
+    fail "질의 요청이 끝나지 않았다(시드 질문 ${k}번째): $(tr '\n' ' ' < "$work/curl-error")"
+  [ "$code" = 200 ] || fail "질의가 200이 아니다(시드 질문 ${k}번째): $code $(head -c 300 "$work/sse")"
+  result=$(awk '/^event: result/ { getline; print; exit }' "$work/sse")
+  if [ -z "$result" ]; then
+    fail "질의 스트림에 result 이벤트가 없다(시드 질문 ${k}번째): $(grep -A1 '^event: error' "$work/sse" | tr '\n' ' ' | head -c 300)"
+  fi
+  status=$(echo "$result" | grep -o '"status": *"[a-z_]*"' | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')
+  reason=$(echo "$result" | first_match reason)
+  if [ "$status" = answered ]; then
+    chunk=$(echo "$result" | sed 's/.*"citations": *\[//; s/\].*//' | first_match chunk_id)
+    [ -n "$chunk" ] || fail "answered인데 인용이 없다(시드 질문 ${k}번째)"
+    break
+  fi
+  case "$status/$reason" in
+    evidence_only/CITATION_CHECK_FAILED | withheld/NO_VERIFIED_CITATION)
+      last="$status ($reason)"
+      next=
+      if [ "$k" -lt "$total" ]; then next=" 다음 시드 질문을 묻는다."; fi
+      echo "경고: 시드 질문 ${k}번째: $last. 공급자 호출은 성공했고 답이 인용 대조를 통과하지 못했다.$next" >&2
+      continue
+      ;;
+  esac
+  case "$reason" in
+    PROVIDER_RATE_LIMITED | PROVIDER_TIMEOUT | PROVIDER_ERROR) hint=" 공급자 쪽의 일시적인 오류나 지연일 수 있다. 잠시 뒤 다시 배포한다." ;;
+    PROVIDER_REFUSED | PROVIDER_TRUNCATED | PROVIDER_EMPTY) hint=" 공급자 호출은 됐지만 답을 쓸 수 없다(거절, 잘림, 빈 답). 시드 질문과 생성 설정을 확인한다." ;;
+    PROVIDER_NOT_CONFIGURED | PROVIDER_INVALID_REQUEST | GENERATION_DISABLED | PROVIDER_*) hint=" 생성 공급자 설정(키, 모델)을 확인한다." ;;
+    SESSION_QUOTA_REACHED | DAILY_SPEND_CAP_REACHED) hint=" 생성 한도에 걸렸다. 서버의 한도 설정과 오늘 사용량을 확인한다." ;;
+    NO_ALLOWED_EVIDENCE) hint=" 시드 코퍼스와 색인을 확인한다(deploy/first-seed.sh)." ;;
+    *) hint= ;;
+  esac
+  if [ -n "$hint" ]; then hint=".$hint"; fi
+  fail "질의 결과가 answered가 아니다: $status ($reason)$hint"
+done
+[ -n "$chunk" ] || fail "시드 질문 ${total}개가 모두 answered가 아니다(마지막: $last). 공급자 호출은 성공했다(키와 모델은 동작한다). 답이 인용 대조를 통과하지 못했다. 시드 질문과 생성 품질을 확인한다."
+pass "시드 질의가 answered, 인용 있음(시드 질문 ${k}번째)"
 
 # 6. 인용의 원문 위치(청크)와 원본 파일을 연다.
 code=$(http "$api/chunks/$chunk/")
