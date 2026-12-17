@@ -4,6 +4,7 @@
 #   FAKE_AWS_LOG  호출을 한 줄씩 적는 파일(없으면 적지 않는다)
 #   FAKE_AWS_FAIL 공백으로 구분한 실패 조건. up:<부분 문자열>이면 그 키로의 업로드가, down:<부분 문자열>이면 그 키의 내려받기가, ls면 모든 목록이, ls:<부분 문자열>이면 주소(s3://버킷/접두사/)에 그 부분 문자열이 든 목록만 실패한다(오류 글을 표준 오류에 쓰고 FAKE_AWS_LS_CODE로 끝난다).
 #   FAKE_AWS_LS_CODE 목록 실패의 종료 코드(기본 254, CLI v2의 서비스 오류 종료 코드). 실제 실패 코드는 v1이 255, v2가 252~255다.
+#   FAKE_AWS_LS_ERROR 목록 실패 때 표준 오류에 쓸 글(없으면 "list failed: <주소>"). 오류 글 안의 호출 주체 ARN 가림 같은 시험에 쓴다.
 # 지원하는 명령: aws s3 cp <원본> <대상>, aws s3 ls s3://버킷/접두사/
 # 실제 aws s3 ls처럼 하위 폴더는 `PRE 이름/` 줄(PRE 줄이 먼저)로, 파일은 객체 줄로 찍는다. 줄을 하나라도 찍었으면 0, 하나도 찍지 못했으면(폴더가 없거나 비어 있으면) 1로 끝난다.
 # 그 밖의 명령(특히 rm, sync, delete)은 실패로 끝나고 "unsupported"를 기록한다. KH 스크립트는 S3 객체를 지우지 않아야 한다.
@@ -38,7 +39,7 @@ if [ "${1:-}" = s3 ] && [ "${2:-}" = cp ]; then
   exit 0
 fi
 if [ "${1:-}" = s3 ] && [ "${2:-}" = ls ]; then
-  if fails "ls" "ls" || fails "ls:" "$3"; then echo "list failed: $3" >&2; exit "${FAKE_AWS_LS_CODE:-254}"; fi
+  if fails "ls" "ls" || fails "ls:" "$3"; then echo "${FAKE_AWS_LS_ERROR:-list failed: $3}" >&2; exit "${FAKE_AWS_LS_CODE:-254}"; fi
   dir=$(path_of "$3")
   printed=0
   if [ -d "$dir" ]; then

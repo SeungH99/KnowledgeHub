@@ -167,6 +167,42 @@ rm "$work/s3/$bucket/kh/db/"*
 fake_ls_code=0
 FAKE_S3_DIR="$work/s3" "$work/bin/aws" s3 ls "s3://$bucket/kh/db/" > /dev/null 2>&1 || fake_ls_code=$?
 check "가짜 aws: 빈 접두의 s3 ls는 1로 끝남" "$fake_ls_code" 1
+# 임시 파일을 만들지 못하면 aws_masked는 aws를 실행하지 않고 73으로 끝난다. 1(객체 없음)로 읽히면 안 된다.
+setup
+rm -f "$work/aws.log"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$work/bin/mktemp"
+chmod +x "$work/bin/mktemp"
+check "mktemp 실패: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "mktemp 실패: 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다")" yes
+check "mktemp 실패: aws 종료 코드 73을 알림" "$(contains "$(output)" "aws 종료 코드 73)")" yes
+check "mktemp 실패: 임시 파일 문제를 알림" "$(contains "$(output)" "임시 파일을 만들지 못해 aws를 실행하지 못했다")" yes
+check "mktemp 실패: 백업이 없다고 잘못 알리지 않음" "$(contains "$(output)" "하나도 없다")" no
+check "mktemp 실패: aws를 실행하지 않음" "$(cat "$work/aws.log" 2> /dev/null | grep -c '^aws ' || true)" 0
+
+# 호출 주체 ARN(계정 ID, 역할 이름, 세션 이름, 사용자 이름)은 공개 Actions 로그에 남지 않게 가린다. 값은 모두 가상이다.
+arn_error='An error occurred (AccessDenied): User: arn:aws:sts::123456789012:assumed-role/kh-fake-instance-role/i-00000000000000000 is not authorized to perform s3:ListBucket; role arn:aws-cn:iam::123456789012:role/service-role/kh-fake-path-role, user "arn:aws-us-gov:iam::123456789012:user/kh-fake-user" done'
+setup
+check "호출 주체 ARN: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=$arn_error")" 1
+for secret in 123456789012 kh-fake-instance-role i-00000000000000000 kh-fake-user kh-fake-path-role; do
+  check "호출 주체 ARN: 출력에 $secret가 없음" "$(contains "$(output)" "$secret")" no
+done
+for masked in "<account>" "<role>" "<session>" "<user>"; do
+  check "호출 주체 ARN: 출력에 $masked가 있음" "$(contains "$(output)" "$masked")" yes
+done
+check "호출 주체 ARN: sts ARN의 꼴이 남음" "$(contains "$(output)" "arn:aws:sts::<account>:assumed-role/<role>/<session> is not authorized")" yes
+check "호출 주체 ARN: 경로가 있는 역할 ARN의 꼴이 남음" "$(contains "$(output)" "arn:aws-cn:iam::<account>:role/<role> user")" yes
+check "호출 주체 ARN: 따옴표 안의 사용자 ARN의 꼴이 남음" "$(contains "$(output)" "\"arn:aws-us-gov:iam::<account>:user/<user>\" done")" yes
+check "호출 주체 ARN: ARN 뒤의 글이 남음" "$(contains "$(output)" "is not authorized to perform s3:ListBucket")" yes
+# 이름에 쉼표가 올 수 있다. 쉼표에서 끊으면 뒤쪽 이름이 로그에 남는다.
+setup
+check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=User: arn:aws:sts::123456789012:assumed-role/kh-fake-instance-role/sess-a,sess-b is not authorized" > /dev/null
+check "쉼표가 든 세션 이름: 쉼표 뒤까지 통째로 가려짐" "$(contains "$(output)" "sess-b")" no
+check "쉼표가 든 세션 이름: 가린 꼴이 남음" "$(contains "$(output)" "assumed-role/<role>/<session> is not authorized")" yes
+# ARN이 아닌 12자리 숫자는 건드리지 않는다.
+setup
+check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=request 123456789012 failed" > /dev/null
+check "ARN이 아닌 12자리 숫자: 그대로 남음" "$(contains "$(output)" "request 123456789012 failed")" yes
+
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
 check "버킷 이름이 없으면 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
