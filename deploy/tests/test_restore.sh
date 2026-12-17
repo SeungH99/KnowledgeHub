@@ -214,6 +214,23 @@ check "두 접두가 모두 비어 있음: 종료 코드" "$(restore)" 1
 check "두 접두가 모두 비어 있음: 복원할 짝이 없다고 알림" "$(contains "$(output)" "복원할 짝이 없다")" yes
 check "두 접두가 모두 비어 있음: 읽지 못했다고 알리지 않음" "$(contains "$(output)" "읽지 못했다")" no
 check "두 접두가 모두 비어 있음: docker를 부르지 않음" "$(calls)" ""
+# 한 접두만 비어 있어도(aws s3 ls는 종료 코드 1) 읽지 못한 것이 아니라 짝이 없는 것이다.
+setup
+rm -rf "$work/s3/$bucket/kh/originals"
+check "kh/originals만 비어 있음: 종료 코드" "$(restore)" 1
+check "kh/originals만 비어 있음: 복원할 짝이 없다고 알림" "$(contains "$(output)" "복원할 짝이 없다")" yes
+check "kh/originals만 비어 있음: 읽지 못했다고 알리지 않음" "$(contains "$(output)" "읽지 못했다")" no
+check "kh/originals만 비어 있음: docker를 부르지 않음" "$(calls)" ""
+# 임시 파일을 만들지 못하면(aws_masked가 73으로 끝남) 복원 경로도 읽지 못한 것으로 보고하고 아무것도 하지 않는다.
+setup
+printf '#!/usr/bin/env bash\nexit 1\n' > "$work/bin/mktemp"
+chmod +x "$work/bin/mktemp"
+check "mktemp 실패: 종료 코드" "$(restore)" 1
+check "mktemp 실패: 백업 목록을 읽지 못했다고 알리고 aws 종료 코드 73을 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다(s3://버킷/kh/db/, aws 종료 코드 73)")" yes
+check "mktemp 실패: 임시 파일 문제를 알림" "$(contains "$(output)" "임시 파일을 만들지 못해 aws를 실행하지 못했다")" yes
+check "mktemp 실패: 복원할 짝이 없다고 잘못 알리지 않음" "$(contains "$(output)" "복원할 짝이 없다")" no
+check "mktemp 실패: docker를 부르지 않음" "$(calls)" ""
+check "mktemp 실패: aws를 실행하지 않음" "$(cat "$work/aws.log" | grep -c '^aws ' || true)" 0
 
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
