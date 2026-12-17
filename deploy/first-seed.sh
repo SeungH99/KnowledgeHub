@@ -2,14 +2,14 @@
 # 첫 배포 뒤에 한 번 하는 시드. 배포마다 돌지 않는다(deploy.sh는 부르지 않는다). 서버에서 SSM 세션이나 SSM 명령으로 실행한다.
 #   deploy/first-seed.sh --yes
 # 하는 일: seed_demo(가상 조직과 계정, 비밀번호는 서버 .env의 DEMO_PASSWORD) -> seed_questions -> seed_corpus(가상 문서 86건 업로드와 색인) -> 질의 스모크(full).
-# 주의: seed_corpus의 색인은 실제 Voyage 임베딩 호출을 한다(서버 .env의 VOYAGE_API_KEY). 질의 스모크는 실제 Anthropic 호출 1건이다(ANTHROPIC_API_KEY).
+# 주의: seed_corpus의 색인은 실제 Voyage 임베딩 호출을 한다(서버 .env의 VOYAGE_API_KEY). 질의 스모크는 실제 Anthropic 호출 1건에서 최대 3건이다(ANTHROPIC_API_KEY).
 # 두 번 돌려도 같다(이미 있는 행과 문서는 바꾸지 않는다). 그래서 --yes 없이는 실행하지 않는다.
 # 설정: DEMO_PASSWORD(필수, 저장소의 공개 예제 값이면 seed_demo가 거부한다), KH_HOST 또는 SMOKE_BASE_URL.
 set -euo pipefail
 
 main() {
   if [ "${1:-}" != "--yes" ]; then
-    echo "이 스크립트는 실제 Voyage 임베딩 호출(시드 코퍼스 색인)과 Anthropic 호출 1건(질의 스모크)을 한다." >&2
+    echo "이 스크립트는 실제 Voyage 임베딩 호출(시드 코퍼스 색인)과 Anthropic 호출 1건에서 최대 3건(질의 스모크)을 한다." >&2
     echo "계속하려면: deploy/first-seed.sh --yes" >&2
     return 1
   fi
