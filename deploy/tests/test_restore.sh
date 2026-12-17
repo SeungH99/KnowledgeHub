@@ -186,6 +186,52 @@ check "내려받기 실패: 작업 폴더를 지움" "$(ls "$work/state/restore-
 setup
 check "목록 조회 실패: 0이 아닌 종료 코드" "$(restore FAKE_AWS_FAIL=ls)" 1
 
+# 목록 조회가 실패하면 "복원할 짝이 없다"가 아니라 "백업 목록을 읽지 못했다"로 끝나고, 아무것도 내려받거나 복원하지 않는다.
+setup
+ARGS=(latest)
+check "목록 조회 실패(읽지 못했다): 종료 코드" "$(restore FAKE_AWS_FAIL=ls)" 1
+check "목록 조회 실패: 백업 목록을 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다")" yes
+check "목록 조회 실패: aws 종료 코드를 알림" "$(contains "$(output)" "aws 종료 코드 254)")" yes
+check "목록 조회 실패: 버킷 이름은 <bucket>" "$(contains "$(output)" "<bucket>")" yes
+check "목록 조회 실패: 진짜 버킷 이름이 출력에 없음" "$(contains "$(output)" "$bucket")" no
+check "목록 조회 실패: 짝이 없다고 잘못 알리지 않음" "$(contains "$(output)" "복원할 짝이 없다")" no
+check "목록 조회 실패: docker를 부르지 않음" "$(calls)" ""
+check "목록 조회 실패: 내려받지 않음" "$(grep -c ' s3 cp ' "$work/aws.log" || true)" 0
+check "목록 조회 실패: 작업 폴더를 만들지 않음" "$(ls "$work/state/restore-tmp" 2>/dev/null | wc -l | tr -d ' ')" 0
+# 한 접두만 실패해도 짝을 고르지 않는다.
+setup
+check "kh/originals 목록만 실패: 종료 코드" "$(restore FAKE_AWS_FAIL=ls:kh/originals)" 1
+check "kh/originals 목록만 실패: kh/originals를 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다(s3://버킷/kh/originals/")" yes
+check "kh/originals 목록만 실패: 짝이 없다고 잘못 알리지 않음" "$(contains "$(output)" "복원할 짝이 없다")" no
+check "kh/originals 목록만 실패: docker를 부르지 않음" "$(calls)" ""
+setup
+check "kh/db 목록만 실패: 종료 코드" "$(restore FAKE_AWS_FAIL=ls:kh/db)" 1
+check "kh/db 목록만 실패: kh/db를 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다(s3://버킷/kh/db/")" yes
+# 두 접두가 모두 비어 있으면(aws s3 ls는 종료 코드 1) 읽지 못한 것이 아니라 짝이 없는 것이다.
+setup
+rm -rf "$work/s3/$bucket/kh"
+check "두 접두가 모두 비어 있음: 종료 코드" "$(restore)" 1
+check "두 접두가 모두 비어 있음: 복원할 짝이 없다고 알림" "$(contains "$(output)" "복원할 짝이 없다")" yes
+check "두 접두가 모두 비어 있음: 읽지 못했다고 알리지 않음" "$(contains "$(output)" "읽지 못했다")" no
+check "두 접두가 모두 비어 있음: docker를 부르지 않음" "$(calls)" ""
+# 한 접두만 비어 있어도(aws s3 ls는 종료 코드 1) 읽지 못한 것이 아니라 짝이 없는 것이다.
+setup
+rm -rf "$work/s3/$bucket/kh/originals"
+check "kh/originals만 비어 있음: 종료 코드" "$(restore)" 1
+check "kh/originals만 비어 있음: 복원할 짝이 없다고 알림" "$(contains "$(output)" "복원할 짝이 없다")" yes
+check "kh/originals만 비어 있음: 읽지 못했다고 알리지 않음" "$(contains "$(output)" "읽지 못했다")" no
+check "kh/originals만 비어 있음: docker를 부르지 않음" "$(calls)" ""
+# 임시 파일을 만들지 못하면(aws_masked가 73으로 끝남) 복원 경로도 읽지 못한 것으로 보고하고 아무것도 하지 않는다.
+setup
+printf '#!/usr/bin/env bash\nexit 1\n' > "$work/bin/mktemp"
+chmod +x "$work/bin/mktemp"
+check "mktemp 실패: 종료 코드" "$(restore)" 1
+check "mktemp 실패: 백업 목록을 읽지 못했다고 알리고 aws 종료 코드 73을 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다(s3://버킷/kh/db/, aws 종료 코드 73)")" yes
+check "mktemp 실패: 임시 파일 문제를 알림" "$(contains "$(output)" "임시 파일을 만들지 못해 aws를 실행하지 못했다")" yes
+check "mktemp 실패: 복원할 짝이 없다고 잘못 알리지 않음" "$(contains "$(output)" "복원할 짝이 없다")" no
+check "mktemp 실패: docker를 부르지 않음" "$(calls)" ""
+check "mktemp 실패: aws를 실행하지 않음" "$(cat "$work/aws.log" | grep -c '^aws ' || true)" 0
+
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
 check "버킷 이름이 없으면 거부" "$(restore)" 1
