@@ -135,6 +135,32 @@ check "S3 목록 조회 실패: aws 종료 코드를 알림" "$(contains "$(outp
 check "S3 목록 조회 실패: aws 오류 글의 버킷 이름은 <bucket>" "$(contains "$(output)" "<bucket>")" yes
 check "S3 목록 조회 실패: 진짜 버킷 이름이 출력에 없음" "$(contains "$(output)" "$bucket")" no
 check "S3 목록 조회 실패: 백업이 없다고 잘못 알리지 않음" "$(contains "$(output)" "하나도 없다")" no
+# 실제 aws의 실패 종료 코드는 하나가 아니다(CLI v1은 255, v2는 252~255). 1이 아닌 0이 아닌 코드는 모두 "읽지 못했다"다.
+for fail_code in 255 2; do
+  setup
+  check "S3 목록 조회 실패(종료 코드 $fail_code): 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls FAKE_AWS_LS_CODE=$fail_code)" 1
+  check "S3 목록 조회 실패(종료 코드 $fail_code): 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다")" yes
+  check "S3 목록 조회 실패(종료 코드 $fail_code): aws 종료 코드를 알림" "$(contains "$(output)" "aws 종료 코드 $fail_code)")" yes
+  check "S3 목록 조회 실패(종료 코드 $fail_code): 백업이 없다고 잘못 알리지 않음" "$(contains "$(output)" "하나도 없다")" no
+done
+# 한 접두의 목록만 실패해도 다음 접두를 계속 본다.
+setup
+check "kh/db 목록만 실패: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls:kh/db)" 1
+check "kh/db 목록만 실패: kh/db를 읽지 못했다고 알림" "$(contains "$(output)" "백업 목록을 읽지 못했다(s3://버킷/kh/db/")" yes
+check "kh/db 목록만 실패: kh/originals는 통과로 보고" "$(contains "$(output)" "점검 통과: 백업 kh/originals")" yes
+check "kh/db 목록만 실패: 백업이 없다고 잘못 알리지 않음" "$(contains "$(output)" "하나도 없다")" no
+# 접두 바로 아래에 객체가 없고 하위 접두만 있으면 aws s3 ls는 PRE 줄을 찍고 0으로 끝난다. 객체 줄이 없으므로 백업이 하나도 없는 것이다.
+setup
+rm "$work/s3/$bucket/kh/db/"*
+mkdir "$work/s3/$bucket/kh/db/old"
+echo "nested" > "$work/s3/$bucket/kh/db/old/knowledgehub-db-20261201T023000Z.dump"
+check "kh/db에 하위 폴더만 있음: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)")" 1
+check "kh/db에 하위 폴더만 있음: 백업이 하나도 없다고 알림" "$(contains "$(output)" "백업이 하나도 없다(s3://버킷/kh/db/)")" yes
+check "kh/db에 하위 폴더만 있음: 목록 조회 오류로 보고하지 않음" "$(contains "$(output)" "읽지 못했다")" no
+# 가짜 aws가 실제 aws s3 ls처럼 하위 접두를 PRE 줄로 찍고 0으로 끝난다.
+fake_ls_out=$(FAKE_S3_DIR="$work/s3" "$work/bin/aws" s3 ls "s3://$bucket/kh/db/" 2> /dev/null) && fake_ls_code=0 || fake_ls_code=$?
+check "가짜 aws: 하위 폴더만 있는 접두의 s3 ls는 0으로 끝남" "$fake_ls_code" 0
+check "가짜 aws: 하위 폴더를 PRE 줄로 찍음" "$(contains "$fake_ls_out" "PRE old/")" yes
 # 가짜 aws가 실제 aws s3 ls처럼 빈 접두에서 1로 끝난다(실제 CLI는 첫 쪽에 결과가 없으면 1로 끝난다. awscli/customizations/s3/subcommands.py의 ListCommand).
 setup
 rm "$work/s3/$bucket/kh/db/"*
