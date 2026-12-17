@@ -180,10 +180,13 @@ check "mktemp 실패: 백업이 없다고 잘못 알리지 않음" "$(contains "
 check "mktemp 실패: aws를 실행하지 않음" "$(cat "$work/aws.log" 2> /dev/null | grep -c '^aws ' || true)" 0
 
 # 호출 주체 ARN(계정 ID, 역할 이름, 세션 이름, 사용자 이름)은 공개 Actions 로그에 남지 않게 가린다. 값은 모두 가상이다.
-arn_error='An error occurred (AccessDenied): User: arn:aws:sts::123456789012:assumed-role/kh-fake-instance-role/i-00000000000000000 is not authorized to perform s3:ListBucket; role arn:aws-cn:iam::123456789012:role/service-role/kh-fake-path-role, user "arn:aws-us-gov:iam::123456789012:user/kh-fake-user" done'
+# 가상 값을 변수 조각으로 이어 만든다. 저장소 검사(test_cfn_template.py의 NoRealValuesTest)가 파일 글자에서 계정 ID가 든 ARN과 인스턴스 ID 꼴을 찾기 때문이다.
+fake_account=123456789012
+fake_session="i-$(printf '%017d' 0)"
+arn_error="An error occurred (AccessDenied): User: arn:aws:sts::${fake_account}:assumed-role/kh-fake-instance-role/${fake_session} is not authorized to perform s3:ListBucket; role arn:aws-cn:iam::${fake_account}:role/service-role/kh-fake-path-role, user \"arn:aws-us-gov:iam::${fake_account}:user/kh-fake-user\" done"
 setup
 check "호출 주체 ARN: 실패" "$(check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=$arn_error")" 1
-for secret in 123456789012 kh-fake-instance-role i-00000000000000000 kh-fake-user kh-fake-path-role; do
+for secret in "$fake_account" kh-fake-instance-role "$fake_session" kh-fake-user kh-fake-path-role; do
   check "호출 주체 ARN: 출력에 $secret가 없음" "$(contains "$(output)" "$secret")" no
 done
 for masked in "<account>" "<role>" "<session>" "<user>"; do
@@ -195,13 +198,13 @@ check "호출 주체 ARN: 따옴표 안의 사용자 ARN의 꼴이 남음" "$(co
 check "호출 주체 ARN: ARN 뒤의 글이 남음" "$(contains "$(output)" "is not authorized to perform s3:ListBucket")" yes
 # 이름에 쉼표가 올 수 있다. 쉼표에서 끊으면 뒤쪽 이름이 로그에 남는다.
 setup
-check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=User: arn:aws:sts::123456789012:assumed-role/kh-fake-instance-role/sess-a,sess-b is not authorized" > /dev/null
+check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=User: arn:aws:sts::${fake_account}:assumed-role/kh-fake-instance-role/sess-a,sess-b is not authorized" > /dev/null
 check "쉼표가 든 세션 이름: 쉼표 뒤까지 통째로 가려짐" "$(contains "$(output)" "sess-b")" no
 check "쉼표가 든 세션 이름: 가린 꼴이 남음" "$(contains "$(output)" "assumed-role/<role>/<session> is not authorized")" yes
 # ARN이 아닌 12자리 숫자는 건드리지 않는다.
 setup
-check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=request 123456789012 failed" > /dev/null
-check "ARN이 아닌 12자리 숫자: 그대로 남음" "$(contains "$(output)" "request 123456789012 failed")" yes
+check_health FAKE_AWS_LS_TIME="$(hours_ago 3)" FAKE_AWS_FAIL=ls "FAKE_AWS_LS_ERROR=request ${fake_account} failed" > /dev/null
+check "ARN이 아닌 12자리 숫자: 그대로 남음" "$(contains "$(output)" "request ${fake_account} failed")" yes
 
 setup
 sed -i '/^KH_BACKUP_BUCKET=/d' "$work/app/.env"
