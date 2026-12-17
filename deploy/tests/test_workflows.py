@@ -68,6 +68,18 @@ class DeployTimeoutTest(unittest.TestCase):
         # ssm-run.sh는 제한 시간 뒤 1분을 더 기다린다. job 제한은 그보다도 길어야 한다.
         self.assertGreater(int(job.group(1)) * 60, ssm + 60)
 
+    def test_query_wait_per_question_covers_the_server_generation_worst_case(self):
+        """질문 하나의 질의 대기(smoke.sh 기본값)는 서버의 생성 최악 시간(재시도를 포함한 벽시계)보다 길어야 한다.
+        짧으면 공급자가 느린 날 정상 배포가 질의 요청 시간 초과로 실패하고 되돌려진다."""
+        smoke = read(ROOT / "deploy" / "smoke.sh")
+        limits = read(ROOT / "backend" / "config" / "limits.py")
+        query = number(r"query_timeout=\$\{SMOKE_QUERY_TIMEOUT:-(\d+)\}", smoke, "질문 하나의 질의 대기")
+        request = number(r"(?m)^GENERATION_REQUEST_TIMEOUT_SECONDS\s*=\s*(\d+)", limits, "생성 요청 한 번의 제한")
+        retries = number(r"(?m)^GENERATION_MAX_RETRIES\s*=\s*(\d+)", limits, "생성 재시도 횟수")
+        retry_wait = number(r"(?m)^GENERATION_RETRY_AFTER_CAP_SECONDS\s*=\s*(\d+)", limits, "재시도 대기 상한")
+        worst = (retries + 1) * request + retries * retry_wait
+        self.assertGreater(query, worst, f"질문 하나의 질의 대기 {query}초가 서버의 생성 최악 시간 {worst}초보다 짧다")
+
     def test_ssm_run_waits_longer_than_the_command_timeout(self):
         script = read(ROOT / "deploy" / "ssm-run.sh")
         self.assertIn("timeout_seconds / (poll > 0 ? poll : 1) + 6", script)

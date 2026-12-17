@@ -129,11 +129,14 @@ check "시드 질문이 없으면 시드를 안내" "$(contains "$(out)" "시드
 # 요청이 하나도 없으면 가짜 서버가 로그 파일을 만들지 않는다. 그때는 0건이다.
 queries() { if [ -f "$log" ]; then grep -c 'POST /api/v1/organizations/org-fake-1/queries/' "$log" || true; else echo 0; fi; }
 asked() { grep '^QUESTION ' "$log" | tr '\n' '|'; }
+# 질의 POST 본문의 키 목록(중복 없이). 질문마다 새 대화이므로 question 하나뿐이어야 한다.
+keys() { grep '^KEYS ' "$log" | sort -u | tr '\n' '|'; }
 
 serve "seeds=3,seq=evidence_only/CITATION_CHECK_FAILED+answered"
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 종료 코드" "$(run_smoke "$base")" 0
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 질의 POST 2건" "$(queries)" 2
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 목록 순서대로 물음" "$(asked)" "QUESTION 발주 승인은 누가 하나요?|QUESTION 시드 질문 글 2|"
+check "첫 질문이 인용 대조 실패, 둘째가 answered: 모든 질의 본문의 키가 question뿐(새 대화)" "$(keys)" "KEYS question|"
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 경고에 사유를 남김" "$(contains "$(grep '경고' "$work/out")" "CITATION_CHECK_FAILED")" yes
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 경고가 첫 번째 질문을 가리킴" "$(contains "$(grep '경고' "$work/out")" "시드 질문 1번째")" yes
 check "첫 질문이 인용 대조 실패, 둘째가 answered: 경고가 다음 질문을 묻는다고 알림" "$(contains "$(grep '경고' "$work/out")" "다음 시드 질문을 묻는다")" yes
@@ -151,6 +154,8 @@ check "첫 질문이 withheld(NO_VERIFIED_CITATION), 둘째가 answered: 경고�
 serve "seeds=4,seq=evidence_only/CITATION_CHECK_FAILED"
 check "세 질문 모두 인용 대조 실패: 종료 코드" "$(run_smoke "$base")" 1
 check "세 질문 모두 인용 대조 실패: 질의 POST 3건(넷째를 묻지 않음)" "$(queries)" 3
+check "세 질문 모두 인용 대조 실패: 목록 순서대로 세 질문을 물음" "$(asked)" "QUESTION 발주 승인은 누가 하나요?|QUESTION 시드 질문 글 2|QUESTION 시드 질문 글 3|"
+check "세 질문 모두 인용 대조 실패: 모든 질의 본문의 키가 question뿐(새 대화)" "$(keys)" "KEYS question|"
 check "세 질문 모두 인용 대조 실패: 실패 줄이 모두 answered가 아니라고 알림" "$(contains "$(grep 'smoke 실패' "$work/out")" "모두 answered가 아니다")" yes
 check "세 질문 모두 인용 대조 실패: 실패 줄이 공급자 호출 성공을 알림" "$(contains "$(grep 'smoke 실패' "$work/out")" "공급자 호출은 성공했다")" yes
 check "세 질문 모두 인용 대조 실패: 실패 줄이 마지막 사유를 알림" "$(contains "$(grep 'smoke 실패' "$work/out")" "evidence_only (CITATION_CHECK_FAILED)")" yes
@@ -206,12 +211,53 @@ check "근거 없음(NO_ALLOWED_EVIDENCE): 키와 모델 확인을 안내하지 
 serve "seeds=3,seq=withheld/SOMETHING_ELSE+answered"
 check "그 밖의 사유: 질의 POST 1건" "$(run_smoke "$base" > /dev/null; queries)" 1
 check "그 밖의 사유: 상태와 사유를 알림" "$(contains "$(out)" "withheld (SOMETHING_ELSE)")" yes
-check "그 밖의 사유: 안내 문구가 없음" "$(contains "$(out)" "을 확인한다")" no
+check "그 밖의 사유: 안내 문구가 없음" "$(contains "$(out)" "확인한다")$(contains "$(out)" "배포한다")" nono
 
 serve "seeds=3,seq=evidence_only/CITATION_CHECK_FAILED+answered_nocite"
 check "인용 대조 실패 뒤 인용 없는 answered: 종료 코드" "$(run_smoke "$base")" 1
 check "인용 대조 실패 뒤 인용 없는 answered: 인용이 없다고 알림" "$(contains "$(out)" "인용이 없다")" yes
 check "인용 대조 실패 뒤 인용 없는 answered: 질의 POST 2건" "$(queries)" 2
 check "실패 경로: 질문 글을 출력하지 않음" "$(contains "$(out)" "발주 승인은 누가 하나요")" no
+
+serve "seeds=1,seq=evidence_only/CITATION_CHECK_FAILED"
+check "시드 질문이 1개뿐이고 인용 대조 실패: 종료 코드" "$(run_smoke "$base")" 1
+check "시드 질문이 1개뿐이고 인용 대조 실패: 질의 POST 1건" "$(queries)" 1
+check "시드 질문이 1개뿐이고 인용 대조 실패: 실패 줄이 1개가 모두 answered가 아니라고 알림" "$(contains "$(grep 'smoke 실패' "$work/out")" "시드 질문 1개가 모두 answered가 아니다")" yes
+check "시드 질문이 1개뿐이고 인용 대조 실패: 다음 질문을 묻는다는 말이 없음" "$(contains "$(out)" "다음 시드 질문을 묻는다")" no
+
+# 일시적인 공급자 오류, 답을 쓸 수 없는 경우, 설정 문제는 안내가 다르다. 모두 바로 실패하고 다음 질문을 묻지 않는다.
+for reason in PROVIDER_TIMEOUT PROVIDER_ERROR PROVIDER_RATE_LIMITED; do
+  serve "seeds=3,seq=evidence_only/$reason+answered"
+  check "$reason: 종료 코드" "$(run_smoke "$base")" 1
+  check "$reason: 질의 POST 1건" "$(queries)" 1
+  check "$reason: 일시적인 오류라고 안내" "$(contains "$(out)" "일시적인")" yes
+  check "$reason: 다시 배포하라고 안내" "$(contains "$(out)" "잠시 뒤 다시 배포한다")" yes
+  check "$reason: 키와 모델 확인을 안내하지 않음" "$(contains "$(out)" "키, 모델")" no
+done
+for reason in PROVIDER_REFUSED PROVIDER_TRUNCATED PROVIDER_EMPTY; do
+  serve "seeds=3,seq=evidence_only/$reason+answered"
+  check "$reason: 종료 코드" "$(run_smoke "$base")" 1
+  check "$reason: 질의 POST 1건" "$(queries)" 1
+  check "$reason: 답을 쓸 수 없다고 안내" "$(contains "$(out)" "답을 쓸 수 없다")" yes
+  check "$reason: 키와 모델 확인을 안내하지 않음" "$(contains "$(out)" "키, 모델")" no
+done
+for reason in PROVIDER_NOT_CONFIGURED PROVIDER_SOMETHING_NEW; do
+  serve "seeds=3,seq=evidence_only/$reason+answered"
+  check "$reason: 종료 코드" "$(run_smoke "$base")" 1
+  check "$reason: 질의 POST 1건" "$(queries)" 1
+  check "$reason: 키와 모델 확인을 안내" "$(contains "$(out)" "키, 모델)을 확인한다")" yes
+done
+
+# answered인데 citations가 비고 evidence에만 chunk_id가 있으면 인용이 없는 것이다. 청크를 열지 않는다.
+serve "seeds=2,seq=answered_evidence_only+answered"
+check "answered, citations 빔, evidence만 chunk_id: 종료 코드" "$(run_smoke "$base")" 1
+check "answered, citations 빔, evidence만 chunk_id: 인용이 없다고 알림" "$(contains "$(out)" "인용이 없다")" yes
+check "answered, citations 빔, evidence만 chunk_id: 청크를 열지 않음" "$(grep -c 'GET /api/v1/organizations/org-fake-1/chunks/' "$log" || true)" 0
+check "answered, citations 빔, evidence만 chunk_id: 다음 질문을 묻지 않음" "$(queries)" 1
+
+# 실제 서버의 인용 항목은 chunk_id 뒤에 배열 값(paragraphs)이 있다. 첫 닫는 대괄호에서 잘라도 chunk_id를 읽는다.
+serve "seeds=3,seq=evidence_only/CITATION_CHECK_FAILED+answered"
+check "실제 모양의 인용 항목: 종료 코드" "$(run_smoke "$base")" 0
+check "실제 모양의 인용 항목: 청크를 엶" "$(grep -c 'GET /api/v1/organizations/org-fake-1/chunks/chunk-1/' "$log")" 1
 
 finish "smoke.sh 시험"

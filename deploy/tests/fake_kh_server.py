@@ -16,9 +16,12 @@
   dup_keys      한 줄 JSON에 같은 키가 둘 이상 있다(조직 2개, 시드 질문 2개). 첫 값을 써야 한다
   seeds=<N>     시드 질문이 N개다(질문 글은 "시드 질문 글 <순번>"이고 첫 질문은 기본 글이다)
   seq=<결과>+<결과>...  질문 순서별 질의 결과다. 결과는 <status>/<reason> 꼴이고 answered는 reason이 ok다.
-                answered_nocite는 인용이 빈 answered다. 순서가 모자라면 마지막 결과를 되풀이한다.
+                answered_nocite는 인용이 빈 answered다. answered_evidence_only는 인용은 비고 evidence에만 chunk_id가 있는 answered다.
+                순서가 모자라면 마지막 결과를 되풀이하고, 목록에 없는 질문 글이 오면 evidence_only/UNKNOWN_QUESTION(인용 없음)을 낸다.
+                seq 방식의 answered는 실제 서버처럼 reason이 null이고 answer가 blocks 객체이며 인용 항목이 실제 키를 모두 가진다.
                 예: seeds=3,seq=evidence_only/CITATION_CHECK_FAILED+answered
 모든 값은 가짜다. 요청 기록은 포트 파일 옆의 <포트 파일>.log에 한 줄씩 남긴다.
+질의 POST는 QUESTION <글>과 KEYS <본문의 키 목록>을 남긴다.
 """
 
 import json
@@ -49,24 +52,43 @@ def seed_texts():
     return texts
 
 
+def citation_item():
+    """실제 서버의 인용 항목(backend/conversations/citations.py public_citation)과 같은 키 순서다."""
+    return {
+        "id": "cit-1",
+        "chunk_id": "chunk-1",
+        "document": {"id": "doc-1", "title": "구매 규정"},
+        "version": {"id": "ver-1", "version_no": 1},
+        "locator": {"kind": "page", "page": 1},
+        "location_label": "1쪽",
+        "paragraphs": [1],
+        "file_url": f"/api/v1/organizations/{ORG}/documents/doc-1/versions/ver-1/file/",
+    }
+
+
 def result_for(question):
-    """질문 글에 해당하는 순번의 결과(status, reason, 인용 유무)를 돌려준다. seq가 없으면 방식 이름으로 정한다."""
+    """질문 글에 해당하는 순번의 결과 본문을 돌려준다. seq가 없으면 방식 이름으로 정한다."""
     sequence = mode_value("seq")
     if sequence:
         items = sequence.split("+")
         texts = seed_texts()
-        index = texts.index(question) if question in texts else 0
-        item = items[min(index, len(items) - 1)]
-        if item == "answered_nocite":
-            return "answered", "ok", False
+        if question not in texts:
+            return {"status": "evidence_only", "reason": "UNKNOWN_QUESTION", "answer": "가짜 답변", "citations": [], "evidence": []}
+        item = items[min(texts.index(question), len(items) - 1)]
         status, _, reason = item.partition("/")
-        return status, reason or ("ok" if status == "answered" else "fake"), status == "answered"
+        if item.startswith("answered"):
+            answer = {"blocks": [{"type": "paragraph", "text": "가짜 답변", "citation_ids": ["cit-1"]}]}
+            cited = [] if item in ("answered_nocite", "answered_evidence_only") else [citation_item()]
+            evidence = [citation_item()] if item == "answered_evidence_only" else []
+            return {"status": "answered", "reason": None, "answer": answer, "citations": cited, "evidence": evidence}
+        return {"status": status, "reason": reason or "fake", "answer": "가짜 답변", "citations": [], "evidence": []}
     status = "answered"
     if "evidence_only" in MODES:
         status = "evidence_only"
     if "withheld" in MODES:
         status = "withheld"
-    return status, "fake", "no_citation" not in MODES
+    citations = [] if "no_citation" in MODES else [{"id": "cit-1", "chunk_id": "chunk-1", "location_label": "1쪽"}]
+    return {"status": status, "reason": "fake", "answer": "가짜 답변", "citations": citations, "evidence": []}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -166,9 +188,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.logged_in() or self.headers.get("X-CSRFToken") != "fake-csrf":
                 return self.send(403, {"code": "CSRF_FAILED"})
             self.record(f"QUESTION {data.get('question', '')}")
-            status, reason, cited = result_for(data.get("question", ""))
-            citations = [{"id": "cit-1", "chunk_id": "chunk-1", "location_label": "1쪽"}] if cited else []
-            result = {"status": status, "reason": reason, "answer": "가짜 답변", "citations": citations, "evidence": []}
+            self.record(f"KEYS {' '.join(sorted(data))}")
+            result = result_for(data.get("question", ""))
             events = [("turn", {"turn_id": "t1"}), ("stage", {"stage": "search"}), ("stage", {"stage": "verify"}), ("stage", {"stage": "answer"}), ("result", result)]
             text = "".join(f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n" for name, payload in events)
             return self.send(200, text, "text/event-stream; charset=utf-8")
